@@ -1,0 +1,53 @@
+# Which of the game's images get enlarged, and how: by re4-run itself (built in, compiled from this file) and
+# by `re4-run --prepare-textures` (Real-ESRGAN, optional; its files win). Each line: the texture hash (the name
+# `re4-run --dump-textures` gives it, from the unedited 1.04.10 .ipa), a kind, a note.
+# The hashes only identify the user's own files; no game content is stored here.
+#
+#   kind   what                             Real-ESRGAN                    built in (textures.rs)
+#   ui     buttons, panels, HUD art         x4plus-anime (clean edges)     edge-aware 4x, firm sharpen
+#   photo  portraits, pictures, item icons  x4plus (keeps texture)         edge-aware 4x, light sharpen
+#   font   small text sheets                x4plus; glyph edges sharpened  edge-aware 4x, firm sharpen, soft edge step
+#   sharp  tiny pictures                    no AI (it invents detail):     bicubic 4x + a mild sharpen
+#                                           the port enlarges them itself
+#   model  3D atlases (characters, stages;  x4plus                         none: Real-ESRGAN only
+#          PVRTC, dumped as *_pvrtc.png)
+#   skip   came out wrong when upscaled     left as the game has it        none
+#
+# Setup (re4-run --prepare-textures) upscales every image in the .ipa: the ones not listed here get x4plus, or
+# are enlarged by the port as `sharp` when 64 x 64 or smaller. The list sets the model per image and the port's
+# own enlargement (used when Real-ESRGAN can't run).
+#
+# Seen so far (2026-12-04): title, main menu, difficulty, chapter list, Help, Basic Training (HUD, door message,
+# Options), chapter 3 (village path), chapter 7 (castle gate, Ashley; inventory: Weapons, Map, Treasure).
+# Not listed yet: the shop, other chapters' stages and characters.
+0169ab790b4b0714 font   text sheet (Latin, kana, kanji)
+1a747780316e24dc font   text sheet (kanji)
+298ed391c0f4af85 font   text strip (kanji)
+472a77af9c172955 font   menu font (Latin, accents)
+7487b539ff5be6b6 ui     HUD sheet (life bars, digits, scope)
+7c896155caa467c5 ui     menu panels and bars
+de4ea8f06d56492d ui     menu panels, sliders, frames
+3f66a5a49b47dce5 ui     rank texts (Great!, Nice!, 1st...)
+dd03c4452c8f1094 ui     round action icons
+81d4665090b8b9e2 ui     Capcom / Mascot Capsule logos
+07b35d8de4bd7d6d photo  title picture
+9db1ab21415cf067 photo  menu background
+da20e4b6ea90b069 photo  Leon picture (menus)
+306122a049cc8edf photo  radio portraits
+a6cfd054e65b2d54 photo  weapon picture
+afbcbccbf59f4979 sharp  small gem icons
+7853ccfba9345aa9 photo  item icons (inventory)
+208585dc44a3e1b7 model  Basic Training stage
+29e31b24d2a02fe1 model  stage props (fences, trees, church)
+177fa6fe0bc4240b model  Leon
+e500628275ea8990 model  villager
+bc78a6f15461b937 model  castle gate stage
+ce874ed73b4f66df model  Ashley
+644fc4d746e4fc8a model  cultist
+57a100267669f012 skip   chapter thumbnails sheet (stage thumbnails came out smeared in RE:VS)
+24d5eb8fbcfa0525 skip   aim ring
+0ed227e27544d93a skip   fire effect sheet
+311348659daf71b2 skip   map markers mixed with effects
+80abaa71d1bbd1f6 skip   small 3D bit
+3d1dfadc3fdee92e skip   small 3D bit
+5e2f96ce9535ebe3 skip   castle gate ornament

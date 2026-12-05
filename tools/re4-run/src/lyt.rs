@@ -1,0 +1,570 @@
+//! The game's own on-screen buttons, read live from its layout objects (the
+//! LYT_ classes), for keyboard / controller menus (input.rs).
+//!
+//! Every screen is a tree of layout parts (`LYT_CmpProduct`).
+//! `LYT_CmpProduct::Draw` (0x2f184) draws a part: it returns at once if the
+//! part is hidden, else draws its children (calling itself) and then the part.
+//! The hook runs at its entry, so the first call of a tree is its root: the
+//! walk lists every button on screen under it (visible with all its parents)
+//! with its landscape rectangle, name and enabled flag, and remembers every
+//! part it saw so the children's own Draw calls are skipped.
+//!
+//! A part (RE4 1.04.10; the same as RE:VS):
+//!   +0x08 its layout node; node +0x30 = name (C string)
+//!   +0x0c children array, +0x18 child count
+//!   +0x3c x, y, w, h on screen (landscape points, i32)
+//!   +0x50 enabled, +0x51 visible (`Set_StateEnable` / `Set_StateVisible`)
+//! Button classes are told apart by vtable slot 11, `doMsgProc`.
+//!
+//! A button counts as enabled only if every part above it is enabled too: a
+//! list under a popup (the chapter detail) stays visible but is disabled.
+//!
+//! Before a tree is drawn the port may also move parts (the game's files are
+//! never changed): buttons under the actions bar go up (`keep_clear`), and
+//! the event button's picture goes under the action message window with the
+//! key next to it (`event_prompt`); the title's "Tap" is hidden for the
+//! port's "Press any key" (`title_press`); the back button's pictures are
+//! hidden (`BACK`: the button still works, B / Esc press it); the gameplay
+//! HUD's touch controls and the action button's red ring aren't drawn
+//! (`hide_hud`).
+//!
+//! RE4_LYT=1 prints the buttons on screen every 30 frames; RE4_LYT=2 also the
+//! visible trees; RE4_LYT=3 also each root walked, every frame.
+
+use crate::Host;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Mutex;
+
+/// `LYT_CmpProduct::Draw()`.
+pub const DRAW: u32 = 0x2f184;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Kind {
+    Button,
+    Action,
+    Slider,
+    Toggle,
+    Item,
+    /// LYT_Cmp_PageControl: pages side by side, changed by a sideways swipe
+    /// (the inventory's categories). Not focusable; input.rs swipes it.
+    Page,
+}
+
+/// `doMsgProc` of each button class (vtable slot 11).
+const MARKS: [(u32, Kind); 8] = [
+    (0x35680, Kind::Button),  // LYT_Cmp_Button
+    (0x5df30, Kind::Button),  // LYT_Cmp_PushButton
+    (0x394c0, Kind::Action),  // LYT_Cmp_ActionButton
+    (0x38954, Kind::Slider),  // LYT_Cmp_SliderButton (slide to confirm)
+    (0x38f88, Kind::Toggle),  // LYT_Cmp_ToggleButton
+    (0x37368, Kind::Toggle),  // LYT_Cmp_Switch
+    (0x3a914, Kind::Item),    // LYT_Cmp_TableViewItem
+    (0x58544, Kind::Page),    // LYT_Cmp_PageControl
+];
+const MSGPROC_SLOT: u32 = 11;
+
+#[derive(Clone, Debug)]
+pub struct Btn {
+    pub name: String,
+    pub root: String,
+    pub kind: Kind,
+    pub enabled: bool,
+    /// x, y, w, h in landscape points.
+    pub rect: [f32; 4],
+}
+
+impl Btn {
+    pub fn centre(&self) -> (f32, f32) {
+        (self.rect[0] + self.rect[2] / 2.0, self.rect[1] + self.rect[3] / 2.0)
+    }
+}
+
+#[derive(Default)]
+struct Lists {
+    frame: u64,
+    current: Vec<Btn>,
+    last: Vec<Btn>,
+    current_roots: Vec<String>,
+    last_roots: Vec<String>,
+    /// Parts seen this frame (their own Draw calls are skipped).
+    seen: HashSet<u32>,
+    kinds: HashMap<u32, Option<Kind>>,
+}
+
+static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
+
+fn name_of(h: &Host, o: u32) -> String {
+    let node = h.rd32(o + 8);
+    if node == 0 || node < 0x1000 {
+        return String::new();
+    }
+    let p = h.rd32(node + 0x30);
+    if p == 0 { String::new() } else { h.cstr(p) }
+}
+
+fn kind_of(h: &Host, l: &mut Lists, o: u32) -> Option<Kind> {
+    let vt = h.rd32(o);
+    *l.kinds.entry(vt).or_insert_with(|| {
+        if vt == 0 || vt >= 0x40_0000 {
+            return None;
+        }
+        let f = h.rd32(vt + 4 * MSGPROC_SLOT) & !1;
+        MARKS.iter().find(|e| e.0 == f).map(|e| e.1)
+    })
+}
+
+fn rect_of(h: &Host, o: u32) -> [f32; 4] {
+    [0, 4, 8, 12].map(|k| h.rd32(o + 0x3c + k) as i32 as f32)
+}
+
+fn children(h: &Host, o: u32) -> Vec<u32> {
+    let (n, kids) = (h.rd32(o + 0x18), h.rd32(o + 0xc));
+    if kids == 0 || n >= 256 {
+        return Vec::new();
+    }
+    (0..n).map(|i| h.rd32(kids + 4 * i)).filter(|&k| k != 0).collect()
+}
+
+fn dump(h: &Host, o: u32, depth: u32) {
+    if o == 0 || depth > 16 {
+        return;
+    }
+    println!(
+        "  {:indent$}{:?} {:#x} vt={:#x} vis={} en={} alpha={:#x} rect={:?}",
+        "",
+        name_of(h, o),
+        o,
+        h.rd32(o),
+        h.rd8(o + 0x51),
+        h.rd8(o + 0x50),
+        h.rd32(o + 0x4c),
+        rect_of(h, o),
+        indent = 2 * depth as usize
+    );
+    for k in children(h, o) {
+        dump(h, k, depth + 1);
+    }
+}
+
+/// The game's back button (an arrow made for touch): kept but not drawn.
+pub const BACK: &str = "BtnBack";
+/// The chapter lists' Story / Mercenaries button: drawn, out of the focus
+/// (Q / E and the bumpers press it, the actions bar shows "Mode").
+pub const MODE: &str = "BtnMode";
+/// The chapter lists' add-on store button (the phone): the store needs
+/// Apple's servers ("Connecting..." for ever), so it is neither drawn nor
+/// focusable.
+pub const STORE: &str = "BtnDate";
+/// Buttons the menu focus skips.
+pub const OFF_FOCUS: [&str; 2] = [MODE, STORE];
+
+/// The gameplay HUD's touch controls, not drawn (the keys and buttons do
+/// their work): the menu icon, gun, knife, lower-gun and scope buttons, and
+/// the virtual stick. Their pictures get visible = 0 each draw; the stick's
+/// touch areas stay (the port moves the stick with a finger).
+const HUD_HIDDEN: [&str; 6] = ["cmp_btn_F_status", "ActBtn_Gun", "ActBtn_Knif", "ActBtn_Post", "ActBtn_Scope", "Pad"];
+
+/// Parts hidden by `hide_hud`, with their names: some are also drawn by a
+/// Draw call of their own, outside their button's tree (the action button's
+/// "Effect" ring during "Break Free", with the button itself hidden), so
+/// `on_draw` hides them there too. The name is checked again in case the
+/// memory went to another part.
+static HUD_PARTS: Mutex<Option<HashMap<u32, String>>> = Mutex::new(None);
+
+/// Hides the pictures of a HUD control (see HUD_HIDDEN), and the action
+/// button's red ring ("Effect": the touch spot, drawn where the button was).
+fn hide_hud(h: &Host, o: u32, name: &str) {
+    let hide_all = HUD_HIDDEN.contains(&name);
+    if !hide_all && name != "ActBtn_Event" {
+        return;
+    }
+    let mut parts = HUD_PARTS.lock().unwrap();
+    let parts = parts.get_or_insert_with(HashMap::new);
+    for k in children(h, o) {
+        let n = name_of(h, k);
+        if (hide_all && !n.starts_with("TouchArea")) || n == "Effect" {
+            h.wr8(k + 0x51, 0);
+            parts.insert(k, n);
+        }
+    }
+}
+
+/// A hidden HUD part's own Draw call: hidden again (the game may have shown
+/// it since), so the call draws nothing.
+fn hidden_part(h: &Host, this: u32) -> bool {
+    let parts = HUD_PARTS.lock().unwrap();
+    let Some(n) = parts.as_ref().and_then(|p| p.get(&this)) else { return false };
+    if *n != name_of(h, this) {
+        return false;
+    }
+    h.wr8(this + 0x51, 0);
+    true
+}
+
+/// A layout drawn again on an in-between frame (60 fps): only the hiding is
+/// redone (the buttons list and moved parts keep the step's). The game shows
+/// some hidden parts again while it draws (the action button's ring during
+/// "Break Free"), so without this they appeared on every in-between frame.
+pub fn on_extra_draw(h: &Host, this: u32) {
+    if hidden_part(h, this) {
+        return;
+    }
+    rehide(h, this, 0);
+}
+
+fn rehide(h: &Host, o: u32, depth: u32) {
+    if o == 0 || depth > 16 || h.rd8(o + 0x51) == 0 {
+        return;
+    }
+    let name = name_of(h, o);
+    hide_hud(h, o, &name);
+    if name == BACK || name == STORE {
+        for k in children(h, o) {
+            h.wr8(k + 0x51, 0);
+        }
+        return;
+    }
+    for k in children(h, o) {
+        rehide(h, k, depth + 1);
+    }
+}
+
+/// `parent_on`: every part above is enabled (a disabled group, like a list
+/// under a popup, takes no touches: its buttons count as disabled).
+fn walk(h: &Host, l: &mut Lists, o: u32, root: &str, depth: u32, parent_on: bool) {
+    if o == 0 || depth > 16 || !l.seen.insert(o) {
+        return;
+    }
+    if h.rd8(o + 0x51) == 0 {
+        return;
+    }
+    let on = parent_on && h.rd8(o + 0x50) != 0;
+    hide_hud(h, o, &name_of(h, o));
+    if let Some(kind) = kind_of(h, l, o) {
+        let name = name_of(h, o);
+        if name == BACK || name == STORE {
+            // Backtrack: the button stays (B / Esc press it), its pictures
+            // are not drawn: the actions bar's Back replaces it.
+            for k in children(h, o) {
+                h.wr8(k + 0x51, 0);
+            }
+        } else if matches!(kind, Kind::Button | Kind::Action) {
+            clear_bar(h, o);
+        }
+        let enabled = on;
+        l.current.push(Btn { name, root: root.to_string(), kind, enabled, rect: rect_of(h, o) });
+        // A table item or a page control may hold buttons of its own; others
+        // don't.
+        if !matches!(kind, Kind::Item | Kind::Page) {
+            return;
+        }
+    }
+    for k in children(h, o) {
+        walk(h, l, k, root, depth + 1, on);
+    }
+}
+
+fn lyt_log() -> u8 {
+    static L: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    *L.get_or_init(|| std::env::var("RE4_LYT").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// Called at the entry of `LYT_CmpProduct::Draw(this)`.
+pub fn on_draw(h: &Host, this: u32) {
+    let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
+    let mut guard = LISTS.lock().unwrap();
+    let l = guard.get_or_insert_with(Lists::default);
+    if frame != l.frame {
+        l.last = std::mem::take(&mut l.current);
+        l.last_roots = std::mem::take(&mut l.current_roots);
+        l.seen.clear();
+        l.frame = frame;
+        if lyt_log() > 0 && frame % 30 == 0 {
+            println!("lyt f{frame}: roots {:?}, {} buttons", l.last_roots, l.last.len());
+            for b in &l.last {
+                println!("  {:<16} {:<16} {:?} enabled={} {:?}", b.name, b.root, b.kind, b.enabled, b.rect);
+            }
+        }
+    }
+    if hidden_part(h, this) || l.seen.contains(&this) || h.rd8(this + 0x51) == 0 {
+        return;
+    }
+    let root = name_of(h, this);
+    if root == "MesWinAct" {
+        MES_WIN.store(this, Ordering::Relaxed);
+    }
+    event_prompt(h, this);
+    title_press(h, this, frame);
+    if lyt_log() > 1 && frame % 30 == 0 {
+        println!("lyt f{frame} root {this:#x} {root:?}");
+        dump(h, this, 0);
+    }
+    if root == TAKE_WINDOW || root == MESSAGE_WINDOW {
+        place_buttons(h, l, &root, this, 0);
+    }
+    l.current_roots.push(root.clone());
+    let before = l.current.len();
+    walk(h, l, this, &root, 0, true);
+    if lyt_log() > 2 {
+        println!("lyt f{frame} walk {this:#x} {root:?}: +{} buttons, {} now", l.current.len() - before, l.current.len());
+    }
+}
+
+/// The buttons on screen in the last presented frame.
+pub fn buttons() -> Vec<Btn> {
+    LISTS.lock().unwrap().as_ref().map_or(Vec::new(), |l| l.last.clone())
+}
+
+/// The part called `name` under `o` (depth first).
+fn find(h: &Host, o: u32, name: &str, depth: u32) -> Option<u32> {
+    if o == 0 || depth > 16 {
+        return None;
+    }
+    if name_of(h, o) == name {
+        return Some(o);
+    }
+    children(h, o).into_iter().find_map(|k| find(h, k, name, depth + 1))
+}
+
+/// Moves a part and everything in it down by `dy` points (the y fields of
+/// its layout, its screen rectangle and its drawn position).
+fn shift(h: &Host, o: u32, dy: i32, depth: u32) {
+    if o == 0 || depth > 16 {
+        return;
+    }
+    for off in [0x34, 0x40, 0x5c, 0x68] {
+        h.wr32(o + off, (h.rd32(o + off) as i32 + dy) as u32);
+    }
+    for k in children(h, o) {
+        shift(h, k, dy, depth + 1);
+    }
+}
+
+/// Moves a part and everything in it by `dx`, `dy` points (as `shift`, x
+/// too).
+fn shift_xy(h: &Host, o: u32, dx: i32, dy: i32, depth: u32) {
+    if o == 0 || depth > 16 {
+        return;
+    }
+    for (xo, yo) in [(0x30, 0x34), (0x3c, 0x40), (0x58, 0x5c), (0x64, 0x68)] {
+        h.wr32(o + xo, (h.rd32(o + xo) as i32 + dx) as u32);
+        h.wr32(o + yo, (h.rd32(o + yo) as i32 + dy) as u32);
+    }
+    for k in children(h, o) {
+        shift_xy(h, k, dx, dy, depth + 1);
+    }
+}
+
+/// The "Take ...?" window (the item's picture and name, a checkmark and a
+/// return button).
+pub const TAKE_WINDOW: &str = "MesWinItm";
+/// Its checkmark (takes the item).
+pub const TAKE_GET: &str = "ActBtn_Get";
+/// Where the window's two round buttons go (centres, landscape points): the
+/// user's design, side by side under the window's right half, the checkmark
+/// on the left, each with its key under it (input.rs); the focus box isn't
+/// shown until the player moves it.
+const TAKE_CANCEL_AT: (f32, f32) = (349.0, 232.0);
+const TAKE_GET_AT: (f32, f32) = (285.0, 232.0);
+
+/// The plain message window ("900PTAS taken", "It's locked"...): the same
+/// size and place as the take window.
+pub const MESSAGE_WINDOW: &str = "MesWinNor";
+/// Its "next" button (the arrow) and its skip button (the double arrow),
+/// laid out like the take window (the user's request): side by side under
+/// the window's right half, Next where the checkmark is (E under it), Skip
+/// where the return button is (Esc under it).
+pub const MESSAGE_NEXT: &str = "BtnNext";
+pub const MESSAGE_SKIP: &str = "BtnSkip";
+const MESSAGE_NEXT_AT: (f32, f32) = TAKE_GET_AT;
+const MESSAGE_SKIP_AT: (f32, f32) = TAKE_CANCEL_AT;
+
+/// A round window button's touch areas from its rect's corner (seen: the
+/// inner +5, the outer -8), used when they are found off the button; any
+/// further off than TOUCH_SLACK they are taken as left behind.
+const TOUCH_INNER: (i32, i32) = (5, 5);
+const TOUCH_OUTER: (i32, i32) = (-8, -8);
+const TOUCH_SLACK: i32 = 16;
+
+/// Where a button of these windows goes (None: it stays).
+fn window_spot(root: &str, name: &str) -> Option<(f32, f32)> {
+    match root {
+        TAKE_WINDOW if name == TAKE_GET => Some(TAKE_GET_AT),
+        TAKE_WINDOW => Some(TAKE_CANCEL_AT),
+        MESSAGE_WINDOW if name == MESSAGE_NEXT => Some(MESSAGE_NEXT_AT),
+        MESSAGE_WINDOW if name == MESSAGE_SKIP => Some(MESSAGE_SKIP_AT),
+        _ => None,
+    }
+}
+
+/// Puts the take / message windows' buttons where `window_spot` says,
+/// before each draw (the game may move them back: the move is from where
+/// they are now).
+fn place_buttons(h: &Host, l: &mut Lists, root: &str, o: u32, depth: u32) {
+    if o == 0 || depth > 16 {
+        return;
+    }
+    if matches!(kind_of(h, l, o), Some(Kind::Button | Kind::Action)) {
+        let Some(to) = window_spot(root, &name_of(h, o)) else { return };
+        let r = rect_of(h, o);
+        if r[2] > 0.0 && r[3] > 0.0 {
+            let dx = (to.0 - (r[0] + r[2] / 2.0)).round() as i32;
+            let dy = (to.1 - (r[1] + r[3] / 2.0)).round() as i32;
+            if (dx != 0 || dy != 0) && std::env::var_os("RE4_PLACELOG").is_some() {
+                let t = [0xb0, 0xb4, 0xc4, 0xc8].map(|k| h.rd32(o + k) as i32);
+                println!("place {} {:#x}: rect {:?} touch {:?} move {dx},{dy}", name_of(h, o), o, r, t);
+            }
+            if dx != 0 || dy != 0 {
+                shift_xy(h, o, dx, dy, 0);
+            }
+            // The touch areas (+0xb0 / +0xb4 and +0xc4 / +0xc8: x, y) are
+            // set from the button's new place, not moved by the same amount:
+            // the game can put the picture back without the touch areas (a
+            // window reused in a later mission), and a second move then took
+            // them off the button, which no longer took any press.
+            let (x, y) = (r[0] as i32 + dx, r[1] as i32 + dy);
+            for ((xo, yo), def) in [((0xb0, 0xb4), TOUCH_INNER), ((0xc4, 0xc8), TOUCH_OUTER)] {
+                let off = (h.rd32(o + xo) as i32 - r[0] as i32, h.rd32(o + yo) as i32 - r[1] as i32);
+                let off = if off.0.abs() <= TOUCH_SLACK && off.1.abs() <= TOUCH_SLACK { off } else { def };
+                h.wr32(o + xo, (x + off.0) as u32);
+                h.wr32(o + yo, (y + off.1) as u32);
+            }
+        }
+        return;
+    }
+    for k in children(h, o) {
+        place_buttons(h, l, root, k, depth + 1);
+    }
+}
+
+/// The port's actions bar (actions.rs), x, y, w, h: buttons under it move up.
+static KEEP_CLEAR: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+
+/// Sets the area the game's buttons must leave free (None: none).
+pub fn keep_clear(r: Option<[f32; 4]>) {
+    *KEEP_CLEAR.lock().unwrap() = r;
+}
+
+/// A button in the lower half under the actions bar moves up above it (with
+/// its pictures and touch areas, +0xb4 / +0xc8). Done before every walk: the
+/// game may put it back.
+fn clear_bar(h: &Host, o: u32) {
+    let Some(bar) = *KEEP_CLEAR.lock().unwrap() else { return };
+    let r = rect_of(h, o);
+    let over = r[0] < bar[0] + bar[2] && bar[0] < r[0] + r[2] && r[1] < bar[1] + bar[3] && bar[1] < r[1] + r[3];
+    if !over || r[2] <= 0.0 || r[3] <= 0.0 || r[1] < 160.0 {
+        return;
+    }
+    let dy = (bar[1] - 2.0 - (r[1] + r[3])).floor() as i32;
+    for off in [0xb4, 0xc8] {
+        h.wr32(o + off, (h.rd32(o + off) as i32 + dy) as u32);
+    }
+    shift(h, o, dy, 0);
+}
+
+/// The action message window (`MesWinAct`: "Open", "Examine", "Take"...), as
+/// last drawn.
+static MES_WIN: AtomicU32 = AtomicU32::new(0);
+/// Where the event icon is drawn under that window (x, y, w, h), this frame.
+static EVENT_ICON: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+/// The event picture's fields while it is moved (restored after): the part,
+/// the button, and their values.
+static SAVED: Mutex<Option<(u32, u32, Vec<u32>, u32)>> = Mutex::new(None);
+
+/// The picture's fields the prompt changes: positions, sizes, alpha, tint.
+const IMG_FIELDS: [u32; 14] = [0x30, 0x34, 0x3c, 0x40, 0x44, 0x48, 0x4c, 0x58, 0x5c, 0x64, 0x68, 0x6c, 0x70, 0xac];
+
+/// The event icon's size under the message window, and the space above it.
+const ICON: u32 = 40;
+const ICON_GAP: u32 = 0;
+/// The port's key / button on the icon's right (actions.rs `prompt`) and the
+/// space between them.
+pub const ICON_KEY: f32 = 30.0;
+pub const ICON_KEY_GAP: f32 = 0.0;
+
+/// The interact prompt: while the action message window is up and the step
+/// has an event (main.rs `event_now`: the window's layout stays "visible"
+/// after an interaction), the HUD's event button picture (`ActBtn_Event` >
+/// `Img`, set by the game for the action: `Set_EveBtn`) is shown centred
+/// under the window, untinted and opaque, with the key on its right
+/// (input.rs). Otherwise it is put back as the game had it.
+fn event_prompt(h: &Host, root: u32) {
+    let Some(btn) = find(h, root, "ActBtn_Event", 0) else { return };
+    let Some(img) = find(h, btn, "Img", 0) else { return };
+    let win = MES_WIN.load(Ordering::Relaxed);
+    let shown = win != 0 && h.rd8(win + 0x51) != 0 && h.rd32(win + 0x4c) != 0;
+    let up = shown && crate::event_now() && h.rd8(btn + 0x51) != 0 && h.rd8(img + 0x51) != 0;
+    let mut saved = SAVED.lock().unwrap();
+    // Another HUD (a new stage): the old one is gone.
+    if saved.as_ref().is_some_and(|e| e.0 != img) {
+        *saved = None;
+    }
+    if !up {
+        if let Some((i, b, vals, alpha)) = saved.take() {
+            for (k, v) in IMG_FIELDS.iter().zip(vals) {
+                h.wr32(i + k, v);
+            }
+            h.wr32(b + 0x4c, alpha);
+        }
+        *EVENT_ICON.lock().unwrap() = None;
+        return;
+    }
+    if saved.is_none() {
+        *saved = Some((img, btn, IMG_FIELDS.iter().map(|k| h.rd32(img + k)).collect(), h.rd32(btn + 0x4c)));
+    }
+    let [wx, wy, ww, wh] = [0x3c, 0x40, 0x44, 0x48].map(|k| h.rd32(win + k));
+    let total = ICON + (ICON_KEY_GAP + ICON_KEY) as u32;
+    let (x, y) = (wx + ww / 2 - total / 2, wy + wh + ICON_GAP);
+    for k in [0x30, 0x3c, 0x58, 0x64] {
+        h.wr32(img + k, x);
+    }
+    for k in [0x34, 0x40, 0x5c, 0x68] {
+        h.wr32(img + k, y);
+    }
+    for k in [0x44, 0x6c, 0x48, 0x70] {
+        h.wr32(img + k, ICON);
+    }
+    h.wr32(img + 0xac, 0xffff_ffff);
+    h.wr32(btn + 0x4c, 255);
+    h.wr32(img + 0x4c, 255);
+    *EVENT_ICON.lock().unwrap() = Some([x as f32, y as f32, ICON as f32, ICON as f32]);
+}
+
+/// Where the interact icon is under the message window (None: no prompt).
+pub fn event_icon() -> Option<[f32; 4]> {
+    *EVENT_ICON.lock().unwrap()
+}
+
+/// The title's "Tap" (`ImgTouch`, next to `2d_title_bio4`) as last drawn:
+/// the frame, the part, its rectangle before the port hid it, and the
+/// game's fade (alpha 0-255).
+static TITLE_TAP: Mutex<Option<(u64, u32, [f32; 4], u32)>> = Mutex::new(None);
+
+/// Title screen: the picture "Tap" gets a size of 0 (its tint has no
+/// working alpha: +0xac is RGBA, the A byte is ignored for pictures), so the
+/// game's own fade (+0x4c) goes on untouched; input.rs draws "Press any key"
+/// in its place, in the game's font, with that fade.
+fn title_press(h: &Host, root: u32, frame: u64) {
+    if find(h, root, "2d_title_bio4", 0).is_none() {
+        return;
+    }
+    let Some(tap) = find(h, root, "ImgTouch", 0) else { return };
+    let mut t = TITLE_TAP.lock().unwrap();
+    let r = match *t {
+        Some((_, o, r, _)) if o == tap => r,
+        _ => rect_of(h, tap),
+    };
+    for k in [0x44, 0x48, 0x6c, 0x70] {
+        h.wr32(tap + k, 0);
+    }
+    let alpha = if h.rd8(tap + 0x51) != 0 { h.rd32(tap + 0x4c).min(255) } else { 0 };
+    *t = Some((frame, tap, r, alpha));
+}
+
+/// The title's "Tap" drawn at frame `frame` or the one before: where, and
+/// the game's fade (0-1).
+pub fn title_tap(frame: u64) -> Option<([f32; 4], f32)> {
+    let t = (*TITLE_TAP.lock().unwrap())?;
+    (t.0 + 1 >= frame).then(|| (t.2, t.3 as f32 / 255.0))
+}

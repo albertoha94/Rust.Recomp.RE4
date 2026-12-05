@@ -1,0 +1,175 @@
+//! The player in gameplay, from the game's own player code
+//! (`GM_CtrlMain_Player`), for the port's keyboard / controller input.
+//!
+//! The HUD (`GM_CtrlLyt_Input`, a static object) turns touches on its buttons
+//! into bits: `_HdlInput_*Btn(this, part, msg, data)` ORs a bit into +0x28 on
+//! a press (msg 0) and into +0x2c while held (msg 1). The player's step
+//! (`Main_Mission`) reads them. The port ORs its own bits in at the start of
+//! that step, so keys and buttons act exactly like the HUD's buttons without
+//! faking touches. Movement still goes through the virtual stick (input.rs).
+//!
+//! RE4_PLAYERLOG=1 prints the player's state changes and the bits sent.
+
+use crate::Host;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+/// `GM_CtrlMain_Player::Main_Mission(this, GM_CtrlMain*)`: the player's step.
+const MAIN_MISSION: u32 = 0x8ffb4;
+/// `GM_CtrlMain_Player::_Change_State(this, short)`.
+const CHANGE_STATE: u32 = 0x89a4c;
+/// `GM_CtrlLyt_Input` (`GM_CtrlLyt_Input::Get_Inst()`): +0x28 the bits
+/// pressed this step, +0x2c those held.
+const LYT_INPUT: u32 = 0x1dc3b4;
+const INPUT_TRIG: u32 = LYT_INPUT + 0x28;
+const INPUT_HELD: u32 = LYT_INPUT + 0x2c;
+
+/// HUD bits (`_HdlInput_PostBtn` 0x10, `EveBtn` 0x20, `AshBtn` 0x40,
+/// `GunBtn` 0x80, `KnifBtn` 0x100, `ScopeBtn` 0x200, `MenuBtn` 0x400; the
+/// stick handler `_HdlInput_Pad`: a tap 0x3000, double flicks 0x4000..).
+/// The gun button raises the gun, or fires while aiming; "Post" lowers it.
+pub const POST: u32 = 0x10;
+pub const EVENT: u32 = 0x20;
+pub const ASHLEY: u32 = 0x40;
+pub const GUN: u32 = 0x80;
+pub const KNIFE: u32 = 0x100;
+pub const MENU: u32 = 0x400;
+/// The scope's zoom button (`_State_AtkAimScope`: each press steps the zoom).
+pub const ZOOM: u32 = 0x200;
+/// The move stick's double flicks (`_State_AtkAimM` 0x8f5a8 turns them into
+/// movements 0x11-0x14 while aiming; `_State_Move` takes back as the turn).
+pub const FLICK_FORWARD: u32 = 0x4000;
+pub const FLICK_BACK: u32 = 0x8000;
+pub const FLICK_LEFT: u32 = 0x10000;
+pub const FLICK_RIGHT: u32 = 0x20000;
+const FLICKS: u32 = FLICK_FORWARD | FLICK_BACK | FLICK_LEFT | FLICK_RIGHT;
+
+/// Player states seen (`_Change_State`): 0 move, 1 raising the gun, 2 aiming,
+/// 3 lowering it, 6 firing, 0x10 raising the knife (then 2 with the knife).
+const AIM_START: u32 = 1;
+const AIM: u32 = 2;
+const FIRE: u32 = 6;
+/// Looking through a scope (the rifles: `_State_AtkAimScope` 0x8eecc, case 4
+/// of `Main_Mission`'s state switch). It turns with the virtual stick and
+/// takes the same bits as aiming (`_Main_AimDefProc`: Post lowers, the gun
+/// button fires).
+const SCOPE: u32 = 4;
+
+pub fn hooks() -> [u32; 2] {
+    [MAIN_MISSION, CHANGE_STATE]
+}
+
+fn log() -> bool {
+    static L: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *L.get_or_init(|| std::env::var_os("RE4_PLAYERLOG").is_some())
+}
+
+/// Bits to press at the next player step.
+static PENDING: AtomicU32 = AtomicU32::new(0);
+/// Bits held at every player step.
+static HELD: AtomicU32 = AtomicU32::new(0);
+/// The player's state (u32::MAX: none seen).
+static STATE: AtomicU32 = AtomicU32::new(u32::MAX);
+/// Presented frame of the last player step (+1; 0 = never).
+static LAST_STEP: AtomicU64 = AtomicU64::new(0);
+/// The HUD's gun button is enabled: a weapon is equipped. The player's
+/// `Set_InputBtns` (0x89fe0) disables it (`Set_WepBtn` -> `Set_State`) when
+/// none is (+0x5c of the player): the move state takes the gun bit without
+/// checking, so a gun press with nothing equipped went into an empty aim.
+static WEAPON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// `GM_CtrlLyt_Input` +0x14: the HUD's gun button (`ActBtn_Gun`); a
+/// part's +0x50 is its enabled flag.
+const GUN_BUTTON: u32 = LYT_INPUT + 0x14;
+
+/// Called at the entry of a hooked function.
+pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
+    match addr {
+        MAIN_MISSION => {
+            LAST_STEP.store(frame + 1, Ordering::Relaxed);
+            let btn = h.rd32(GUN_BUTTON);
+            let weapon = btn == 0 || h.rd8(btn + 0x50) != 0;
+            if log() && WEAPON.swap(weapon, Ordering::Relaxed) != weapon {
+                println!("player f{frame}: weapon {} (gun button {btn:#x})", if weapon { "equipped" } else { "none" });
+            }
+            WEAPON.store(weapon, Ordering::Relaxed);
+            let held = HELD.load(Ordering::Relaxed);
+            if held != 0 {
+                h.wr32(INPUT_HELD, h.rd32(INPUT_HELD) | held);
+            }
+            let bits = PENDING.swap(0, Ordering::Relaxed);
+            // The game's own double flicks are dropped: W A S D tapped
+            // quickly move the virtual stick out and back, which the game
+            // took as a flick (a dodge while aiming, a turn). Only the port's
+            // flicks (Shift + W A S D, the D-pad, C) count.
+            let trig = h.rd32(INPUT_TRIG);
+            if trig & FLICKS != 0 || bits != 0 {
+                h.wr32(INPUT_TRIG, (trig & !FLICKS) | bits);
+            }
+            if bits != 0 {
+                if log() {
+                    println!("player f{frame}: press {bits:#x}");
+                }
+            }
+        }
+        CHANGE_STATE => {
+            let st = r[1] as u16 as u32;
+            if log() && STATE.load(Ordering::Relaxed) != st {
+                println!("player f{frame}: state {st:#x}");
+            }
+            STATE.store(st, Ordering::Relaxed);
+        }
+        _ => {}
+    }
+}
+
+/// Whether `addr` is one of hooks().
+pub fn is_hook(addr: u32) -> bool {
+    hooks().contains(&addr)
+}
+
+/// Presses these HUD bits at the player's next step.
+pub fn press(bits: u32) {
+    PENDING.fetch_or(bits, Ordering::Relaxed);
+}
+
+/// Holds these bits from the player's next step on (0: none).
+pub fn hold(bits: u32) {
+    HELD.store(bits, Ordering::Relaxed);
+}
+
+/// The player is in control: its step ran in the last few presented frames
+/// (not in menus, the inventory, or cutscenes).
+pub fn in_gameplay(frame: u64) -> bool {
+    let last = LAST_STEP.load(Ordering::Relaxed);
+    last != 0 && frame < last + 5
+}
+
+/// The player has the gun (or knife) up: raising it, aiming (a scope too)
+/// or firing.
+pub fn aiming() -> bool {
+    matches!(STATE.load(Ordering::Relaxed), AIM_START | AIM | SCOPE | FIRE)
+}
+
+/// A weapon is equipped (the HUD's gun button is enabled).
+pub fn has_weapon() -> bool {
+    WEAPON.load(Ordering::Relaxed)
+}
+
+/// Looking through a scope.
+pub fn scoped() -> bool {
+    STATE.load(Ordering::Relaxed) == SCOPE
+}
+
+/// The player stands or moves (no gun or knife out, not hit).
+pub fn idle() -> bool {
+    STATE.load(Ordering::Relaxed) == 0
+}
+
+/// The gun is up and steady (aiming, not mid-shot): "Post" lowers it now.
+pub fn ready_to_lower() -> bool {
+    matches!(STATE.load(Ordering::Relaxed), AIM | SCOPE)
+}
+
+/// The player can fire (aiming, or between shots).
+pub fn can_fire() -> bool {
+    matches!(STATE.load(Ordering::Relaxed), AIM | SCOPE | FIRE)
+}

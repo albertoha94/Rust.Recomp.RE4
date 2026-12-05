@@ -1,0 +1,3 @@
+[workspace]
+members = ["tools/re4-analyze", "tools/re4-check", "tools/re4-prepare", "tools/re4-run"]
+resolver = "2"

@@ -1,0 +1,9 @@
+[package]
+name = "re4-prepare"
+version = "0.1.0"
+edition = "2021"
+description = "Setup step for releases: recompiles the game from the player's own .ipa on their PC"
+
+[dependencies]
+serde_json = "1"
+re4-analyze = { path = "../re4-analyze" }

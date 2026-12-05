@@ -1,0 +1,593 @@
+# Development log
+
+Game: Resident Evil 4 for iOS 1.04.10 (`CFBundleIdentifier` `jp.co.capcom.res4`, executable `Res4`,
+MinimumOSVersion 3.0, built with the iOS 4.2 SDK). Every address here is from the **first Mach-O slice (armv6)**.
+
+## 2026-12-02: project set up from ReVS
+
+Started from the RE: Mercenaries VS. recomp (`Rust.Recomp.ReVS`, 0.3.2), see `HANDOFF-FROM-REVS.md`. Copied the
+game-independent tools and renamed them `re4-*` (env vars `RE4_*`). Removed what was RE:VS gameplay or used RE:VS
+addresses: `player`, `actions`, `controls`, `colorui`, `records`, `laser`, `split`, `autonav`, `gamekit`, `recolor`,
+`tweaks`, `lyt`, `interp`, the title-screen image edits in `textures.rs` and the RE:VS texture hash list. `input.rs`
+is a minimal version (mouse = finger 0, scripted taps / keys). `--fps` defaults to 20 (no in-between frames) until
+the engine hooks are ported.
+
+### The binary
+
+- Fat Mach-O: armv6 (cpusubtype 6) at file offset 0x1000 and armv7 (9) at 0x3a0000. Both slices are decrypted
+  (`cryptid` 0). Same layout: `__TEXT` 0x1000..0x1c1000, `__DATA` 0x1c1000..0x1e3000. The runner's memory map from
+  ReVS fits unchanged (game below 0x70_0000, coverage table covers up to 0x40_0000).
+- Code fingerprint (first slice `__text`, FNV-1a 64): `86c58ce95984f6b1` (`re4-analyze check`).
+- 10,696 functions, 10,420 named, 916 Thumb. 357 imported OS symbols (RE:VS: 1,155). No GameKit, no OpenSSL. Still
+  has the Cloudia ads / store code (dropped like in RE:VS) and `MyMovieAdapterViewController30/32/40` (movies).
+- The game step: `-[Bio4AppView onTick]` (0x13308) calls `CT_Application::Main()` (0x12304); RE:VS's equivalent was
+  `Render()`. `rcx::font::ImageFont::FindGlyph` is at 0x282b4.
+
+### Analyzer fixes (both also apply to ReVS)
+
+1. **Jump-table entry taken as a function start.** A `__DATA` word equal to 0x90008 made the code-pointer rule
+   accept the first entry of an ARM `addls pc, pc, r3, lsl #2` table as a leaf function, cutting
+   `GM_CtrlMain_Player::Main_Mission` in two (its tail became "call to non-function"). `code::leaf_boundary` now
+   rejects targets inside such a table (`in_arm_branch_table`: a run of `b` right after the `add pc`).
+2. **`add rX, pc, #imm` rejected as "pc base with register shift".** The check looked at bit 4 without bit 25 (the
+   immediate form): an immediate whose rotate field sets bit 4 (`add r3, pc, #0x330` = `e28f3e33`) was refused. Two
+   functions (0x129ef8, 0x134808).
+
+Result: 9,740 of 9,740 game functions translated; libgcc 191 / 210, libstdc++ 2,574 / 2,576, SQLite 899 / 899.
+
+3. **No dyld info.** RE4 targets iPhone OS 3.0: no `LC_DYLD_INFO`, so goblin found no binds and every Apple class
+   ref / superclass / typeinfo vtable stayed 0 (`+[Bio4AppDelegate alloc]` had no implementation). `macho.rs` now
+   falls back to the classic loader's data: the indirect-symbol pointers (lazy and non-lazy) and the 1,943 external
+   relocations (`LC_DYSYMTAB extreloff`, addresses relative to the first segment, the word in place is the addend:
+   320 have one). Link line went from 0 to 1,090 Apple class binds.
+
+`re4-check` (comparison against dynarmic): 0 differences, see "re4-check on RE4" below.
+
+### Runner changes for RE4
+
+- **Keyed-archive nibs.** `MainWindow.nib` is an NSKeyedArchiver binary plist (iPhone OS 2-3 format), not a
+  NIBArchive. `objc.rs` converts both formats into one model (`NibDoc`): `$objects[0]` becomes the root holding
+  `$top`, strings become NSString objects, geometry strings (`{{0, 0}, {320, 480}}`) become the NIBArchive inline
+  float data, `NS.objects` lists become `UINibEncoderEmptyKey` entries.
+- `wcslen`, `wmemcpy` (4-byte `wchar_t`), `glOrthof` / `glFrustumf` (were listed as native but had no dispatch case:
+  the call did nothing, so every text draw had an identity projection and landed off screen).
+- **Movies are skipped**: `MPMoviePlayerViewController` / `MPMoviePlayerController` exist natively; `play` or
+  `presentMoviePlayerViewControllerAnimated:` (the game relies on autoplay) queues the player, and the run loop posts
+  `MPMoviePlayerPlaybackDidFinishNotification` on its next pass. The game picks `MyMovieAdapterViewController40`.
+- `UIColor` class constructors, `+[NSURL fileURLWithPath:]` (returns the path string), `-[UIApplication windows]`.
+
+### First run results (2026-12-02)
+
+- Step timer: `-[Bio4AppView onTick]` every 0.0476 s (**21 steps a second**, RE:VS: 20).
+- 407-443 files read from the .ipa; probes for `3d_*.h2z` and `save.dat` in the bundle fail harmlessly (as in RE:VS).
+- 2D images are `GL_PALETTE8_RGBA8_OES` compressed uploads (fonts: four sheets, white with glyphs in alpha).
+- RE4 enables `GL_MATRIX_INDEX_ARRAY_OES` / `GL_WEIGHT_ARRAY_OES` client arrays (the GL layer logs them as
+  unsupported), yet characters and enemies are skinned correctly: check whether the draw path really needs the
+  matrix palette before implementing it.
+- Scripted run that reaches gameplay (landscape points; since 2026-12-04 add `--no-movies`, see "movies"):
+  `--tap=200:240,200` (title) `--tap=500:240,93` (Start game) `--tap=650:240,277` (difficulty OK)
+  `--hold=750-770:135,214>370,214` (slide "Yes") `--tap=1000:240,125` (mission list; opens 2: Luis Sera)
+  `--tap=1100:35,160` (start) `--tap=1300:40,280` (skip intro text). Gameplay from ~frame 1350; with no input Leon
+  dies by ~1800 (Game Over menu).
+- Known issue: the screenshots at frames 2550 and 2800 of that run were empty (54-byte BMP).
+
+## 2026-12-02: keyboard and controller in gameplay
+
+RE4's HUD input is RE:VS's, at new addresses. `GM_CtrlLyt_Input` is a static object at **0x1dc3b4**
+(`Get_Inst` 0x6bbb4). Its `_HdlInput_*Btn(this, part, msg, data)` handlers OR a bit into **+0x28** on a press
+(msg 0) and into **+0x2c** while held (msg 1). RE:VS used +0x24 / +0x28.
+
+| Bit | Handler | Meaning |
+|---|---|---|
+| 0x10 | `_HdlInput_PostBtn` 0x6d018 | lower the gun ("Post", shown above the gun button while aiming) |
+| 0x20 | `_HdlInput_EveBtn` 0x6d02c | action button (contextual: "Jump Down", doors...) |
+| 0x40 | `_HdlInput_AshBtn` 0x6d040 | Ashley |
+| 0x80 | `_HdlInput_GunBtn` 0x6d054 | raise the gun; fire while aiming |
+| 0x100 | `_HdlInput_KnifBtn` 0x6d074 | knife |
+| 0x200 | `_HdlInput_ScopeBtn` 0x6d094 | scope |
+| 0x400 | `_HdlInput_MenuBtn` 0x6d0b4 | menu (top-left; opens the inventory) |
+| 1/2/4/8, 0x3000, 0x4000-0x20000 | `_HdlInput_Pad` 0x6d794 | stick directions, tap (reload), double flicks (data 1-4: forward, back, left, right) |
+
+Player: `GM_CtrlMain_Player::Main_Mission` 0x8ffb4 (the step), `_Change_State(short)` 0x89a4c. States seen: 0 move,
+1 raising the gun, 2 aiming, 3 lowering, 6 firing, 8 reloading, 0x10 / 0x15 knife (then 2 with the knife), 0x21
+menu / turn.
+
+HUD positions (landscape points): virtual stick centre (73, 247) (the same as RE:VS), gun (441, 210), knife
+(406, 281), menu (40, 28), Post (438, 137) while aiming.
+
+`player.rs` hooks both functions and ORs the port's bits into +0x28 / +0x2c at the start of `Main_Mission`.
+`input.rs` drives the stick with finger 2 (pushed up to 45 points) and maps the keys and buttons (table at the top
+of `input.rs`): W A S D / left stick, right mouse / LT hold to aim, Space / left click while aiming / RT fire, E / A
+action, F / B knife, R / X reload, Tab / Esc / Y / Start menu, Q / LB Ashley, C / D-pad down turn around. All of it
+only while `Main_Mission` ran in the last 5 frames. `--key` also takes `Pad:a` and `Axis:lefttrigger=1`.
+`RE4_PLAYERLOG=1` prints state changes and bits sent.
+
+Checked by script (`--key`): move, turn, aim, fire (ammo 10 → 9), lower, knife, reload, turn around, menu. The
+action button and Ashley: see "controls checked" (2026-12-04), they tap the HUD buttons.
+
+## 2026-12-02: keyboard and controller in menus
+
+`lyt.rs` walks the game's layout trees. `LYT_CmpProduct::Draw()` is **0x2f184**. Unlike RE:VS it recurses into the
+children (a hidden part returns at once, otherwise its children are drawn and then `doDraw`, vtable +0x24), so the
+hook fires for every part. The first call of a frame for a tree is its root, and the walk skips parts it has
+already seen. The part layout is the same as RE:VS: +0x08 node (node +0x30 name), +0x0c children, +0x18 count,
++0x3c x y w h, +0x4c alpha, +0x50 enabled, +0x51 visible (`Set_StateVisible` 0x2f1dc, `Set_StateEnable` 0x2f234).
+Button classes come from `doMsgProc`, **vtable slot 11** (vptr = vtable + 8): Button 0x35680, PushButton 0x5df30,
+ActionButton 0x394c0, SliderButton 0x38954, ToggleButton 0x38f88, Switch 0x37368, TableViewItem 0x3a914.
+
+A visible list under a popup is not hidden. On the chapter detail screen, `MTblView` (the chapter list) is
+`en=0`, but its rows are still visible and enabled. So a button counts as enabled only if every part above it is.
+
+Screens seen (button names): main menu `BtnStart` / `BtnCoinShoot` / `BtnHistory` / `BtnOption` / `BtnBack`;
+difficulty `Dec` / `Inc` / `BtnOK`; chapter list table rows `Item1..4` (`Item0` / `Item5` are 1-point spacers) with
+`BtnHelp` / `BtnDate` / `BtnMode`; chapter detail `BtnSelect` (start) / `BtnScore`; mission intro `BtnSkip` (root
+`Sub_GmEvent`); Game Over `BtnRetry` / `BtnDifficulty` / `BtnRetire` (`Bio4_CTTask_GameRetry`); inventory table
+rows + `BtnBack`. The gameplay HUD root holds `cmp_btn_F_status` (menu), `ActBtn_Event/Post/Ash/Gun/Knif/Scope`
+(ActionButton) and `Pad` (`LYT_Cmp_VirtualPad`).
+
+`input.rs` menus: focus box (gfx.rs `focus`), the nearest button in the pressed direction, presses on finger 3
+(the slider is dragged across), `BtnBack` on B / Esc, a screen tap when there are no buttons (title). Checked by
+script: title → Start → difficulty OK → chapter → Select → skip intro → gameplay (keyboard), Game Over D-pad + A →
+Retry (controller), inventory Tab → Down → Esc (keyboard).
+
+Saves: `Documents/save6.dat` (+ `cloudiaDatabase.db`). The save moves on with every scripted run, so the same
+taps land in other chapters. For repeatable tests, copy a home folder and run with `--home=<copy>` (this session
+used `build/home_base` → `build/home_t`).
+
+Not done: no on-screen hints for keys. (Slider, inventory pages and item actions: see "controls checked".)
+
+## 2026-12-04: re4-check on RE4
+
+`re4-check` runs each translated function on dynarmic (touchHLE's ARM CPU) and as the compiled C from the same
+random registers and memory, and compares registers, flags, VFP state and every written page.
+
+Setup on this machine: touchHLE cloned into `D:\Projects\Other\touchHLE-src` (the default `TOUCHHLE_DIR`, next to
+this repository) with only the `vendor/dynarmic` submodule, Boost 1.81 headers in `vendor/boost` (from
+archives.boost.io, as touchHLE's `dev-docs/building.md` says), and `cargo build --release -p
+touchHLE_dynarmic_wrapper` with the CMake that ships with Visual Studio 2022
+(`Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin` on `PATH`). About a minute.
+
+**Local patch to touchHLE needed**: `src/cpu/dynarmic_wrapper/lib.cpp` `ExceptionRaised` treats
+`UnpredictableInstruction` like `UndefinedInstruction` (halts the run). Without it, a random input that sends a
+function through a garbage member-function pointer to a halfword address in ARM state (first seen with
+`LYT_EventHandlerImpl<Bio4_CTTask_HistMain>::Post`, 0x9ddc, landing on 0xfd996) makes the wrapper `abort()` the
+whole checker. A code-fetch filter in the checker can't catch it: dynarmic fetches the aligned word.
+
+Checker changes:
+- **Sentinel moved.** The fake return address (an `svc #0x5a5a`) was at 0x3000, header padding in RE:VS; in RE4
+  `__text` starts lower and 0x3000 is a function (`__static_initialization_and_destruction_0`), so every run returned
+  at once. Now 0x3000_0000.
+- Inputs are seeded per function (from its address), so any result reproduces with `re4-check <ipa> build N <addr>`.
+  A run with one shared random stream hung for over an hour at an unknown function and could not be reproduced.
+- A watchdog prints `watchdog: <addr> still running after N s` for a function that takes over a minute.
+- `RE4_TRACE=1` also prints the input number, dynarmic's halt (`res`, `pc`, `cpsr`) and when the C side starts.
+
+Results (10,696 functions, game + libs; 27 minutes for 100 inputs):
+
+| Inputs each | Pass | Differ | C halted | Never returned on dynarmic | Always reached untranslated code |
+|---|---|---|---|---|---|
+| 12 | 10,166 | 0 | 0 | 525 | 5 |
+| 100 | 10,191 | **0** | 0 | 494 | 11 |
+
+The 505 unchecked ones barely move with a 40x step budget (`RE4_TICKS=2000000`: 1 more passes), so they aren't
+long loops: random pointers send them out of the game's code (168 of them make indirect calls). By area: gm_match
+148, menus 99, objc_app 99, bio4 59, engine 29, gm_hud 17, zlib 15. Real inputs would cover them: the ReVS
+recording pipeline (`--replay=`, a patched touchHLE that records every translated function's entry state) would
+need touchHLE to run RE4 first.
+
+Files: `build/check_all_100.log`, `build/check_passed_100.json`, `build/check_unchecked.json` (the 505).
+
+## 2026-12-04: saves
+
+`Bio4_UserData` (instance 0x1daa58) holds the save. `Load(long)` 0x24804, `Save(long)` 0x24340 (the argument picks
+sections: 0xff all, 0x4 options, 0x20 at a mission start; 22 callers), `Clear(long)` 0x24ac0, `_create()` 0x24b68.
+`Bio4_UserDataCVT` (`Check_isSaveFlie` 0x11b94, `Read` 0x11a0c) converts an older version's save (the binary also
+names `save5.dat` and `save.dat`). The file is `Documents/save6.dat`, 10,400 bytes, plus `cloudiaDatabase.db` (ads).
+
+Boot with a save: `Clear` then `Load`, then `Save(4)`. Boot with an empty home: `Clear`, `_create`, `Save(0xff)`
+(writes a new `save6.dat`), the CVT check, `Load`, `Save(4)`.
+
+Checked across restarts (scripted run to gameplay twice on the same `--home`): the only bytes that change are
+0xe4 / 0xe7, a counter that went 18 -> 20 in the first run and 20 -> 21 in the second, so the second run started from
+what the first one wrote.
+
+`--import-save=DIR` (import.rs) now looks for RE4's names: `Documents/save6.dat`, or `save5.dat` from an older
+version (the game converts it). DIR is the game's app folder from a device backup or touchHLE
+(`touchHLE_sandbox/jp.co.capcom.res4`), or its `Documents` folder. The port's previous files are moved to
+`Documents.before-import-<unix time>`. Tested: import into an empty home, over an existing save (kept aside), and a
+folder with no save (error). Not tested: a real save from an iOS device, and a `save5.dat` conversion.
+
+## 2026-12-04: movies
+
+The four movies in the bundle are MP4 files, H.264 **Baseline** (profile 66, level 2.1) 480 x 320 at 30 fps, with
+AAC 44.1 kHz sound: `res4.m4v` and `bio4.m4v` 40.6 s, `buki.m4v` 7.3 s, `ending.m4v` 48.3 s. The game picks
+`MyMovieAdapterViewController40` and plays through `MPMoviePlayerViewController` (autoplay on
+`presentMoviePlayerViewControllerAnimated:`), waits for `MPMoviePlayerPlaybackDidFinishNotification`, then calls
+`dismissModalViewControllerAnimated:`.
+
+`movie.rs`: **Windows decodes them** (Media Foundation: the system's own H.264 and AAC decoders, through the
+`windows` crate; nothing is bundled). Two source readers read the file from memory (`SHCreateMemStream` ->
+`MFCreateMFByteStreamOnStream`, content type `video/mp4`): one with only the audio stream turns the whole sound into
+16-bit PCM at once, mixed like an AVAudioPlayer (audio.rs `play_movie_sound`); the other, with only the video stream and
+`MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING`, gives RGB32 frames one at a time (read one ahead; only the last frame due
+is converted to RGB). On other systems `open` fails and the movie is skipped as before (no decoder there yet).
+uikit.rs: `play` / presenting the view controller starts it (the URL from `initWithContentURL:`); the run loop also
+wakes for the next movie frame and shows it with gfx.rs `show_movie` (aspect kept, black bars), which counts as a
+presented frame; the game's own `presentRenderbuffer:` frames are neither shown nor counted meanwhile. Any key press
+among Enter, Space, Esc, E, Backspace, a controller button or a click skips it (the press doesn't reach the game); then
+the finish notification is posted. `stop` ends it without one.
+
+(First version, same day: OpenH264 + symphonia's AAC / MP4 reader. Replaced by Media Foundation so no H.264 / AAC
+decoder ships with the port; the picture and sound levels came out the same.)
+
+Seen: `res4.m4v` plays at boot (from frame ~101, 1,213 of 1,219 frames shown), then the title; after ~10 s idle on the
+title the game plays it again (attract loop). Skip with Enter at frame 200 -> title; a tap then opens the main menu.
+`bio4.m4v`, `buki.m4v`, `ending.m4v` were checked by swapping the file (`RE4_MOVIE=ending.m4v` plays that file for
+any movie request): all decode with sound (output peaks 6,164 to 20,405 with movies vs 2,458 without). When the game
+itself plays those three is not known yet (the names are built at run time; `ending.m4v` presumably after the last
+chapter).
+
+Scripted runs: the boot movie's ~1,200 frames move every scripted frame number, so the scripted commands use
+`--no-movies` (skip at once, as before). Scripted `--key` presses now go through the same path as window events
+(`input::due_script`), so they skip movies too.
+
+Linux / macOS: movies are skipped until a system decoder is wired there (GStreamer / AVFoundation).
+
+## 2026-12-04: controls checked
+
+Run with `--controller=9` in tests (no real pad: a connected Xbox controller's input got into scripted runs).
+
+- **Inventory pages** (Weapons / Map / Treasure) switch by a sideways swipe on the header, not by buttons:
+  `LYT_Cmp_PageControl` (`doMsgProc` 0x58544, `Kind::Page` in `lyt.rs`). Q / PageUp / LB = previous, R / PageDown /
+  RB = next; `input.rs` drags at y = 20 across 200 points. Checked: all three pages.
+- **Item submenus** (`BtnEquip` / `BtnThrow` / `BtnCancel`, `BtnUse` / `BtnComb` / `BtnCancel`, `Grp_Use` with
+  `BtnUseLeon` / `BtnUseAshley`): when only some buttons of a screen are new (a popup), focus goes to the preferred
+  one (`BtnOK` / `BtnStart` / `BtnYes` / `BtnSelect`) or else the top-left new one. Before, it landed on
+  `BtnHelp` (item description). Checked: First Aid Spray → Use (the count shown went 10/60 → 8/60).
+- **Chapter list scrolling**: Up / Down past the first / last visible row drags the list by one row (the tallest
+  visible row's height). Checked: from chapter 20 up to chapters 10-13.
+- **Slide-to-confirm** (`SlBtnYes` + `BtnNo`) only appears with an empty save, after the difficulty OK. Enter on
+  the slider drags it across: checked with an empty `--home`.
+- **Action button (E / A)**: setting bit 0x20 in `Main_Mission` did nothing at a door; the door check runs before
+  the player's step. E / A (and Q / LB for Ashley) now tap the on-screen `ActBtn_Event` / `ActBtn_Ash` when it
+  is shown and enabled, and fall back to the bit otherwise. Checked at the Basic Training door (empty save):
+  "It's locked. It looks like I need a key to open it."
+
+```
+target/release/re4-run.exe build --home=build/home_f --no-movies --controller=9 --frames=1450 --tap=200:240,200 --tap=500:240,93 --tap=650:240,277 "--key=760-762:Return" "--key=840-842:Return" "--key=900-902:Return" --tap=1000:40,280 --tap=1060:40,280 --tap=1120:40,280 --tap=1180:40,280 "--key=1250-1290:D" "--key=1300-1302:E"
+```
+
+**Ashley (Q / LB)**: checked in chapter 7 "To The Castle Gate": Q tapped `ActBtn_Ash`, her status icon went
+from "follow" to "wait", and she stayed behind when Leon walked on.
+
+Reaching chapters from `build/home_base` (opens at chapter 20; no slider with this save): title → main menu →
+difficulty, Escape at 1000, then Up every 20 frames from 1040; 15 Ups = chapter 7, 16 = chapter 6, 19 = chapter 5 (the list
+scrolls by visible rows, so the count is not one per chapter). Then Return (detail), Return (Select), taps at
+(40, 280) to skip the intro.
+
+```
+keys="--key=1000-1002:Escape"; for i in $(seq 1 15); do f=$((1020+i*20)); keys="$keys --key=$f-$((f+2)):Up"; done
+re4-run build --home=<copy of home_base> --no-movies --controller=9 --tap=200:240,200 --tap=500:240,93 --tap=650:240,277 $keys "--key=1440-1442:Return" "--key=1500-1502:Return" --tap=1620:40,280 --tap=1690:40,280 --tap=1760:40,280
+```
+
+(Gameplay from about frame 1900.)
+
+## 2026-12-04: 60 fps and the texture list
+
+**60 fps** (`interp.rs`, from RE:VS; `--fps=60` is now the default, `--fps=20` turns it off). The game still steps
+at ~21 Hz; after each step the run loop draws 2 more frames with the camera, models and animation blended between
+the last two steps (delay mode: the picture is one step behind).
+
+- In-between frames call **`Bio4_FrameWork::_drawState(this, state, arg)` 0x1a348** (`main.rs` `RENDER`) with the
+  arguments the step's own call had. `-[Bio4AppView onTick]` → `CT_Application::Main()` → `Bio4_FrameWork::doMain`
+  runs `_execState` (the step) then `_drawState` (draw and `Bio4_Render::Swap`). The old `RENDER` (`CT_Application::
+  Main`) would have run a step too.
+- **Camera**: unlike RE:VS, RE4 hands the camera to the engine during the step (`GM_CtrlMain_Camera::Main` →
+  `ERP_Camera::Set_G3D` 0x15924 → `_mceGraphics3D_setCamera` 0x15e2f4, return address 0x15940), and drawing
+  uses the engine's copy. The step's call gets the blended matrix for the step's frame; each in-between frame calls
+  setCamera again itself (`interp::extra_camera`) before drawing. `GM_CtrlMain_Camera::Draw` is empty.
+- **Models**: `_mceGraphics3D_drawFigure` 0x15eb20, from `GM_Element_Model::Draw` 0x9ca48 / `Direct_Draw`
+  0x9c9bc. Attached draws (not blended again): `GM_Obj_Eqp_Weapon::Draw_Direct` 0xcacfc, `GM_Obj_Eqp_Plaga::
+  Draw_Direct` 0xca14c, `GM_Hdl_EffBase::Draw_Direct` 0xbe1a8, `GM_CtrlSub_LaserSite::Draw` 0x966ac.
+- **Animation**: `_mceAnimatable_setFrame` 0x172d20 from `Set_DrawAction` (return 0x9c6dc),
+  `_mceActionController_setFrameAll` 0x14f350 from `Set_DrawActions` (return 0x9c6a0), and
+  `_mceFigure_setFrame` 0x1599ac from `GM_Element_Model::Direct_UpDate` (return 0x9cd34, frame = model +0x5c):
+  direct draws (held weapons, the villagers' Plagas, stage and fixture animations). The Plaga's figure is shared
+  between villagers, so that one is keyed by the model (r5 at the call), not the figure. Without it a villager's
+  Plaga only moved on step frames.
+- **Step logic in drawing code**: `GM_MisConduct::Draw` 0x9d460 reads the step's event (this +0x4a: Open...),
+  passes it to `GM_CtrlLyt_Input::Set_EveBtn` 0x6d728 and `GM_CtrlLayout::Set_WinActMess` 0x6b224, then sets it
+  to -1. In-between frames get the step's event back (`EVENT`, as RE:VS) and skip `Set_EveBtn` (`STEP_ONLY`).
+  `Set_WinActMess` must run: it draws the prompt's label ("Open" flickered when it was skipped).
+- The layout walk (`lyt.rs`) only runs on step frames (in-between frames only redo the HUD hiding,
+  `on_extra_draw`); in-between frames are skipped while a movie plays.
+- `RE4_RENDER_DIFF=F` (one extra `_drawState` at frame F) in Basic Training: 43 words change, all draw stamps
+  (the same counter in many objects) and the render list. Layout animation runs in `LYT_CmpProduct::Frame()`,
+  not `Draw()`.
+
+Checked (Basic Training, empty save): turning and walking, frames saved with `RE4_EXTRA_SHOTS`; the
+in-between frames sit between the step frames (Leon's turn, his gun, the camera). Menus, slide-to-confirm, the
+door's action button ("It's locked") and Options work at 60 fps with the same scripted frame numbers (only step
+frames are counted). 99 % of full speed; ~2 % of the in-between frames were dropped to keep up, mostly while
+loading. Env: `RE4_INTERP=0/1/2` (off / delay / predict), `RE4_EXTRA_RENDER=N`, `RE4_INTERP_LOG=1` (camera moves
+per step: ~1.0-1.4 units walking), `RE4_INTERP_DRAWS=F-G` (every model draw).
+
+With enemies (chapter 3, a Plaga villager on the village path): the villager, his Plaga and Leon move between
+step frames. 98 % of full speed.
+
+**Texture list** (`tools/textures.txt`): 24 hashes from `--dump-textures` runs (title, menus, Help, Basic
+Training, chapter 3, chapter 7 with the inventory pages): 4 text sheets, 6 UI sheets, 6 pictures, 1 `sharp`,
+7 3D atlases (`model`, Real-ESRGAN only). The port enlarges the 17 2D ones itself at load (95-97 % speed in those
+runs, the loss while loading); they draw correctly (title, menus, HUD, inventory checked). Not listed yet: the
+shop, other chapters. `MENU_FONT` / `ICON_SHEET` (textures.rs) stay 0: nothing in
+the RE4 port draws its own text or icons yet (the candidates are `472a77af9c172955` and `dd03c4452c8f1094`).
+
+## 2026-12-04: release cleanup (RE:VS leftovers)
+
+- Release name **`Rust.Recomp.RE4`** (repository `albertoha94/Rust.Recomp.RE4`, confirmed 2026-12-04; no remote
+  is set yet): `tools/release/package.py` (zip name, Real-ESRGAN and third-party texts; touchHLE's GameKit
+  code is not in RE4), `tools/release/recomplauncher.json` (name, repo, the .ipa label:
+  `Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa`, version 1.04.10). New `tools/release/notes/header.md` (notes.py
+  needs it; each release still needs its own `notes/v<version>.md`).
+- Issue template: RE4's game, version and screens (chapters, inventory / map, movies, Coin Shoot / History).
+- Build scripts, `re4-analyze` description, comments naming the RE:VS .ipa or app.
+- Guest bundle path `/User/Applications/00000000-0000-0000-0000-RE4-PORT0000/Res4.app` (was `RE-VS-PORT00`; saves
+  are not affected, they live in `<home>/Documents`). PVRTC decoder symbol `rc_decompress_pvrtc`.
+- Font: `FIND_GLYPH` is RE4's `rcx::font::ImageFont::FindGlyph` 0x282b4, now hooked, and `MENU_FONT` is
+  `472a77af9c172955`: "font: the game's menu font ..., 173 glyphs". The actions bar and prompts use it (see
+  "reload, aim, dodge and the UI"; labels fall back to a 5 x 7 font until it is known).
+- Removed dead code: `notice.rs` (RE:VS's control-scheme notice; it drew at the top corners, over RE4's menu
+  button and life bar), the touch "claimed" finger path (RE:VS's colour menu), unused helpers. `re4-run`,
+  `re4-analyze` and `re4-prepare` build without warnings.
+- Kept on purpose: `REVSREC1` / `revs_record.rs` in re4-check (the patched touchHLE recorder's format),
+  `subsystems.rs`' `BioVS_` rule (harmless), the RE:VS history in docs.
+
+Checked: Basic Training door script (action button, save written, 95 % speed). The 25 "not found" files are the
+game's probes for optional files (`save5.dat`, `3d_*.h2z`), the same as before.
+
+## 2026-12-04: reload, aim, dodge and the UI (from RE:VS's UI handoff)
+
+User reports: "reload by shaking" in Basic Training did nothing with R / X; after the first shot the gun stayed up
+(LT / right mouse released didn't lower it); RE:VS's dodge was missing.
+
+- **Reload (R / X)**: the game reloads when the device is shaken. `-[Bio4AppView accelerometer:didAccelerate:]`
+  0x13cc0 tail-calls the app's vtable slot +0x30, `CT_Application::OnShake` 0x123f0 → `LYT_MessageQueue::OnShake`
+  0x35d74 (message 5) → `LYT_Cmp_VirtualPad::doMsgProc` → `_HdlInput_Pad` → `GM_CtrlMain_Player::_Check_Reload`
+  0x8ea0c → `Bio4_AttacheCase::Reload` 0x107f4. The port remembers the app object (hook at 0x12304, r0) and calls
+  slot +0x30 on R / X (`main.rs` `shake`). Setting the stick tap bits 0x3000 in `Main_Mission` came too late. Checked
+  with `--coverage`: `_Check_Reload` and `Reload` run.
+- **Aim stuck**: releasing LT / right mouse sent "Post" (0x10) once; during a shot's recoil (state 6) the game ignores
+  it. Now the release is remembered and Post is sent at each step until the player is back in state 2 and takes it
+  (`input.rs` `lower`, `player::ready_to_lower`). Checked: fire, release during the recoil, Post at the first state-2
+  step, gun lowered.
+- **Dodge** (as RE:VS): `_State_AtkAimM` 0x8f5a8 tests the stick's double flicks 0x4000 / 0x10000 / 0x20000 / 0x8000
+  and plays movements 0x11-0x14. D-pad and Shift + W / A / S / D send them on a press (`player::FLICK_*`); W A S D
+  don't walk while Shift is down; C still turns around. Checked in Basic Training, aiming with LT: Shift+A, Shift+D
+  and Shift+S each go to state 0x21 (movement) and back to aiming (`RE4_PLAYERLOG=1`). The D-pad is not tested
+  (no scripted pad press in that run).
+- **UI** (`Rust.Recomp.ReVS/out/handoff/UI-HANDOFF.md`):
+  - `palette.rs`: the one colour table (ACCENT, ACCENT_HI, CORNER, PLATE, INK, FACE, WHITE); the selection box and
+    pointer in `gfx.rs` use it. First RE:VS's teal; changed the same day at the user's request to the orange of
+    RE4's HUD buttons (sampled about 200, 130, 75; ACCENT 0.80, 0.50, 0.26, ACCENT_HI 0.98, 0.72, 0.44) with
+    warm dark browns for the plates and keycap faces.
+  - `actions.rs`: the actions bar, bottom left in every menu (18 points high at 4, 298), for the device of the last
+    input (key / mouse → keycaps, button / stick → discs): Select (A / Enter) when the screen has buttons, Back
+    (B / Esc) for `BtnBack` or a dialog's `BtnNo` (B / Esc now press `BtnNo` when there's no back button), Help
+    (View / F1, new: presses `BtnHelp`), Page (LB RB / Q R) on the inventory's page control. One-letter keycaps use
+    12-point text: RE4's font draws an ornate E that read as B at 10.
+  - `lyt.rs` `keep_clear`: a game button in the lower half under the bar moves up above it (its rectangle, picture
+    and touch areas +0xb4 / +0xc8). RE4's `BtnBack` (bottom 295) clears the bar already; the event screen's
+    `BtnSkip` (7, 249, 64 x 64) moves.
+  - Interact prompt (`lyt.rs` `event_prompt`, `input.rs` `gameplay_ui`): RE4 has `MesWinAct` (the "Open" window,
+    130, 139, 220 x 34; there is no `MesWinItm` in RE4's layouts) and `ActBtn_Event` > `Img`. While the step has an
+    event (`main::event_now`, the byte `GM_MisConduct::Draw` reads) and the window is shown, the picture is moved
+    40 x 40 under the window, opaque and untinted, with an E keycap / (A) disc scaled to 30 points on its right.
+    Unlike RE:VS, RE4's HUD buttons are visible, so the picture's fields are saved and put back exactly afterwards.
+  - Checked by screenshots (Basic Training, empty save): main menu, difficulty, slider, chapter detail with the
+    keyboard and the controller scheme; F1 on the chapter list opens its help and the bar shows only Back; the
+    door's "Open" with the door icon and E / (A).
+- **Title "Press any key"** (user request): the title's gold "Tap" is the picture `ImgTouch` (159, 250, 163 x 35,
+  next to `2d_title_bio4`), faded by the game (+0x4c). `lyt.rs` `title_press` gives it a size of 0 each draw (its
+  tint +0xac is RGBA but the A byte does nothing for pictures: clearing the R byte only turned "Tap" green), and
+  `input.rs` draws "Press any key" in the game's font at its centre, `ACCENT_HI`, with the game's fade. Size 54
+  (cell height): its letters are as tall as "Tap" was (about 28 points from the capital's top to the descender's
+  bottom, measured in screenshots; at 24 they were 12.5), about 175 points wide.
+  The font wasn't known yet on the title (it was taken from the first `FindGlyph`, in a menu): `font.rs` now also
+  hooks `ImageFont::ReadBinaryData` 0x2844c and reads the object once its table is filled (`font::poll`). Two
+  512-wide fonts load (1470 glyphs, then the 173-glyph menu font); the last one is kept, as before. Checked by
+  screenshots at frames 150 / 170 / 190 (the line fades with the game) and Enter still opens the main menu.
+- Tests: `esrgan` / `textures` tests still had RE:VS's list sizes; now 24 listed and 17 built in.
+- **E stopped working at doors** after the interact prompt moved the icon: an `LYT_Cmp_ActionButton` takes touches
+  on its picture, not on its own rectangle (339, 179, 64 x 64), so the tap at the button's centre missed. E / A now
+  tap the moved picture (`lyt::event_icon`) while the prompt is up. Checked: Basic Training door, "It's locked".
+- **The rest of the UI handoff** (updated the same day):
+  - The selection box always shows in menus (it was hidden until a key moved it and after a mouse click); the mouse
+    moves it to the button it goes over (`Input::Hover`). `BtnHelp` is skipped unless it is the only button.
+  - Backtrack (`lyt.rs` `BACK`): `BtnBack`'s pictures get visible = 0 each draw, the button stays (B / Esc press
+    it) and is never moved by `clear_bar`; a mouse press on its spot is dropped (with its moves and release).
+  - Main menu (`BtnStart` + `BtnOption` + `BtnCoinShoot`, no `BtnNo`): B / Esc close the game, the bar shows
+    **Quit**. **OK** (Menu button, `Pad::Menu`) presses `BtnOK` and shows on the controller's bar.
+  - `notice.rs` (from RE:VS, in the palette): "Control scheme changed." top left and the scheme's icon top right,
+    "Control disconnected" when a controller is unplugged; the scheme now comes from it (a stick past the dead zone
+    or a trigger past half way counts as the controller). Before any input: the controller if one is connected.
+  - `controls.rs` (from RE:VS): F1 / View in gameplay shows the controls picture for the scheme in use, with RE4's
+    actions (move / aim, turn, dodge, step forward, action, reload, knife, Ashley, aim, fire, inventory). Not ported:
+    RE:VS's help icon next to the pause button (6.4): RE4's HUD shows its own "?" button.
+  - Checked by screenshots: title, main menu with Quit (Esc closed the game), difficulty with OK (controller),
+    chapter list and Esc back to the difficulty with no back arrow drawn, the controls picture in both schemes with
+    the notice ("Control scheme changed.", View then F1), F1 again hides it. Not tested: mouse hover and a mouse
+    press on the hidden back button (no scripted mouse moves), a real controller unplug.
+- **User round 3** (screenshots):
+  - Cutscenes and message windows (`Sub_GmEvent`, `MesWinNor`: `BtnSkip` 7, 232 and `BtnNext` 409, 249): the bar
+    shows **Next** (A / Enter, the box stays on `BtnNext`; `BtnSkip` leaves the focus list) and **Skip** (B / Esc;
+    `back_button` falls back to `BtnSkip`). Checked: Esc on "It's locked" pressed `BtnSkip`.
+  - "Take ...?" (`MesWinItm`): the box starts on the checkmark `ActBtn_Get` (new `preferred` list); B / Esc press the
+    window's other button. Not tested by script (no item on the Basic Training path); the names come from the
+    user's log.
+  - HUD (`lyt.rs` `hide_hud`): `cmp_btn_F_status` (menu icon), `ActBtn_Gun`, `ActBtn_Knif`, `ActBtn_Post`,
+    `ActBtn_Scope` and the virtual stick `Pad` get their pictures' visible = 0 each draw (the stick's `TouchArea*`
+    stay: the port's finger still moves it). The red circle was `ActBtn_Event` > `Effect` (alpha 0xa0, at the
+    button's own place): hidden too. `ActBtn_Ash` (Ashley's follow / wait) and the tutorial's `BtnHelp` stay.
+    Checked: walking, aiming, the door prompt with no ring.
+  - Dodge from quick W A S D taps: a quick tap moves the virtual stick out and back, which the game's
+    `_HdlInput_Pad` takes as a double flick. `player.rs` now clears the flick bits 0x4000-0x20000 the game set at
+    each player step and keeps only the port's (Shift + W A S D, D-pad, C). Checked while aiming: three quick A taps
+    gave no dodge; Shift + A and D-pad right gave movement 0x21.
+- **User round 4**:
+  - **Screen recording**: recorders got about one frame a second (the user's video: 4 frames in 3.2 s). Full screen
+    was SDL's "desktop" full screen, a GL window exactly covering the screen, which the driver shows directly
+    (independent flip), past Windows' compositor. Reproduced: 40 screen grabs (`CopyFromScreen`) in 6 s during the
+    Capcom logo's fade were all the same picture. Full screen is now a borderless window one pixel taller than the
+    screen (`window.rs` `toggle_fullscreen`, Alt+Enter still switches): 39 of 40 grabs differed.
+  - **Red circle**: the user's video shows it during "Break Free" at the action button's place: `ActBtn_Event` >
+    `Effect`, drawn by a Draw call of its own while the button is hidden, so hiding it in the button's walk missed
+    it. `lyt.rs` remembers the hidden HUD parts (`HUD_PARTS`, address and name) and hides them again at their own
+    Draw. Not reproduced by script (no "Break Free" on the Basic Training path).
+  - **Main menu Esc**: with a save the main menu has `BtnContinue` instead of `BtnStart`, so it wasn't recognised
+    and Esc pressed `BtnBack` (back to the title). `main_menu` now takes either, visible (enabled or not). Checked
+    with a copy of the user's save: Esc closed the game.
+  - **Skip / hover**: `BtnSkip` is back in the focus list (the mouse and arrows can reach it; the bar shows Next
+    only while the box is on `BtnNext`). Esc pressed `BtnSkip` on the Basic Training intro and on chapter 1's
+    prologue ("1998..."), both skipped; not reproduced as "does nothing" (the user was recording at the time: a
+    recorder's window holding the keyboard focus would take the key).
+  - **Title credit**: "Recomp by albertoha94" centred one line above the picture's "© CAPCOM 2009" (centre
+    x 240, capitals ending at y 295.75), white Arial regular, capitals 8 points (round 5 moved it back above, in
+    RE:VS's style). Drawn by Windows GDI at the exact pixel size (`systext.rs`, `Ui::SysText` with an alignment:
+    0 left, 0.5 centred; feature `Win32_Graphics_Gdi`); other systems use the game's font.
+- **User round 5** (video on the user's Extreme save, chapter 1):
+  - **Red circle on "Break Free"**, found: the 60 fps in-between frames don't call `lyt::on_draw` (the walk keeps
+    the step's buttons), and while they draw, the game shows `ActBtn_Event` > `Effect` again, so the ring was on 2 of
+    every 3 frames; script screenshots are step frames, which is why earlier checks saw none (`RE4_EXTRA_SHOTS`
+    showed it). In-between draws now call `lyt::on_extra_draw`: the HUD hiding only (`hide_hud`, `BtnBack`'s
+    pictures). Checked: Normal, chapter 1, a "Break Free" with every in-between frame saved: no ring in ~540 frames.
+  - **Laser beam missing**: not a port bug. `GM_CtrlSub_LaserSite::Draw` 0x966ac draws the beam (prim at +0xa4)
+    only if byte +0x12c is set; `Set_LaserDrawFlg` 0x96adc sets it from the difficulty's parameters, and Extreme
+    clears it (Normal draws the beam, the user's save is on Extreme). The port sets +0x12c at each `Draw` (`main.rs`
+    `LASER_DRAW`), so the beam always shows. Checked on a copy of the user's save: beam to the villager's chest.
+  - **Blood "square"** at 0:13: not found yet. In the video: orange bursts on hits, and after the kill a dark square
+    at the corpse (a blood pool?). Bullet hits look the same at 20 and 60 fps and with `--upscale=off`; the effect
+    sheets (`eff_all.mcts`: paletted RGBA8 and PVRTC 2bpp) decode with their alpha. A kill wasn't reproduced by
+    script (the villagers' timing changes between runs).
+- **User round 6** (lists that scroll: chapter lists, the merchant's Buy / Sell):
+  - **Box jumping while a list scrolls**: up / down past a list's first or last visible row already scrolled it
+    (a slow drag on the list), but the table's rows are recycled cells that grow and shrink during the drag, and
+    the focus code took the change for a popup (new buttons: the top one gets the box), so the box jumped and the
+    next presses went nowhere. The screen signature (`input.rs` `menu`) now counts a list once (`#list`), and the
+    popup check treats rows the same way. Checked: Story list 1 to 9 one row per Down with the box on the new row;
+    the Sell list 8 rows down and 6 back up.
+  - **Chapter lists' side buttons**: `BtnDate` (the phone: the add-on store, which needs Apple's servers and stays
+    on "Connecting...") is hidden like `BtnBack` (pictures visible = 0, a mouse press on it dropped, not
+    focusable). `BtnMode` (Story / Mercenaries) stays drawn but is out of the focus: Q / E and LB / RB press it
+    when the screen has no page control, and the actions bar shows "Mode" (`Act::Mode`). With both out of the
+    focus, Down at the last row scrolls instead of jumping to them. Checked: R switched to Mercenary Mode.
+- **User round 7**:
+  - **Q / E** for pages and the Story / Mercenaries switch (was Q / R); E no longer confirms in menus (Enter /
+    Space / A do). Gameplay keeps E (action), Q (Ashley), R (reload). Checked: E pressed `BtnMode`, the bar shows
+    "Q / E".
+  - **Mouse wheel** flicks the list under the mouse (else the focused one, else the screen's): a quick drag of
+    0.6 row per notch over 3 frames, lifted while still moving, so the list glides on with its own momentum like
+    a mouse drag (the first version, one slow row-drag per notch, felt too slow). Notches turned while a flick
+    plays are added to the next one (at most 6). Checked: one notch about a row, two notches up glided 4 rows.
+  - **"Take ...?" window** (`MesWinItm`), the user's mockup: its two round buttons move from the right edge to
+    side by side under the window's right half, checkmark `ActBtn_Get` at (285, 232) and return at (349, 232),
+    each with its key drawn under it (Enter / Esc, or A / B, `input.rs` `TAKE_KEY`); the actions bar isn't drawn
+    for this window. `lyt.rs` `take_layout` moves each button (positions, screen rect, drawn place, touch areas
+    +0xb0 / +0xc4) from where it is before every draw. (A first try misread the mockup's white boxes, which mark
+    where the buttons were, as their new place: nothing moved.) The box went to the return button because the
+    window slides in: the focus is a point, set on the checkmark's first place, and the nearest button later was
+    the other one. A new screen's chosen button is now followed by name (`focus_name`) until the player moves the
+    box. **Not checked in game by script**: no scripted path reaches an item.
+  - **Knife**: F / B raises it; held, it stays out until released (Post when the game takes it); a tap under
+    0.3 s leaves it out (the old way). With it out, left mouse / Space / RT / F again slash: the knife bit pressed
+    and held (the game slashes only while it is down; a press alone did nothing). Before, holding F held the bit
+    and slashed over and over. Checked (`RE4_PLAYERLOG`): hold 0x10 → 2 → released → 0x14, 0x11, 0; tap → 2 and
+    stays; Space and F → 6 → 2 each.
+  - **Mouse aim**: while the right mouse holds the aim, or the knife is out, the mouse is captured (SDL relative
+    mode) and its speed tilts the virtual stick: averaged over 0.06 s, 120 points a second is full tilt (the game's
+    fast turn), slower is its slow turn. Keys and the controller stick still win when used. Checked with the new
+    scripted `--key=F1-F2:MouseRight` / `MouseMove:dx,dy`: right, up and a slow left move turn the aim.
+  - Scripted input also takes `Wheel:n`.
+- **User round 8** (details in `HANDOFF-MESSAGE-WINDOWS-AND-LISTS.md`):
+  - Take window: E (controller A) takes the item, the key under the checkmark reads E; the focus box isn't drawn
+    when the window opens (the first direction press shows it, a mouse move over a button too).
+  - "900PTAS taken" (`MesWinNor`): its arrow `BtnNext` moves to the take window's return spot (349, 232) with E / A
+    under it, same hidden box, no bar. Not checked by script (no pickup reached).
+  - Aim after a reload: a right-mouse release during the reload (state 7) asked to lower, but the request was
+    dropped because the state wasn't "aiming", so the gun stayed up. The request now waits until the gun is up
+    again and is dropped only once it is down (`player::idle`). Checked: released at 2130 mid-reload, lowered 2134.
+  - Gameplay help icon, top left (centre 20, 20, 28 points): the game's own "?" from its round icon sheet
+    `dd03c4452c8f1094` (now wired: `textures::ICON_SHEET`, cell 163, 1, 52 x 52, tinted like the menus' "?"), with
+    F1 (controller View) under it. `Ui::Icon` takes a tint and the sheet's real size (512 x 256).
+- **User round 9**:
+  - Gameplay: the mouse is captured (hidden, kept in the window) the whole time, not only while aiming; it aims only
+    while aiming; a left click that isn't fire / slash does nothing (no hidden cursor tapping the HUD). Out of
+    gameplay the cursor comes back at the window's centre.
+  - Controls picture: C is no longer used (unlit; the binding is gone): Shift + S "Turn around (aiming: dodge
+    back)"; the mouse column has "While aiming - Aim" (a mouse with arrows, `Click::Move`).
+  - Cutscene and message windows (`Sub_GmEvent`, `MesWinNor`, anything with `BtnNext`): the box starts hidden on
+    Next; the bar shows **E** Next (A on a controller); E / Enter / A press Next; `BtnSkip` is out of the focus while
+    Next is there (Esc / B press it). The box had started on Skip. Checked: chapter 1 intro ("1998...").
+  - Item taken windows (`MesWinItm` with one button, "Spinel" / "Playing Manual 1" taken): that button is the
+    window's primary: E under it, E / Enter / A press it, box hidden (`input.rs` `is_primary`). Checked: "Playing
+    Manual 1" taken.
+  - Window / taskbar icon: the .ipa's `iTunesArtwork` (512 x 512 JPEG at the top of the user's .ipa), read at start
+    (`main.rs` `app_icon`, `re4_analyze::ipa::read_root_file`, `jpeg-decoder`). The exe file itself keeps the
+    default icon: nothing of the game is built into the exe.
+  - **First-run shortcuts** (`shortcut.rs`, the user's pick of the icon options): on the first start with a home
+    folder, `<home>/re4.ico` is written from the .ipa's `iTunesArtwork` (resized to 256 x 256, one PNG image in the
+    .ico) and PowerShell (`WScript.Shell`, values passed in environment variables, no window) makes "Resident Evil
+    4 (Rust.Recomp.RE4).lnk" on the Desktop and in Start menu > Programs: this exe, the same game folder and
+    `--home` (absolute), the current folder as working folder, that icon. `<home>/shortcut.txt` marks it done
+    (delete it to make them again). Skipped with `--frames` / `--screenshot` (scripted runs) and `--no-shortcut`.
+    The release still ships nothing of the game: the icon comes from the player's own .ipa on their PC. Checked:
+    both shortcuts made with the right target / arguments / icon, and Windows draws the game's icon on them (.NET's
+    `Icon.ToBitmap` can't read PNG .ico entries; the shell can). The test shortcuts were removed.
+  - From the RE:VS UI handoff (`Rust.Recomp.ReVS/out/handoff/UI-HANDOFF.md`), what RE4 was missing:
+    - The menu pointer (section 1): the port's triangle at the mouse (the screen's centre before the mouse moves),
+      the system cursor hidden in menus (`Window::set_cursor`). It was never set before.
+    - Inventory item menu shortcuts (section 2): Equip / Use 1 / RT, Combine 2 / X, Discard (`BtnThrow`) 3 / LB on
+      the bar while that command is enabled (RE4 has no Give). The box opens on the menu's first command (never
+      Discard) and goes back to the item when the menu closes: the game disables the list under its menu, so the
+      row is remembered whenever a screen change leaves no rows enabled. Checked: Handgun Ammo, Cancel, box back on
+      Handgun Ammo; the bar showed "2 Combine 3 Discard".
+    - Not done: the help icon's mouse click (the mouse is captured in gameplay now).
+- **User round 10**:
+  - Take / message windows that took no press after a mission (box moving, nothing pressed). Likely cause: the touch areas were
+    moved by the same amount as the picture each time; a window reused later had its picture put back but not its
+    touch areas, and the second move took them off the button. They are now set from the button's new place
+    (`lyt.rs` `place_buttons`). Also: leaving the window lifts every touch and clears held input (`Input::Focus`).
+    Not reproduced by script (no scripted path finishes a mission).
+  - Message windows (`MesWinNor`: "A letter with scribbles...", the tutorial pages) laid out like the take window:
+    Next with E under it at the checkmark's place, Skip with Esc beside it. Checked: chapter 1 "Playing Manual 1"
+    pages, E / Return go page by page.
+  - Sniper scope: state 4 (`_State_AtkAimScope`) counts as aiming, so the mouse turns the scope, the left click fires
+    and releasing the right button lowers it; the wheel zooms (`ZOOM` 0x200). Not tested by script (no rifle in
+    chapter 1); checked by hand by the user.
+  - The title credit "Recomp by albertoha94" has a dark outline.
+  - No aim without a weapon (out of grenades: the right click went into an empty aim and the mouse swung the camera):
+    the aim press needs the HUD's gun button enabled (`player::has_weapon`). Checked: handgun aim still raises (1, 2)
+    and lowers (3, 0); the empty case not reproduced by script.
+
+## 2026-12-05: AI upscale of every image, release 0.1.0
+
+- **All images AI-upscaled by setup** (`esrgan.rs` `prepare`): the 241 images of the .ipa (51 PVRTC 3D, the
+  rest 2D and 3D), not only the 44 listed in `tools/textures.txt`. Listed ones keep their model; `skip` (new kind:
+  the 7 that came out wrong: chapter thumbnails, aim ring, effect sheets, small 3D bits) stay as they are;
+  unlisted ones get `realesrgan-x4plus`, or `sharp` when 64 x 64 or smaller. The marker is now
+  `textures/upscaled-all.txt` (the launcher's `done`), so an install made by an earlier build runs setup again
+  and only the missing images are done.
+- **Batched**: Real-ESRGAN runs once per model over a folder (`upscale_many`), after one image alone to see if it
+  runs at all. One run per image spent ~3 s starting up and loading the model even for a 128 x 64 image (GPU at
+  8 %); the first run of a session also took ~2.5 min (Vulkan shader compile). Progress comes from the output
+  folder's file count.
+- **Launcher setting "Graphics"**: AI-upscaled (default, no args) or Original (`--textures=original`: no files from
+  `textures/load`, no built-in enlargement).
+- **Release 0.1.0**: the crates were still at RE:VS's 0.3.2; now 0.1.0. `tools/release/notes/v0.1.0.md`, header
+  text, README rewritten for players (features with test status, playing it, options, controls).
+
+### Next
+
+1. More textures in `tools/textures.txt` (shop, other chapters).
+2. First release: create the `Rust.Recomp.RE4` repository, write `tools/release/notes/v0.1.0.md`, try the release workflow
+   and `re4-prepare` on a clean PC.
+3. Optional: recordings for `re4-check --replay` (needs RE4 running in touchHLE) to check the 505 unchecked functions.
