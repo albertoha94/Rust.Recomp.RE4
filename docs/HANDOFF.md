@@ -7,11 +7,11 @@ the RE: Mercenaries VS. port, which this repo is built from).
 
 | What | Where |
 |---|---|
-| Repo | `D:\Projects\Other\Recomp.RE4` (git initialised, **nothing committed yet**, branch `main`) |
+| Repo | https://github.com/albertoha94/Rust.Recomp.RE4 (branch `main`; first release 0.1.0) |
 | Game | `File\Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa` (git-ignored, `/File/` in `.gitignore`) |
 | Generated (git-ignored) | `build\` : `functions.json` etc., `build\recomp\*.c`, `build\lib\*` (libgcc / libstdc++ / sqlite maps), `build\dylibs\` (touchHLE dylibs, copied from the ReVS build) |
 | Runner | `target\release\re4-run.exe` (dev build: game C compiled in) |
-| Source project | `D:\Projects\Other\Rust.Recomp.ReVS` (untouched this session) |
+| Source project | [Rust.Recomp.ReVS](https://github.com/albertoha94/Rust.Recomp.ReVS) (untouched this session) |
 
 ## State
 
@@ -31,7 +31,6 @@ the RE: Mercenaries VS. port, which this repo is built from).
 ## Rebuild / run
 
 ```powershell
-cd D:\Projects\Other\Recomp.RE4
 cargo build --release -p re4-analyze
 target\release\re4-analyze.exe functions File\Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa build
 target\release\re4-analyze.exe recompile File\Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa build all --lib=build\lib\libgcc --lib=build\lib\libstdc++ --lib=build\lib\libsqlite3

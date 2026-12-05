@@ -141,8 +141,7 @@ Not done: no on-screen hints for keys. (Slider, inventory pages and item actions
 `re4-check` runs each translated function on dynarmic (touchHLE's ARM CPU) and as the compiled C from the same
 random registers and memory, and compares registers, flags, VFP state and every written page.
 
-Setup on this machine: touchHLE cloned into `D:\Projects\Other\touchHLE-src` (the default `TOUCHHLE_DIR`, next to
-this repository) with only the `vendor/dynarmic` submodule, Boost 1.81 headers in `vendor/boost` (from
+Setup: touchHLE cloned into `touchHLE-src` next to this repository (the default `TOUCHHLE_DIR`) with only the `vendor/dynarmic` submodule, Boost 1.81 headers in `vendor/boost` (from
 archives.boost.io, as touchHLE's `dev-docs/building.md` says), and `cargo build --release -p
 touchHLE_dynarmic_wrapper` with the CMake that ships with Visual Studio 2022
 (`Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin` on `PATH`). About a minute.
