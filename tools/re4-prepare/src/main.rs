@@ -14,7 +14,7 @@
 //!   rc_game.version          which re4-prepare built it (a rerun of the same release keeps it)
 //!   textures/load/           all the game's images upscaled with Real-ESRGAN (realesrgan/ next to
 //!                            this exe), by `re4-run --prepare-textures`
-//!   textures/upscaled-all.txt  written last: setup is finished when it exists
+//!   textures/upscaled-all-v2.txt  written last: setup is finished when it exists
 //! The generated C and object files are deleted at the end. Without --ipa, the
 //! copy kept in --out is used (a new release can rebuild without the .ipa).
 //!
@@ -66,6 +66,19 @@ fn main() {
     }
 }
 
+/// Written by re4-run when the images are done (esrgan.rs `MARKER`).
+const MARKER: &str = "upscaled-all-v2.txt";
+
+/// `\\?\D:\x` -> `D:\x`. `canonicalize` gives Windows' verbatim form, where
+/// `/` is not a separator: Real-ESRGAN adds `/<name>` to a folder it is
+/// given, so with such a path it read no image at all (and still exited 0).
+fn plain(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 fn arg(args: &[String], name: &str) -> Option<String> {
     args.iter().find_map(|a| a.strip_prefix(&format!("--{name}=")).map(str::to_string))
 }
@@ -79,7 +92,7 @@ fn run() -> Result<(), String> {
     let exe_dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().unwrap().to_path_buf();
     let out = arg(&args, "out").map(PathBuf::from).unwrap_or_else(|| exe_dir.join("game"));
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
-    let out = std::fs::canonicalize(&out).map_err(|e| e.to_string())?;
+    let out = plain(std::fs::canonicalize(&out).map_err(|e| e.to_string())?);
     *LOG.lock().unwrap() = std::fs::File::create(out.join("prepare.log")).ok();
     log(&format!("re4-prepare {} {}", env!("CARGO_PKG_VERSION"), args.join(" ")));
 
@@ -87,9 +100,10 @@ fn run() -> Result<(), String> {
     // exist: take the old markers away first. A library this same release
     // built from the same .ipa is kept (only the images are left to do).
     let dll = out.join(DLL);
-    // (upscaled.txt: earlier builds, which did only the listed images.)
-    let marker = out.join("textures").join("upscaled-all.txt");
-    for m in ["upscaled-all.txt", "upscaled.txt"] {
+    // (upscaled.txt: earlier builds, which did only the listed images;
+    // upscaled-all.txt: 0.1.0, whose Real-ESRGAN batches could do nothing.)
+    let marker = out.join("textures").join(MARKER);
+    for m in [MARKER, "upscaled-all.txt", "upscaled.txt"] {
         let _ = std::fs::remove_file(out.join("textures").join(m));
     }
     let stamp = out.join("rc_game.version");

@@ -57,6 +57,7 @@ it yet, please report what you find.
 | Dodges and turn around on Shift + W A S D (or the D-pad), not on quick key taps | ✅ Tested |
 | Controller (Xbox layout): sticks, triggers, buttons; prompts switch to the device you use | ✅ Tested |
 | Controls picture on **F1** / View (the help icon top left shows it) | ✅ Tested |
+| PS5 and Switch 2 Pro controllers: their own button labels, scheme icon and controls picture (forced with `RE4_DEVICE` in tests) | ⚠️ Not tested on the controllers |
 
 ### Menus and windows
 
@@ -93,7 +94,7 @@ version or isn't the unedited game.
   ```
 
   `re4-prepare` makes the `game` folder: a copy of your `.ipa`, maps, `rc_game.dll` (the recompiled game) and
-  `textures/load` (the upscaled images; `textures/upscaled-all.txt` says setup finished them). It's yours only:
+  `textures/load` (the upscaled images; `textures/upscaled-all-v2.txt` says setup finished them). It's yours only:
   never share that folder. Running `re4-prepare` again redoes only what is missing.
 
 ### Building it from your own copy

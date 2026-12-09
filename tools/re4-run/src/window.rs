@@ -114,7 +114,10 @@ impl Window {
             .unwrap_or((w, h));
         let mut builder = video_ctx.window(&title, if child { 64 } else { w }, if child { 64 } else { h });
         builder.position_centered().opengl().allow_highdpi();
-        if child {
+        // RE4_HIDDEN=1: no window on screen (scripted test runs in the
+        // background: nothing pops up or takes the keyboard).
+        let hidden = std::env::var_os("RE4_HIDDEN").is_some_and(|v| v == "1");
+        if child || hidden {
             builder.hidden();
         } else {
             builder.resizable();
@@ -182,8 +185,13 @@ impl Window {
         // The join screen takes the presses (releases still reach the game,
         // so nothing held when it opened stays held).
         let attached: Vec<u32> = self.pads.iter().filter(|p| p.attached()).map(|p| p.instance_id()).collect();
+        // The prompts follow the kind of controller that sent the input.
+        let kinds: Vec<(u32, crate::actions::Device)> = self.pads.iter().map(|p| (p.instance_id(), pad_device(p))).collect();
         let pad = |which: u32, e: Input, out: &mut Vec<Input>| {
-            let _ = (which, &attached);
+            let _ = &attached;
+            if let Some(&(_, d)) = kinds.iter().find(|k| k.0 == which) {
+                crate::actions::set_device(d);
+            }
             out.push(e);
         };
         for e in self.events.poll_iter() {
@@ -241,7 +249,14 @@ impl Window {
         if let Some(gc) = &self.controllers {
             for which in added {
                 if let Ok(pad) = gc.open(which) {
-                    println!("controller connected: {}", pad.name());
+                    println!(
+                        "controller connected: {} (vendor {:04x?}, product {:04x?}: {:?})",
+                        pad.name(),
+                        pad.vendor_id(),
+                        pad.product_id(),
+                        pad_device(&pad)
+                    );
+                    crate::actions::set_device(pad_device(&pad));
                     self.pads.push(pad);
                     out.push(Input::PadPlugged(true));
                 }
@@ -360,3 +375,9 @@ mod tests {
         assert_eq!(auto_scale(1280, 720), 3);
     }
 }
+
+/// What kind of controller this is (actions.rs `Device`).
+fn pad_device(p: &sdl2::controller::GameController) -> crate::actions::Device {
+    crate::actions::Device::of(&p.name(), p.vendor_id(), p.product_id())
+}
+

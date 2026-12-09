@@ -296,6 +296,9 @@ pub fn on_draw(h: &Host, this: u32) {
     }
     event_prompt(h, this);
     title_press(h, this, frame);
+    if let Some(board) = find(h, this, BAG_BOARD, 0) {
+        clear_board(h, board);
+    }
     if lyt_log() > 1 && frame % 30 == 0 {
         println!("lyt f{frame} root {this:#x} {root:?}");
         dump(h, this, 0);
@@ -314,6 +317,12 @@ pub fn on_draw(h: &Host, this: u32) {
 /// The buttons on screen in the last presented frame.
 pub fn buttons() -> Vec<Btn> {
     LISTS.lock().unwrap().as_ref().map_or(Vec::new(), |l| l.last.clone())
+}
+
+/// A cutscene's or message window's Next / Skip is on screen (in the last
+/// presented frame).
+pub fn cutscene_up() -> bool {
+    LISTS.lock().unwrap().as_ref().is_some_and(|l| l.last.iter().any(|b| b.name == MESSAGE_NEXT || b.name == MESSAGE_SKIP))
 }
 
 /// The part called `name` under `o` (depth first).
@@ -418,23 +427,28 @@ fn place_buttons(h: &Host, l: &mut Lists, root: &str, o: u32, depth: u32) {
             if dx != 0 || dy != 0 {
                 shift_xy(h, o, dx, dy, 0);
             }
-            // The touch areas (+0xb0 / +0xb4 and +0xc4 / +0xc8: x, y) are
-            // set from the button's new place, not moved by the same amount:
-            // the game can put the picture back without the touch areas (a
-            // window reused in a later mission), and a second move then took
-            // them off the button, which no longer took any press.
-            let (x, y) = (r[0] as i32 + dx, r[1] as i32 + dy);
-            for ((xo, yo), def) in [((0xb0, 0xb4), TOUCH_INNER), ((0xc4, 0xc8), TOUCH_OUTER)] {
-                let off = (h.rd32(o + xo) as i32 - r[0] as i32, h.rd32(o + yo) as i32 - r[1] as i32);
-                let off = if off.0.abs() <= TOUCH_SLACK && off.1.abs() <= TOUCH_SLACK { off } else { def };
-                h.wr32(o + xo, (x + off.0) as u32);
-                h.wr32(o + yo, (y + off.1) as u32);
-            }
+            set_touch(h, o, r, dx, dy);
         }
         return;
     }
     for k in children(h, o) {
         place_buttons(h, l, root, k, depth + 1);
+    }
+}
+
+/// Puts a moved button's touch areas (+0xb0 / +0xb4 and +0xc4 / +0xc8: x, y)
+/// at its new place (`r` its rect before the move by `dx`, `dy`), not moved
+/// by the same amount: the game can put the picture back without the touch
+/// areas (a window reused in a later mission or game), and each later move
+/// then took them further off the button, which no longer took any press
+/// (the take window; the cutscenes' Skip from the third game, 2026-12-08).
+fn set_touch(h: &Host, o: u32, r: [f32; 4], dx: i32, dy: i32) {
+    let (x, y) = (r[0] as i32 + dx, r[1] as i32 + dy);
+    for ((xo, yo), def) in [((0xb0, 0xb4), TOUCH_INNER), ((0xc4, 0xc8), TOUCH_OUTER)] {
+        let off = (h.rd32(o + xo) as i32 - r[0] as i32, h.rd32(o + yo) as i32 - r[1] as i32);
+        let off = if off.0.abs() <= TOUCH_SLACK && off.1.abs() <= TOUCH_SLACK { off } else { def };
+        h.wr32(o + xo, (x + off.0) as u32);
+        h.wr32(o + yo, (y + off.1) as u32);
     }
 }
 
@@ -457,10 +471,48 @@ fn clear_bar(h: &Host, o: u32) {
         return;
     }
     let dy = (bar[1] - 2.0 - (r[1] + r[3])).floor() as i32;
-    for off in [0xb4, 0xc8] {
-        h.wr32(o + off, (h.rd32(o + off) as i32 + dy) as u32);
-    }
     shift(h, o, dy, 0);
+    set_touch(h, o, r, 0, dy);
+}
+
+/// The menus' bottom strip (the attache case, its "10 / 60" count and the
+/// money, e.g. under the chapter lists).
+const BAG_BOARD: &str = "BagBoard";
+/// Space kept between the actions bar and the count, and between the count
+/// and the money (points).
+const BOARD_GAP: f32 = 8.0;
+
+/// The bottom strip's case and count (and then the money) move right, past
+/// the actions bar's end, when the bar covers them; the strip's frame stays.
+/// Measured from where they are now, so moving them again does nothing.
+fn clear_board(h: &Host, board: u32) {
+    let Some(bar) = *KEEP_CLEAR.lock().unwrap() else { return };
+    let parts: Vec<(u32, [f32; 4])> =
+        children(h, board).into_iter().map(|k| (k, rect_of(h, k))).filter(|(_, r)| r[2] > 0.0 && r[2] < 400.0).collect();
+    let Some(money_x) = find(h, board, "MyMoney", 0).map(|m| rect_of(h, m)[0]) else { return };
+    let (case, money): (Vec<_>, Vec<_>) = parts.into_iter().partition(|(_, r)| r[0] < money_x);
+    let (Some(left), Some(right)) = (
+        case.iter().map(|(_, r)| r[0]).reduce(f32::min),
+        case.iter().map(|(_, r)| r[0] + r[2]).reduce(f32::max),
+    ) else {
+        return;
+    };
+    let over_y = case.iter().any(|(_, r)| r[1] < bar[1] + bar[3] && bar[1] < r[1] + r[3]);
+    let dx = (bar[0] + bar[2] + BOARD_GAP - left).ceil();
+    if !over_y || dx <= 0.0 {
+        return;
+    }
+    for &(k, _) in &case {
+        shift_xy(h, k, dx as i32, 0, 0);
+    }
+    // The money keeps its distance from the count, inside the screen.
+    let money_right = money.iter().map(|(_, r)| r[0] + r[2]).reduce(f32::max).unwrap_or(money_x);
+    let dm = (right + dx + BOARD_GAP - money_x).ceil().clamp(0.0, (476.0 - money_right).max(0.0));
+    if dm > 0.0 {
+        for &(k, _) in &money {
+            shift_xy(h, k, dm as i32, 0, 0);
+        }
+    }
 }
 
 /// The action message window (`MesWinAct`: "Open", "Examine", "Take"...), as

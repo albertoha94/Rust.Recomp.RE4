@@ -80,6 +80,8 @@ struct State {
     pad: HashSet<Button>,
     /// Left stick (-1..1, y down) and triggers (0..1).
     stick: (f32, f32),
+    /// Right stick (-1..1, y down): moves the menu pointer.
+    rstick: (f32, f32),
     lt: f32,
     rt: f32,
     right_mouse: bool,
@@ -134,6 +136,11 @@ struct State {
     /// Where the mouse last was (landscape points): the wheel scrolls the
     /// list under it.
     mouse_at: Option<(f32, f32)>,
+    /// The menu pointer is drawn: the mouse moved, or the right stick (with
+    /// the controller it is hidden on each new screen until the stick moves).
+    pointer_on: bool,
+    /// When the menu last ran (s): the right stick moves the pointer by time.
+    menu_t: f64,
     /// Mouse wheel notches not yet played (positive: away from the user,
     /// the list scrolls up).
     wheel: i32,
@@ -147,6 +154,9 @@ struct State {
     nav_next: f64,
     /// Finger 3's queued events: (frame, phase, landscape x, y).
     taps: Vec<(u64, u32, f32, f32)>,
+    /// Game step (onTick) count when finger 3 last went down: a release
+    /// straight after it waits until TAP_STEPS steps have run.
+    tap_down_step: Option<u64>,
     /// The device of the last input: the prompts are drawn for it.
     scheme: Scheme,
 }
@@ -208,9 +218,24 @@ const TAKE_KEY_GAP: f32 = 1.0;
 
 /// Finger of menu presses.
 const PRESS: usize = 3;
-/// D-pad focus: first repeat after this long held, then every NAV_REPEAT s.
-const NAV_DELAY: f64 = 0.4;
-const NAV_REPEAT: f64 = 0.15;
+/// A press stays down for at least this many game steps. Three presented
+/// frames are about one step at 60 fps, and a step can be late (loading,
+/// a cutscene starting): a press and release in the same step's gap never
+/// reached the button (2026-12-08: nine Esc presses on a chapter's opening
+/// cutscene, all ignored).
+const TAP_STEPS: u64 = 2;
+/// D-pad / stick focus: first repeat after this long held, then every
+/// NAV_REPEAT s (the user's controller rule: menus move fast when held).
+const NAV_DELAY: f64 = 0.22;
+const NAV_REPEAT: f64 = 0.055;
+/// A held direction past a list's edge scrolls one row in this many frames
+/// (the finger drags, rests SCROLL_REST frames so the list doesn't fling,
+/// then lifts).
+const SCROLL_DRAG: u64 = 4;
+const SCROLL_REST: u64 = 3;
+/// The right stick moves the menu pointer this fast at full tilt
+/// (landscape points a second).
+const POINTER_SPEED: f32 = 420.0;
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
@@ -223,14 +248,16 @@ struct InputLog {
 }
 
 static INPUT_LOG: Mutex<InputLog> = Mutex::new(InputLog { keys: 0, buttons: 0, lines: Vec::new() });
-const INPUT_LOG_LINES: usize = 200;
+const INPUT_LOG_LINES: usize = 600;
 
 fn log_input(line: impl FnOnce() -> String) {
+    // The last lines are kept (a problem late in a long session).
     let mut l = INPUT_LOG.lock().unwrap();
-    if l.lines.len() < INPUT_LOG_LINES {
-        let line = line();
-        l.lines.push(line);
+    if l.lines.len() >= INPUT_LOG_LINES {
+        l.lines.remove(0);
     }
+    let line = line();
+    l.lines.push(line);
 }
 
 /// The input part of the end-of-run report.
@@ -313,9 +340,10 @@ fn axis(s: &mut State, a: Axis, v: i16) {
     match a {
         Axis::LeftX => s.stick.0 = f,
         Axis::LeftY => s.stick.1 = f,
+        Axis::RightX => s.rstick.0 = f,
+        Axis::RightY => s.rstick.1 = f,
         Axis::TriggerLeft => s.lt = f,
         Axis::TriggerRight => s.rt = f,
-        _ => {}
     }
 }
 
@@ -711,12 +739,12 @@ fn queue_scroll(s: &mut State, frame: u64, b: &lyt::Btn, dir: f32) {
     let (x, y0) = b.centre();
     let dy = -dir * b.rect[3];
     s.taps.push((frame, 0, x, y0));
-    for i in 1..=10 {
-        s.taps.push((frame + i, 1, x, y0 + dy * i as f32 / 10.0));
+    for i in 1..=SCROLL_DRAG {
+        s.taps.push((frame + i, 1, x, y0 + dy * i as f32 / SCROLL_DRAG as f32));
     }
     // Held still for a moment before lifting, so the list doesn't fling.
-    s.taps.push((frame + 14, 1, x, y0 + dy));
-    s.taps.push((frame + 16, 3, x, y0 + dy));
+    s.taps.push((frame + SCROLL_DRAG + SCROLL_REST, 1, x, y0 + dy));
+    s.taps.push((frame + SCROLL_DRAG + SCROLL_REST + 1, 3, x, y0 + dy));
 }
 
 /// Queues a quick flick on finger PRESS over the list row `b` is in: the
@@ -756,7 +784,11 @@ fn play_taps(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         if frame < f {
             break;
         }
+        if phase == 3 && s.tap_down_step.is_some_and(|d| h.ui.steps < d + TAP_STEPS) {
+            break;
+        }
         s.taps.remove(0);
+        s.tap_down_step = (phase == 0).then_some(h.ui.steps);
         touch::finger_at(h, c, PRESS, phase, x, y);
         if c.halt != 0 {
             return;
@@ -779,6 +811,18 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     let sig = names.join(",");
     if sig != s.signature {
+        // A cutscene or message window (Skip / Next) came up: every touch
+        // still pending is let go first (cancelled, and the queued presses
+        // dropped), so none of its buttons is left holding an old touch and
+        // ignoring the new ones (touch.rs `cancel_all`).
+        if list.iter().any(|b| b.name == lyt::MESSAGE_SKIP || b.name == lyt::MESSAGE_NEXT) {
+            log_input(|| format!("menu: cutscene screen ({}), touches released, frame {frame}", names.join(",")));
+            s.taps.clear();
+            touch::cancel_all(h, c);
+            if c.halt != 0 {
+                return;
+            }
+        }
         let before: std::collections::HashSet<&str> = s.signature.split(',').collect();
         // Buttons that weren't there: if only some are new, a popup opened
         // over the screen (the inventory's item menu): its top one gets the
@@ -822,11 +866,31 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         s.focus = chosen.map(|b| b.centre());
         s.focus_name = chosen.filter(|b| b.kind != lyt::Kind::Item).map(|b| b.name.clone());
         s.box_hidden = chosen.is_some_and(|b| is_primary(&btns, b));
+        // Controller: the pointer is hidden on each new screen until the
+        // right stick moves it (the user's controller rules).
+        if s.scheme == Scheme::Controller {
+            s.pointer_on = false;
+        }
     }
     if let Some(b) = s.focus_name.as_ref().and_then(|n| list.iter().find(|b| &b.name == n)) {
         s.focus = Some(b.centre());
     }
-    // The mouse moved over a button: the box goes there.
+    // The right stick moves the pointer (shown from its first move), from
+    // the focused button the first time. Like the mouse, it only takes the
+    // box while it moves: the D-pad's choice stands until then.
+    let dt = (now - s.menu_t).clamp(0.0, 0.1) as f32;
+    s.menu_t = now;
+    let (rx, ry) = dead_zone(s.rstick);
+    if (rx, ry) != (0.0, 0.0) {
+        let from = if s.pointer_on { s.mouse_at } else { None }.or(s.focus).unwrap_or(POINTER_START);
+        // Kept on screen (its tip is its spot; the arrow is drawn below
+        // and right of it).
+        let at = ((from.0 + rx * POINTER_SPEED * dt).clamp(0.0, 470.0), (from.1 + ry * POINTER_SPEED * dt).clamp(0.0, 310.0));
+        s.mouse_at = Some(at);
+        s.hover = Some(at);
+        s.pointer_on = true;
+    }
+    // The pointer moved over a button: the box goes there.
     if let Some(p) = s.hover.take() {
         if let Some(b) = list.iter().find(|b| inside(b.rect, p)) {
             s.focus = Some(b.centre());
@@ -848,7 +912,7 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         let from = if reveal { None } else { cur.map(|b| b.centre()).or(s.focus) };
         let found = from.and_then(|p| step(&list, p, dir.0, dir.1));
         // Up / down past a list's first or last visible row: scroll the list
-        // one row (a slow drag), the focus stays on the same spot.
+        // one row (a quick drag), the focus stays on the same spot.
         match (found, cur) {
             (None, Some(b)) if b.kind == lyt::Kind::Item && dir.1 != 0 && dir.0 == 0 => {
                 // From the list's tallest visible row (the edge ones may be
@@ -927,7 +991,10 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
                 g.window.quit = true;
             }
         } else if let Some(b) = back_button(&btns) {
-            log_input(|| format!("menu: back {} ({}), frame {frame}", b.name, b.root));
+            // With what could block it: presses still queued, fingers down.
+            let held: Vec<usize> = h.touch.fingers.iter().enumerate().filter(|(_, f)| f.down).map(|(i, _)| i).collect();
+            let game = if b.name == lyt::MESSAGE_SKIP { format!(", {}", player::skip_state(h)) } else { String::new() };
+            log_input(|| format!("menu: back {} ({}), frame {frame}, {} queued, fingers down {held:?}{game}", b.name, b.root, s.taps.len()));
             let b = b.clone();
             queue_press(s, frame, &b);
         }
@@ -1037,9 +1104,11 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         s.last_row = cur.filter(|b| b.kind == lyt::Kind::Item).map(|b| b.centre());
         g.focus = cur.filter(|_| !s.box_hidden).map(|b| b.rect);
         g.ui = ui;
-        // The port's pointer, always, where the mouse last was (the system
-        // cursor is hidden: one pointer on screen).
-        g.pointer = Some(s.mouse_at.unwrap_or(POINTER_START));
+        // The port's pointer where the mouse (or the right stick) last put it
+        // (the system cursor is hidden: one pointer on screen). Keyboard and
+        // mouse: always; controller: once the right stick has moved it.
+        let shown = s.pointer_on || s.scheme != Scheme::Controller;
+        g.pointer = shown.then(|| s.mouse_at.unwrap_or(POINTER_START));
         g.window.set_cursor(false);
     }
 }
@@ -1155,6 +1224,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Hover(x, y) => {
                 s.hover = touch::window_to_landscape(h, x, y);
                 s.mouse_at = s.hover;
+                s.pointer_on = true;
             }
             Input::MouseDelta(x, y) => {
                 s.mouse_delta.0 += x;
@@ -1166,9 +1236,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             }
             Input::Mouse(p, x, y) => {
                 notice::used(Scheme::Keyboard, now);
+                if p == 0 {
+                    let g = player::in_gameplay(frame);
+                    log_input(|| format!("click at ({x:.0}, {y:.0}), {}, frame {frame}", if g { "gameplay (not passed on)" } else { "menu" }));
+                }
                 let at = touch::window_to_landscape(h, x, y);
                 s.hover = at;
                 s.mouse_at = at;
+                s.pointer_on = true;
                 // The hidden back and store buttons can't be clicked by accident.
                 if p == 0 && !player::in_gameplay(frame) {
                     let on_back = |b: &lyt::Btn| (b.name == lyt::BACK || b.name == lyt::STORE) && b.enabled && at.is_some_and(|q| inside(b.rect, q));

@@ -15,7 +15,7 @@
     "program": ["re4-prepare.exe"],
     "args": ["--ipa={input:ipa}", "--out={install}/game"],
     "label": "Recompiling the game from your copy and upscaling all its images with AI (several minutes)",
-    "done": ["{install}/game/rc_game.dll", "{install}/game/game.ipa", "{install}/game/textures/upscaled-all.txt"],
+    "done": ["{install}/game/rc_game.dll", "{install}/game/game.ipa", "{install}/game/textures/upscaled-all-v2.txt"],
     "keeps_copy": true
   },
   "start": {

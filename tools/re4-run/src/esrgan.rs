@@ -11,7 +11,7 @@
 //!     came out wrong). Images not listed (most of the stages, characters and
 //!     items of later chapters) get `realesrgan-x4plus`, or are copied as
 //!     `sharp` when tiny (64 or less on both sides: the AI invents detail);
-//!  3. writes `textures/upscaled-all.txt`, the marker the launcher checks:
+//!  3. writes `textures/upscaled-all-v2.txt`, the marker the launcher checks:
 //!     setup is done once it exists. Then `dump` is deleted. (Earlier builds
 //!     did only the listed images and wrote `upscaled.txt`: with the new
 //!     marker setup runs again, and only the images not in `load` yet are
@@ -35,7 +35,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 
-pub const MARKER: &str = "upscaled-all.txt";
+pub const MARKER: &str = "upscaled-all-v2.txt";
 
 /// What textures.txt says to do with an image.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -113,11 +113,22 @@ pub fn tool(arg: Option<&str>) -> Option<PathBuf> {
     exe.is_file().then_some(exe)
 }
 
+/// `\\?\D:\x` -> `D:\x`. In Windows' verbatim form `/` is not a separator,
+/// and Real-ESRGAN adds `/<name>` to a folder it is given: with the game
+/// folder setup 0.1.0 passed (from `canonicalize`), every batch read no
+/// image ("decode image ... failed") and still exited 0.
+fn plain(p: PathBuf) -> PathBuf {
+    match p.to_str().and_then(|s| s.strip_prefix(r"\\?\")) {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => p,
+    }
+}
+
 /// One image through Real-ESRGAN (4x); written next to `out` first, then
 /// moved there, so a half-written file is never loaded.
 fn upscale(exe: &Path, model: &str, src: &Path, out: &Path) -> Result<(), String> {
     // It runs in its own folder (where its models are): paths from here must be absolute.
-    let abs = |p: &Path| std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
+    let abs = |p: &Path| std::path::absolute(p).map(plain).map_err(|e| format!("{}: {e}", p.display()));
     let (exe, src, out) = (abs(exe)?, abs(src)?, abs(out)?);
     let (exe, src, out) = (exe.as_path(), src.as_path(), out.as_path());
     let tmp = out.with_extension("part.png");
@@ -154,7 +165,7 @@ fn upscale_many(exe: &Path, model: &str, batch: &[(&PathBuf, &PathBuf)], work: &
         let _ = std::fs::copy(src, dir_in.join(name(out)));
     }
     let run = || -> Result<(), String> {
-        let abs = |p: &Path| std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
+        let abs = |p: &Path| std::path::absolute(p).map(plain).map_err(|e| format!("{}: {e}", p.display()));
         let (exe, i, o) = (abs(exe)?, abs(&dir_in)?, abs(&dir_out)?);
         let mut cmd = Command::new(&exe);
         cmd.arg("-i").arg(&i).arg("-o").arg(&o).args(["-n", model, "-s", "4", "-f", "png"]);
@@ -195,6 +206,9 @@ fn upscale_many(exe: &Path, model: &str, batch: &[(&PathBuf, &PathBuf)], work: &
         }
     }
     let _ = std::fs::remove_dir_all(work);
+    if ok == 0 && bad > 0 {
+        println!("textures: Real-ESRGAN ({model}) made none of its {bad} images");
+    }
     (ok, bad)
 }
 
@@ -367,6 +381,16 @@ pub fn later(key: u64, kind: Kind, w: u32, h: u32, px: &[u8]) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plain_paths() {
+        use std::path::PathBuf;
+        let p = |s: &str| super::plain(PathBuf::from(s));
+        assert_eq!(p(r"\\?\D:\Games\Recomp Library\game"), PathBuf::from(r"D:\Games\Recomp Library\game"));
+        // Not a drive path: left as it is.
+        assert_eq!(p(r"\\?\UNC\server\share"), PathBuf::from(r"\\?\UNC\server\share"));
+        assert_eq!(p(r"D:\x"), PathBuf::from(r"D:\x"));
+    }
+
     #[test]
     fn names_and_list() {
         use super::{skipped, unlisted_job, Job};

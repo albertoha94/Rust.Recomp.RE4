@@ -10,6 +10,7 @@
 
 use crate::gfx::{label_width, Ui};
 use crate::palette::{rgba, ACCENT, ACCENT_HI, FACE, INK, WHITE};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 /// Which device the prompts are drawn for.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -17,6 +18,79 @@ pub enum Scheme {
     #[default]
     Keyboard,
     Controller,
+}
+
+/// Which controller the prompts and the controls picture are drawn for:
+/// the one that sent the last controller input (window.rs `set_device`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Device {
+    #[default]
+    Xbox,
+    /// PlayStation (DualSense, DualShock): shapes, Create / Options, L1 R1 L2 R2.
+    Ps5,
+    /// Nintendo Switch (2) Pro: letters (SDL reports the printed letter:
+    /// SDL_GAMECONTROLLER_USE_BUTTON_LABELS is on by default), Minus / Plus,
+    /// L R ZL ZR.
+    Switch,
+}
+
+static DEVICE: AtomicU8 = AtomicU8::new(0);
+
+impl Device {
+    /// The device a controller is, from its SDL name and USB ids.
+    pub fn of(name: &str, vendor: Option<u16>, _product: Option<u16>) -> Device {
+        let n = name.to_ascii_lowercase();
+        match vendor {
+            Some(0x054C) => Device::Ps5,
+            Some(0x057E) => Device::Switch,
+            _ if n.contains("dualsense") || n.contains("ps5") || n.contains("ps4") || n.contains("playstation") => Device::Ps5,
+            _ if n.contains("nintendo") || n.contains("switch") => Device::Switch,
+            _ => Device::Xbox,
+        }
+    }
+
+    /// Its name for an Xbox bumper or trigger.
+    pub fn pill(self, xbox: &'static str) -> &'static str {
+        match (self, xbox) {
+            (Device::Ps5, "LB") => "L1",
+            (Device::Ps5, "RB") => "R1",
+            (Device::Ps5, "LT") => "L2",
+            (Device::Ps5, "RT") => "R2",
+            (Device::Switch, "LB") => "L",
+            (Device::Switch, "RB") => "R",
+            (Device::Switch, "LT") => "ZL",
+            (Device::Switch, "RT") => "ZR",
+            _ => xbox,
+        }
+    }
+}
+
+/// The controller in use (RE4_DEVICE=xbox / ps5 / switch forces one,
+/// for test runs without that controller).
+pub fn device() -> Device {
+    static FORCED: std::sync::OnceLock<Option<Device>> = std::sync::OnceLock::new();
+    let forced = FORCED.get_or_init(|| match std::env::var("RE4_DEVICE").ok()?.to_ascii_lowercase().as_str() {
+        "xbox" => Some(Device::Xbox),
+        "ps5" => Some(Device::Ps5),
+        "switch" => Some(Device::Switch),
+        _ => None,
+    });
+    if let Some(d) = *forced {
+        return d;
+    }
+    match DEVICE.load(Ordering::Relaxed) {
+        1 => Device::Ps5,
+        2 => Device::Switch,
+        _ => Device::Xbox,
+    }
+}
+
+/// A controller of this kind sent input.
+pub fn set_device(d: Device) {
+    let old = DEVICE.swap(d as u8, Ordering::Relaxed);
+    if old != d as u8 {
+        println!("controller: {d:?}");
+    }
 }
 
 /// One action on the bar.
@@ -185,10 +259,11 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
             Scheme::Controller => match a.pad() {
                 Pad::Bumpers => {
                     for (i, name) in ["LB", "RB"].into_iter().enumerate() {
-                        keycap(&mut ui, name, [x + i as f32 * (PILL_W + PILL_GAP), cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]);
+                        let r = [x + i as f32 * (PILL_W + PILL_GAP), cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0];
+                        keycap(&mut ui, device().pill(name), r);
                     }
                 }
-                Pad::Pill(name) => keycap(&mut ui, name, [x, cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]),
+                Pad::Pill(name) => keycap(&mut ui, device().pill(name), [x, cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]),
                 p => pad_prompt(&mut ui, p, (x + PROMPT / 2.0, cy)),
             },
             Scheme::Keyboard => {
@@ -211,8 +286,25 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
     ui
 }
 
-/// A controller button: an orange disc with a dark centre and its symbol.
+/// A controller button: an orange disc with a dark centre and its symbol
+/// (the controller in use's: PS5 shapes, Create / Options, Minus / Plus).
 pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
+    use crate::controls_art as art;
+    let own = match (device(), p) {
+        (Device::Ps5, Pad::Face("A")) => Some(art::GLYPH_PS5_A),
+        (Device::Ps5, Pad::Face("B")) => Some(art::GLYPH_PS5_B),
+        (Device::Ps5, Pad::Face("X")) => Some(art::GLYPH_PS5_X),
+        (Device::Ps5, Pad::Face("Y")) => Some(art::GLYPH_PS5_Y),
+        (Device::Ps5, Pad::View) => Some(art::GLYPH_PS5_VIEW),
+        (Device::Ps5, Pad::Menu) => Some(art::GLYPH_PS5_MENU),
+        (Device::Switch, Pad::View) => Some(art::GLYPH_SWITCH_VIEW),
+        (Device::Switch, Pad::Menu) => Some(art::GLYPH_SWITCH_MENU),
+        _ => None,
+    };
+    if let Some(shapes) = own {
+        ui.extend(crate::controls::draw(shapes, c, 1.0));
+        return;
+    }
     let r = PROMPT / 2.0;
     let hi = rgba(ACCENT_HI, 1.0);
     ui.push(Ui::Circle(c, r, hi));
@@ -287,5 +379,18 @@ mod tests {
         assert!(three[2] > one[2]);
         assert_eq!(one[1] + one[3], 320.0 - MARGIN);
         assert!(rect(Scheme::Keyboard, &[]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn devices() {
+        assert_eq!(Device::of("PS5 Controller", Some(0x054C), Some(0x0CE6)), Device::Ps5);
+        assert_eq!(Device::of("Nintendo Switch Pro Controller", Some(0x057E), Some(0x2009)), Device::Switch);
+        assert_eq!(Device::of("Xbox Series X Controller", Some(0x045E), Some(0x0B12)), Device::Xbox);
+        assert_eq!(Device::Switch.pill("LT"), "ZL");
     }
 }

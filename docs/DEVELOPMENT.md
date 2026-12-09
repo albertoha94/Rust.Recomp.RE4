@@ -590,3 +590,170 @@ User reports: "reload by shaking" in Basic Training did nothing with R / X; afte
 2. First release: create the `Rust.Recomp.RE4` repository, write `tools/release/notes/v0.1.0.md`, try the release workflow
    and `re4-prepare` on a clean PC.
 3. Optional: recordings for `re4-check --replay` (needs RE4 running in touchHLE) to check the 505 unchecked functions.
+
+## 2026-12-07: setup's AI upscale did nothing, stuck cutscene buttons
+
+- **Setup upscaled almost nothing** (the user's own launcher install, and a player's log: "textures: 19
+  replacements"). `prepare.log`: "upscaled 19, failed 209", every batch image "not upscaled", no error. re4-prepare
+  passed re4-run the game folder from `canonicalize`, Windows' verbatim form `\?\D:\...`, where `/` is not a
+  separator. Real-ESRGAN adds `/<name>` to a folder it is given, so in folder mode it printed "decode image
+  `\?\...\in/<name>.png` failed" for each one and still exited 0 (checked by hand on the install's own
+  Real-ESRGAN: verbatim folder 0 of 2 images, plain folder 2 of 2). The single-image run that checks whether
+  Real-ESRGAN works at all passes a file, which worked, so the marker didn't say "off" either. The 19 were the
+  small `sharp` copies and that first image.
+  Fix: re4-prepare and esrgan.rs drop the `\?\` of a drive path (`plain`); a batch that makes none of its
+  images now says so. The marker is now `upscaled-all-v2.txt` (`recomplauncher.json` `done`), so 0.1.0
+  installs run setup again; only the images missing from `textures/load` are done.
+- **Black screen on a player's first start**: not found. Their report log is from a later run that worked
+  (Intel HD 4600, OpenGL 4.3, render scale 3, boot movie shown and skipped, 18 minutes of play). Need the log of
+  the black run.
+- **Skip in cutscenes sometimes took no press.** A game button keeps the touch that pressed it and ignores every
+  other one until that touch ends: `LYT_Cmp_Button` +0xa4 (`doMsgProc` 0x35680: CurWait 0x3562c while 0,
+  else CurPress 0x355ac; msg 3 ended with the same touch fires and clears it, msg 4 cancelled clears it for any
+  touch), `LYT_Cmp_PushButton` +0xa0 (0x5df30: msg 3 / 4 only with the same touch), `LYT_Cmp_ActionButton`
+  +0x9c. A hidden part gets no messages, so a release that comes while its screen is hidden leaves the button
+  held for good. Now, when a screen with `BtnSkip` / `BtnNext` comes up (cutscenes `Sub_GmEvent`, message
+  windows `MesWinNor`), input.rs drops its queued presses and touch.rs `cancel_all` sends
+  `touchesCancelled:withEvent:` for every finger's UITouch (the only touches the game ever sees), down or not.
+- `RE4_HIDDEN=1`: the window is made hidden (scripted test runs in the background).
+- **Controller menus** (the user's rules for every port, also in the ui-ux agent): held D-pad / left stick repeats
+  after 0.22 s, then every 0.055 s (was 0.4 / 0.15); a held direction past a list's edge scrolls a row in 8 frames
+  (was 17). The pointer is hidden when a screen opens with the controller scheme and shows once the right stick
+  moves it (420 points a second at full tilt, from the focused button); like the mouse it takes the box only
+  while it moves, so a D-pad choice stands even with the pointer over another button. Keyboard / mouse: as before.
+- **Effects (crit box, fire with straight cuts, missing blood; user's videos, taken on Windows)**: the 60 fps
+  in-between frames. Scripted `--shots` / `--screenshot` only save step frames, which were right, so the earlier
+  "`--fps=20` vs 60" check missed it; `RE4_EXTRA_SHOTS=F-G` (the frames between steps) shows the Gigante arena's
+  torch flame cut into vertical strips on every in-between frame. Cause: interp.rs gave `_mceFigure_setFrame`
+  (from `GM_Element_Model::Direct_UpDate`) fractional frames, and effect / stage figures step texture coordinates
+  through a sheet frame by frame (the torch is a 7-frame loop, one frame a step), so a frame between two shows half
+  of each cell. Fix: `Direct_UpDate` 0x9cc84 is hooked for its caller, and only the equipment's `Draw_Direct`
+  (Plaga, weapon, accessories) get blended frames; effects (`GM_Hdl_EffBase`), stage, fixtures, bullets, event
+  models and the laser are drawn at the step's frame as on the original. Checked: the torch is whole on every
+  in-between frame; muzzle flash and smoke on hits on Gigante. The crit and blood could not be hit on purpose in a
+  scripted run: they are EffBase effects, so the same fix covers them (to be checked in play). Also ruled out on
+  the way: clang's rc_game.dll vs MSVC, the 0.1.0 runner, depth (24-bit buffer, no offset / range), Real-ESRGAN,
+  glTexSubImage2D (`RE4_TEXLOG` logs them), VFP vector mode, float-to-int rounding.
+- **Torches slowed** (the user's ask once the fire was whole: "moving too fast"): the torch is posed by
+  `GM_Obj_Stage::Draw` (0xcc9c0) and loops 7 frames, one a step (~3 loops a second at the game's ~21 Hz, as the
+  original). interp.rs shows the stage's loops of up to 8 frames (`STAGE_LOOP_MAX`, length learned from the
+  first wrap) at half pace (`STAGE_LOOP_SLOW`): only the frame drawn changes, not the game's state. Checked: each
+  torch frame now holds two steps. The user saw them fast again from the second game on: loops were kept by
+  model address, a new stage put a model with a longer loop at the same address, and the length learned then
+  (the longest seen) stuck above 8. Now a loop starts over when its model's figure changes and takes its length
+  from its last wrap (`Loop::step`, test `torch_slowed_again_on_a_new_stage`).
+- **Controls pictures and prompts per controller** (the user's approved mock, `build/mock/controls/`, gitignored):
+  Xbox, PS5 and Switch 2 Pro each get their scheme icon (top right), their button labels in the
+  actions bar and prompts (L1 R1 L2 R2; PS shapes with Create / Options; L R ZL ZR with Minus / Plus) and their
+  F1 / View controls picture: the controller in its reference's 3D view, grouped leader lines from each
+  action to its button (the user's Xbox reference); the keyboard and mouse picture got leader lines too. The
+  drawings are shape tables, `controls_art.rs`, written by `tools/controls-art/conv.py` from the mock's own
+  generator (see its README); controls.rs draws them, crossfading when the scheme or the controller changes.
+  - The controller in use (actions.rs `Device`) is the kind of the one that sent the last input, from its USB
+    ids (window.rs): Sony 054c = PS5 shapes, Nintendo 057e = Switch, names as a fallback, else Xbox (a Steam Deck too, for now:
+    its own picture and icon are kept out of this commit). `RE4_DEVICE=xbox|ps5|switch` forces one
+    for test runs. The log says `controller connected: <name> (vendor, product: Device)`.
+  - Switch keeps SDL's label mapping (SDL_GAMECONTROLLER_USE_BUTTON_LABELS defaults to 1 here: our A = the
+    button printed A), so its rows follow the letters.
+  - Checked hidden in Basic Training (View / F1 at frame 1340) with each `RE4_DEVICE` and the keyboard.
+- **Actions bar over the menus' bottom strip**: the bar covered the attache case and its "10 / 60" count
+  (`BagBoard`, under the chapter lists). lyt.rs `clear_board` moves the case and count right past the bar's
+  end, and the money after them (the strip's frame stays). Checked with the keyboard and the controller bar.
+
+## 2026-12-08: cutscene Skip ignored
+
+- **Esc / B on a chapter's opening cutscene did nothing** (user's logs, twice, both after picking the chapter
+  with the mouse). Two holes:
+  - Some cutscenes keep the player's step running, so `player::in_gameplay` said gameplay and Esc set the
+    pause bit (`gameplay bits 0x400`) instead of pressing `BtnSkip`. `in_gameplay` is now also false while a
+    cutscene's or message window's Next / Skip is on screen (`lyt::cutscene_up`).
+  - The second log: nine Esc presses in the first 0.6 s, each logged as `back BtnSkip`, none taken. A menu
+    press was down for 3 presented frames, about one game step: around a late step (a cutscene starting) the
+    press and release fell between two steps. `play_taps` now keeps finger 3 down until `TAP_STEPS` (2) game
+    steps (`onTick`) have run since it went down.
+  - Not reproduced as it happened (scripted Esc 2 to 100 frames after the intro, from Enter or a click on
+    Start Mission, and after Retry, always skipped). Checked hidden with the fix: chapter 4's intro and its
+    intro after Retry, Esc 2 frames after the screen came up, both skipped; menus (chapter list, Retry, the
+    slider Yes) still pressed.
+- **Skip dead from the third game on (the real cause)**: the user's logs with the new detail showed the game's own
+  state ready (`skip allowed 1`, page state 2) and the press arriving, but `skip asked` never set. A trace of
+  `LYT_Cmp_Button::_doWait` (0x3562c) showed the touch began on the Skip button and its hit test (0x35b88,
+  the touch area at button +0xac: inner +0xb0 / +0xb4, outer +0xc4 / +0xc8) failing: the area was 34 points
+  above the drawn button. lyt.rs `clear_bar` moves a button that is under the port's actions bar up, and moved
+  the touch areas by the same amount; the game puts the event window's picture back for each game but not the
+  touch areas, so each game moved them up again. `clear_bar` now sets them from the button's new place
+  (`set_touch`, shared with `place_buttons`, which had the same bug fixed for the take window). Checked hidden:
+  chapter 4 five games in a row (Retry and Game Over → Retry, Next then Skip): every intro skipped; before, the
+  third stuck. The input log now adds the game's skip state to each Skip press (`player::skip_state`, the
+  `_Frame_ScpMess` hook 0x805f4) and logs mouse clicks; it keeps the last 600 lines; `RE4_TRACE_INTS=1` prints
+  the words r0 / r1 point to for `RE4_TRACE_FN`.
+- **Chapter 3 torch still fast** (user): found and slowed. The torch by the cliff walkway (W from the start,
+  ~step 2150) is the stage's 59-frame loop (`GM_Obj_Stage::Draw`, `Direct_UpDate` from `0xccaf4`), one frame a
+  step: a flipbook like chapter 4's 7-frame torch, only longer, so `STAGE_LOOP_MAX` (8) left it alone. Not
+  particles (`_mceParticle` / the sprite updater 0x156d10 are never called there) and not the fixtures or the
+  event model (frozen by the coordinator: the flame kept moving). With the loop slowed the flame holds each
+  frame two steps. `STAGE_LOOP_MAX` is now 64. Scope: a scan of each chapter's start (`TEMP` loop log, removed)
+  found one animated stage model per chapter and it is the torch (7 frames in chapters 4 to 6, 59 in chapter 3,
+  none in 1 and 2), so no other stage animation is slowed there; a stage animation of up to 64 frames elsewhere
+  would also be shown at half pace (draw only). Effects (`EffBase`), fixtures, event models: unchanged. Test
+  `chapter_3_torch_slowed`. Checked: chapter 3 torch, step and in-between frames; chapter 4 torch still slowed.
+
+### 2026-12-08: laser beam short of the dot, Leon bald while the inventory swaps weapons
+
+- **Laser beam stopped before the red dot** (user's video, a far enemy): `GM_CtrlSub_LaserSite::Set_LaserParam`
+  (0x96724) makes the beam `L = min(hit distance +0x124, range +0x128)` long from the gun, and the player's range
+  is 20000 (`Entry(20000.0)` at 0x8e690), while the dot is drawn at the hit point (+0x98, from
+  `_Check_LaserHit`) at any distance. So past ~20 m the beam ends in the air. Not depth or a far plane (ruled
+  out: the vertices logged from `ERP_Prim::Set_Vtx` end at L). RE:VS fixed it by raising the range to 100000,
+  but RE4's `_Check_LaserHit` also uses the range to pick lock-on targets (`Check_LockOnNode`,
+  `Set_StateStop`), so here the range stays the game's and only the drawn length changes: main.rs
+  `laser_full_length`, a hook on `ERP_CalcMtx::Set_MoveVecZ` 0x150f0 called from 0x967c0 (right after `L` is
+  computed), sets s17 (`L`) and s18 (the far end's half-width `L * 10240 / range`) from the hit distance when
+  the LaserSite has a hit past `L`. `RE4_LASERLOG=1` logs each change. Checked (chapter 4, walk back from
+  Gigante, aim, hit distance ~40000): the game's beam stops short of the dot on his leg, the fixed one ends at
+  the dot, step and in-between frames; nearer hits (< 20000) unchanged.
+- **Leon without hair in the inventory when a weapon is equipped** (user's video): not a late load or the 60 fps
+  frames. The portrait fades the old Leon out and the new one in by `glColor4f(1, 1, 1, a)` (unit 0 MODULATE,
+  blending on), and his hair is drawn with the alpha test `GEQUAL 0.4`. The test sees texture alpha times `a`:
+  below `a` = 0.4 the whole hair fails it (bald), at 0.5 / 0.75 the fringe's softer texels do. The game makes
+  the same GL calls on iOS, so this is likely the original's look too (not checked on a device). First fix
+  (replaced by the third pass below): gfx.rs `fade_alpha_ref` scaled the alpha reference by `a` for that draw (and puts it back after): test GEQUAL /
+  GREATER, blending on, lighting and colour array off, and the enabled texture units only multiply alpha
+  (`alpha_times_colour`: MODULATE / DECAL / BLEND / ADD, or COMBINE modulating / replacing with
+  previous / primary; REPLACE or no texture: unchanged). The test then cuts the texels it cuts at full
+  opacity and blending does the fade. Found with a temporary GL call trace (removed).
+  - **Second pass (user: "some of the hair showed up but not all of it")**: constant-alpha blend
+    (`glBlendColor`, `CONSTANT_ALPHA`) plus a per-draw depth pre-pass. Better, but not right (next item).
+  - **Third pass (user's video: "hair might need more fixing, mainly in the fadeout")**: the fringe of the
+    old Leon (handgun pose, the fringe over his right eye) looked gone at `a` = 0.75 and 0.5 of the
+    fade-out. Not a different GL path: a per-draw state dump (temporary) showed the fade-out and fade-in
+    draws identical (body c33, hair 1c8, weapon). Skipping draws showed the fringe is in the hair draw (1c8),
+    and a pixel check of the fade frames against `a * full` matched `a * hair + (1 - a) * a * face` to
+    within 0.4 grey levels: every hair texel was drawn, but the hair is blended over the already faded
+    face, so the bright forehead shows through the dark fringe at `a (1 - a)` (most at 0.5). Per-draw
+    blending can't avoid that. Ruled out: the alpha reference rounding (a margin of 1/255 or 0.1 changed
+    nothing), the menu bars (skipping all UI quads changed nothing). Fix (gfx.rs): the faded model is drawn
+    as at full opacity and faded as one picture. Before its first draw the viewport's picture is copied
+    (`fade_start`, glCopyTexSubImage2D). Each of its draws is made with blending off and colour alpha 1
+    (`begin_faded_draw` / `end_faded_draw`: alpha test, depth and texels as at full opacity). Before the
+    next other draw, a glClear, glBindFramebufferOES or the frame's present, `fade_flush` draws the copy
+    back over the viewport with `ONE_MINUS_CONSTANT_ALPHA / CONSTANT_ALPHA`, which gives `a * model +
+    (1 - a) * behind`. The scaled alpha reference, constant blend and depth pre-pass are gone. Checked (Tab,
+    TMP, Equip, every frame with `RE4_EXTRA_SHOTS`): the fringe and hair keep the full-opacity shape on
+    every fade-out and fade-in frame, and a fade-out frame (a = 0.25) matches `a * full + (1 - a) *
+    background` to 0.13 grey levels on average (the second fix: 0.88, all of it in the hair). Gameplay
+    (chapter 4 Gigante, aim and shoot, `RE4_FADELOG=1`): no faded draws. Frames while the Equip menu
+    closes are drawn by the game at full opacity under its bars and are unchanged.
+- **Control defaults: Knife aim speed Very fast, Firearm aim speed Normal** (user's request). The Options >
+  Controls > Control settings values are two bytes of `Bio4_UserData` at +0x5d1 + index (index 0 firearm,
+  1 knife: `GM_CtrlMain_Player::_Set_AimMainRot` 0x8d790 reads 1 with the knife out;
+  `Bio4_CTTask_ControllerSettingA::_HdlNumSel_Gun` / `_Knif` write 0 / 1), five steps 0 to 4 (Very slow, Slow,
+  Normal, Fast, Very fast). `Bio4_UserData::_clearOption()` 0x24a10 (new save data: `Clear` with flag 8, from
+  `Init` and `_create`) sets both to 2 (Normal); `_loadOption` 0x245ac then reads both from the save. main.rs
+  hooks 0x5d738 when called from `_clearOption` (return address 0x24a70, right after those writes) and sets the
+  knife byte to 4. A save that has options keeps its own: loading overwrites the cleared values (checked: the
+  test save made before, Normal / Normal, still shows Normal / Normal). The user's `build/home` save already has
+  Firearm Normal, Knife Very fast (bytes 114 / 115 of `save6.dat` are 2 / 4, against 2 / 2 in an older save), so
+  nothing changes there; the check used a copy. Checked on a fresh home (no `Documents`): title, Options,
+  Controls, Control settings shows Firearm Aim Speed Normal, Knife Aim Speed Very Fast, and the new save6.dat
+  has 2 / 4.

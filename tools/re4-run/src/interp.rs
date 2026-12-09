@@ -71,6 +71,24 @@ const MODEL_SET_FRAME_ALL_LR: u32 = 0x9c6a0;
 /// weapons, the villagers' Plagas, stage and fixture animations).
 pub const FIG_SET_FRAME: u32 = 0x1599ac;
 const DIRECT_SET_FRAME_LR: u32 = 0x9cd34;
+/// `GM_Element_Model::Direct_UpDate()`, and the callers whose models' frames
+/// are blended (start, size): the equipment's `Draw_Direct` (AccRegWp, AccSadSyo,
+/// AccSalJyo, AccSalKra, AccSalNor, Plaga, Weapon, AccSalEye). Its other callers
+/// (effects, stage, fixtures, bullets, event models, the laser) are drawn at
+/// the step's frame.
+pub const DIRECT_UPDATE: u32 = 0x9cc84;
+const EQUIPMENT: [(u32, u32); 8] =
+    [(0xc8ac4, 176), (0xc8cb0, 180), (0xc90a8, 288), (0xc984c, 228), (0xc9cf8, 228), (0xca14c, 180), (0xcacfc, 200), (0xd3360, 208)];
+/// `GM_Obj_Stage::Draw` (start, size), the stage's caller of Direct_UpDate,
+/// and its loops that are slowed: up to STAGE_LOOP_MAX frames long, shown
+/// STAGE_LOOP_SLOW times slower (the user's ask, 2026-12-08). The torches'
+/// fire, one frame a step: 7 frames (chapters 4 to 6, ~3 loops a second at
+/// the game's ~21 steps a second), 59 in chapter 3 (the cliff walkway's
+/// torch). In chapters 1 and 3 to 6 the torch was the stage's only animated
+/// model (a scan of each chapter's start, 2026-12-08).
+const STAGE: (u32, u32) = (0xcc9c0, 420);
+const STAGE_LOOP_MAX: u32 = 64;
+const STAGE_LOOP_SLOW: u32 = 2;
 /// Largest animation advance per step that is blended.
 const MAX_FRAME_STEP: f32 = 2.0;
 /// Blended model matrices one frame can hold.
@@ -114,6 +132,79 @@ struct State {
     anims: u64,
     /// Return address of the current Direct_Draw / Draw call (who draws it).
     caller: u32,
+    /// Return address of the current Direct_UpDate call (who poses it).
+    posed_by: u32,
+    /// The stage's animation loops, by model.
+    loops: HashMap<u32, Loop>,
+}
+
+/// A stage model's animation: its figure, the last frame the game set, the
+/// loop's length (from its last wrap), steps seen, and the frame shown instead.
+#[derive(Default)]
+struct Loop {
+    fig: u32,
+    last: f32,
+    len: u32,
+    steps: u32,
+    shown: Option<f32>,
+}
+
+impl Loop {
+    /// A step set frame `f` of figure `fig`. A new stage can put another model
+    /// (another figure, another loop) at the same address: start over then.
+    fn step(&mut self, fig: u32, f: f32) {
+        if fig != self.fig {
+            *self = Loop { fig, last: f, ..Loop::default() };
+        } else if f < self.last {
+            self.len = self.last as u32 + 1;
+        }
+        self.last = f;
+        self.steps = self.steps.wrapping_add(1);
+        let short = (1..=STAGE_LOOP_MAX).contains(&self.len) && f.fract() == 0.0 && f < self.len as f32;
+        self.shown = short.then(|| ((self.steps / STAGE_LOOP_SLOW) % self.len) as f32);
+    }
+}
+
+#[cfg(test)]
+mod loop_tests {
+    use super::*;
+
+    /// Steps a loop of `len` frames, one a step, `n` times; the frames shown.
+    fn run(l: &mut Loop, fig: u32, len: u32, n: u32) -> Vec<Option<f32>> {
+        (0..n).map(|i| {
+            l.step(fig, (i % len) as f32);
+            l.shown
+        }).collect()
+    }
+
+    #[test]
+    fn torch_slowed_again_on_a_new_stage() {
+        let mut l = Loop::default();
+        // First game: the torch's 7-frame loop, slowed once it has wrapped.
+        let a = run(&mut l, 1, 7, 30);
+        assert!(a[..7].iter().all(|v| v.is_none()));
+        assert!(a[10..].iter().all(|v| v.is_some()));
+        // Another model with a loop longer than STAGE_LOOP_MAX at the same
+        // address, then the torch again.
+        run(&mut l, 2, 100, 250);
+        assert!(l.shown.is_none());
+        let b = run(&mut l, 3, 7, 30);
+        assert!(b[10..].iter().all(|v| v.is_some()), "{b:?}");
+        // Each shown frame holds STAGE_LOOP_SLOW steps.
+        let w: Vec<f32> = b[10..].iter().map(|v| v.unwrap()).collect();
+        assert!(w.windows(2).filter(|p| p[0] != p[1]).count() <= w.len() / STAGE_LOOP_SLOW as usize + 1);
+    }
+
+    #[test]
+    fn chapter_3_torch_slowed() {
+        // Chapter 3's torch: a 59-frame loop, one frame a step.
+        let mut l = Loop::default();
+        let a = run(&mut l, 1, 59, 200);
+        assert!(a[..59].iter().all(|v| v.is_none()));
+        let w: Vec<f32> = a[60..].iter().map(|v| v.unwrap()).collect();
+        assert!(w.iter().all(|&v| v < 59.0));
+        assert!(w.windows(2).filter(|p| p[0] != p[1]).count() <= w.len() / STAGE_LOOP_SLOW as usize + 1);
+    }
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -145,9 +236,11 @@ pub fn setup(h: &mut Host) -> Vec<u32> {
         models_plain: 0,
         anims: 0,
         caller: 0,
+        posed_by: 0,
+        loops: HashMap::new(),
     });
     h.ui.log.push(format!("interp: blending on ({})", if mode == 1 { "delay" } else { "predict" }));
-    vec![SET_CAMERA, DRAW_FIGURE, SET_FRAME, SET_FRAME_ALL, FIG_SET_FRAME, MODEL_DIRECT_DRAW, MODEL_DRAW]
+    vec![SET_CAMERA, DRAW_FIGURE, SET_FRAME, SET_FRAME_ALL, FIG_SET_FRAME, DIRECT_UPDATE, MODEL_DIRECT_DRAW, MODEL_DRAW]
 }
 
 fn read(h: &Host, p: u32) -> Mtx {
@@ -166,6 +259,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
     let Some(s) = g.as_mut() else { return };
     match addr {
         MODEL_DIRECT_DRAW | MODEL_DRAW => s.caller = c.r[14],
+        DIRECT_UPDATE => s.posed_by = c.r[14],
         SET_CAMERA if c.r[14] == SET_G3D_LR && c.r[2] != 0 && !crate::IN_EXTRA.load(std::sync::atomic::Ordering::Relaxed) => {
             // Set by the step: the new current camera. The step's own frame
             // is drawn with it blended at `alpha` (delay: the previous one).
@@ -245,7 +339,24 @@ pub fn on_enter(h: &Host, c: &mut Cpu, addr: u32) {
             if s.step_frame {
                 s.anim_cur.insert(key, f);
             }
-            if let Some(&p) = s.anim_prev.get(&key) {
+            // The stage's short loops (the torches' fire) are shown at
+            // 1 / STAGE_LOOP_SLOW of the game's pace: which frame is drawn, not
+            // the game's state.
+            if addr == FIG_SET_FRAME && (STAGE.0..STAGE.0 + STAGE.1).contains(&s.posed_by) {
+                let l = s.loops.entry(c.r[5]).or_default();
+                if s.step_frame {
+                    l.step(c.r[0], f);
+                }
+                if let Some(v) = l.shown {
+                    c.r[1] = v.to_bits();
+                }
+            }
+            // Of the direct draws, only equipment's poses are blended: effects,
+            // stage and fixture figures can step texture coordinates frame by
+            // frame (the torches' fire is a 7-frame loop through a texture
+            // sheet), and a frame between two of them shows half of each.
+            let posed = addr != FIG_SET_FRAME || EQUIPMENT.iter().any(|&(a, n)| (a..a + n).contains(&s.posed_by));
+            if let Some(&p) = s.anim_prev.get(&key).filter(|_| posed) {
                 if f > p && f - p <= MAX_FRAME_STEP {
                     c.r[1] = (p + (f - p) * s.alpha).to_bits();
                     s.anims += 1;

@@ -70,7 +70,7 @@ pub fn init(build: &Path, dump: bool, upscale: bool, replace: bool) {
 
 /// RE4_TEXLOG=1: one line per texture upload (GL name, mip level, format,
 /// size) and per glTexParameter, to see how the game sets up its textures.
-fn tex_log() -> bool {
+pub fn tex_log() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var_os("RE4_TEXLOG").is_some())
 }

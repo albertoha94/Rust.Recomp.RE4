@@ -748,6 +748,7 @@ impl Gfx {
         {
             let _g = self.gl(); // makes the context current; gl21 calls below use it
             use gl21 as gl;
+            fade_flush();
             // presentRenderbuffer: is not a GL call on iOS, so it must leave no
             // GL error. Keep an error the game left for its own glGetError,
             // and clear the ones this code raises (the driver's glPopAttrib
@@ -1078,6 +1079,248 @@ unsafe fn restore_fog(g: &mut dyn GLES, b: Option<(f32, f32)>) {
     }
 }
 
+/// A model faded by the colour's alpha keeps its shape. The game fades a
+/// model (the inventory's Leon when a weapon is equipped) by drawing it with
+/// `glColor4f(1, 1, 1, a)` and blending on (texture unit 0 MODULATE), and at
+/// full opacity with blending off. Drawn that way each part blends on its own:
+/// - the hair's alpha test (`GEQUAL 0.4`) sees texture alpha times `a`, so
+///   below `a` = 0.4 Leon went bald (the user's first report);
+/// - soft texels (alpha under 1) were drawn fainter than the rest;
+/// - what is behind a part shows through it: the hair (fringe included, one
+///   draw after the body) is blended over the already faded face, so the bright
+///   forehead showed through the dark fringe at `a (1 - a)`, most at `a` = 0.5
+///   (the user, after the second fix: "mainly in the fadeout", where the old
+///   Leon's fringe lies over his eye).
+/// So the model is drawn as at full opacity and then faded as one picture:
+/// before its first draw the picture behind it is copied (`fade_start`), its
+/// draws are made with blending off and colour alpha 1 (`begin_faded_draw`:
+/// alpha test, depth and texels exactly as at full opacity), and before the
+/// next other draw, clear, framebuffer or viewport change, or the frame's
+/// present, the copy is drawn back over it with weight `1 - a`
+/// (`fade_flush`): `a` times the model plus `1 - a` times what was behind.
+/// Only for such a fade: blending SRC_ALPHA, ONE_MINUS_SRC_ALPHA with depth
+/// writes on (a solid model; effects and see-through surfaces don't write
+/// depth), lighting and the colour array off, colour alpha between 0 and 1,
+/// and the enabled texture units only multiply alpha (`alpha_times_colour`).
+/// RE4_FADELOG=1 logs each such draw.
+unsafe fn faded_alpha(g: &mut dyn GLES) -> Option<f32> {
+    let on = |g: &mut dyn GLES, cap| {
+        let mut b = 0;
+        g.GetBooleanv(cap, &mut b);
+        b != 0
+    };
+    if !on(g, gles11::BLEND) || !on(g, gles11::DEPTH_WRITEMASK) || on(g, gles11::LIGHTING) || on(g, gles11::COLOR_ARRAY) {
+        return None;
+    }
+    let mut col = [0f32; 4];
+    g.GetFloatv(gles11::CURRENT_COLOR, col.as_mut_ptr());
+    let a = col[3];
+    if !(a > 0.0 && a < 1.0) {
+        return None;
+    }
+    let (mut src, mut dst) = (0, 0);
+    g.GetIntegerv(gles11::BLEND_SRC, &mut src);
+    g.GetIntegerv(gles11::BLEND_DST, &mut dst);
+    if src as u32 != gles11::SRC_ALPHA || dst as u32 != gles11::ONE_MINUS_SRC_ALPHA {
+        return None;
+    }
+    alpha_times_colour(g).then_some(a)
+}
+
+/// The model being faded (`faded_alpha`): its alpha, the viewport, and the
+/// copy of what was behind it.
+struct FadeGroup {
+    a: f32,
+    vp: [i32; 4],
+}
+static FADE_GROUP: std::sync::Mutex<Option<FadeGroup>> = std::sync::Mutex::new(None);
+/// The texture `fade_start` copies into (made once) and its size.
+static FADE_TEX: std::sync::Mutex<(u32, i32, i32)> = std::sync::Mutex::new((0, 0, 0));
+
+/// For a draw of a faded model: starts the model (or, if the alpha or
+/// viewport changed, ends the last one first) and draws it as at full
+/// opacity. Returns the colour to put back after the draw.
+unsafe fn begin_faded_draw(g: &mut dyn GLES) -> Option<[f32; 4]> {
+    let Some(a) = faded_alpha(g) else {
+        fade_flush();
+        return None;
+    };
+    let mut vp = [0i32; 4];
+    g.GetIntegerv(gles11::VIEWPORT, vp.as_mut_ptr());
+    let open = FADE_GROUP.lock().unwrap().as_ref().map(|f| f.a == a && f.vp == vp);
+    if open == Some(false) {
+        fade_flush();
+    }
+    if open != Some(true) {
+        fade_start(vp);
+        *FADE_GROUP.lock().unwrap() = Some(FadeGroup { a, vp });
+    }
+    let mut col = [0f32; 4];
+    g.GetFloatv(gles11::CURRENT_COLOR, col.as_mut_ptr());
+    g.Disable(gles11::BLEND);
+    g.Color4f(col[0], col[1], col[2], 1.0);
+    static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *LOG.get_or_init(|| std::env::var_os("RE4_FADELOG").is_some()) {
+        println!("faded draw: alpha {a}");
+    }
+    Some(col)
+}
+unsafe fn end_faded_draw(g: &mut dyn GLES, col: Option<[f32; 4]>) {
+    if let Some(c) = col {
+        g.Color4f(c[0], c[1], c[2], c[3]);
+        g.Enable(gles11::BLEND);
+    }
+}
+
+/// Copies the viewport's picture (what is behind the faded model).
+unsafe fn fade_start(vp: [i32; 4]) {
+    use gl21 as gl;
+    let mut t = FADE_TEX.lock().unwrap();
+    let mut old_active = 0;
+    gl::GetIntegerv(gl::ACTIVE_TEXTURE, &mut old_active);
+    gl::ActiveTexture(gl::TEXTURE0);
+    let mut old_tex = 0;
+    gl::GetIntegerv(gl::TEXTURE_BINDING_2D, &mut old_tex);
+    if t.0 == 0 {
+        gl::GenTextures(1, &mut t.0);
+    }
+    gl::BindTexture(gl::TEXTURE_2D, t.0);
+    if (t.1, t.2) != (vp[2], vp[3]) {
+        gl::TexImage2D(gl::TEXTURE_2D, 0, gl::RGBA as _, vp[2], vp[3], 0, gl::RGBA, gl::UNSIGNED_BYTE, std::ptr::null());
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MIN_FILTER, gl::NEAREST as _);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_MAG_FILTER, gl::NEAREST as _);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_S, gl::CLAMP_TO_EDGE as _);
+        gl::TexParameteri(gl::TEXTURE_2D, gl::TEXTURE_WRAP_T, gl::CLAMP_TO_EDGE as _);
+        (t.1, t.2) = (vp[2], vp[3]);
+    }
+    gl::CopyTexSubImage2D(gl::TEXTURE_2D, 0, 0, 0, vp[0], vp[1], vp[2], vp[3]);
+    gl::BindTexture(gl::TEXTURE_2D, old_tex as u32);
+    gl::ActiveTexture(old_active as u32);
+}
+
+/// Ends the faded model, if one is open: draws the copy of what was behind it
+/// over the viewport with weight `1 - a`, and puts the game's GL state back.
+/// Called before anything that isn't one of its draws (`call`) and before
+/// the frame is shown (`Gfx::present`).
+pub unsafe fn fade_flush() {
+    let Some(f) = FADE_GROUP.lock().unwrap().take() else { return };
+    use gl21 as gl;
+    let tex = FADE_TEX.lock().unwrap().0;
+    let game_err = gl::GetError();
+    let geti = |p: u32| {
+        let mut v = 0;
+        gl::GetIntegerv(p, &mut v);
+        v
+    };
+    let old_active = geti(gl::ACTIVE_TEXTURE) as u32;
+    let old_array = geti(gl::ARRAY_BUFFER_BINDING) as u32;
+    let old_program = geti(gl::CURRENT_PROGRAM) as u32;
+    gl::PushAttrib(gl::ALL_ATTRIB_BITS);
+    for u in 1..4 {
+        gl::ActiveTexture(gl::TEXTURE0 + u);
+        gl::Disable(gl::TEXTURE_2D);
+    }
+    gl::ActiveTexture(gl::TEXTURE0);
+    let old_tex = geti(gl::TEXTURE_BINDING_2D) as u32;
+    for cap in [
+        gl::LIGHTING, gl::DEPTH_TEST, gl::CULL_FACE, gl::FOG, gl::ALPHA_TEST, gl::STENCIL_TEST, gl::COLOR_MATERIAL,
+        gl::MATRIX_PALETTE_ARB,
+    ] {
+        gl::Disable(cap);
+    }
+    gl::UseProgram(0);
+    gl::BindBuffer(gl::ARRAY_BUFFER, 0);
+    gl::Viewport(f.vp[0], f.vp[1], f.vp[2], f.vp[3]);
+    gl::DepthMask(0);
+    gl::ColorMask(1, 1, 1, 0);
+    gl::Enable(gl::TEXTURE_2D);
+    gl::BindTexture(gl::TEXTURE_2D, tex);
+    gl::TexEnvi(gl::TEXTURE_ENV, gl::TEXTURE_ENV_MODE, gl::REPLACE as _);
+    gl::Enable(gl::BLEND);
+    gl::BlendColor(0.0, 0.0, 0.0, f.a);
+    // out = (1 - a) * behind + a * model.
+    gl::BlendFunc(gl::ONE_MINUS_CONSTANT_ALPHA, gl::CONSTANT_ALPHA);
+    for mode in [gl::TEXTURE, gl::PROJECTION, gl::MODELVIEW] {
+        gl::MatrixMode(mode);
+        gl::PushMatrix();
+        gl::LoadIdentity();
+    }
+    gl::Begin(gl::QUADS);
+    for (u, v) in [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)] {
+        gl::TexCoord2f(u, v);
+        gl::Vertex2f(u * 2.0 - 1.0, v * 2.0 - 1.0);
+    }
+    gl::End();
+    for mode in [gl::TEXTURE, gl::PROJECTION, gl::MODELVIEW] {
+        gl::MatrixMode(mode);
+        gl::PopMatrix();
+    }
+    gl::BindTexture(gl::TEXTURE_2D, old_tex);
+    gl::PopAttrib();
+    gl::ActiveTexture(old_active);
+    gl::BindBuffer(gl::ARRAY_BUFFER, old_array);
+    gl::UseProgram(old_program);
+    // glPopAttrib raises an error on this driver (see `present`): clear what
+    // this code raised, keep one the game left for its own glGetError.
+    for _ in 0..16 {
+        if gl::GetError() == 0 {
+            break;
+        }
+    }
+    if game_err != 0 {
+        let mut pending = GL_ERR_PENDING.lock().unwrap();
+        if *pending == 0 {
+            *pending = game_err;
+        }
+    }
+}
+
+/// Whether the texture units leave the fragment's alpha a product that has
+/// the primary colour's alpha in it: each enabled unit MODULATE, DECAL, BLEND
+/// or ADD (alpha = previous times texture, or previous), or COMBINE with
+/// alpha MODULATE / REPLACE of previous or primary colour; any other unit
+/// (REPLACE: texture alpha only) says no, and so does no texture at all.
+unsafe fn alpha_times_colour(g: &mut dyn GLES) -> bool {
+    let mut active = 0;
+    g.GetIntegerv(gles11::ACTIVE_TEXTURE, &mut active);
+    let mut units = 0;
+    g.GetIntegerv(gles11::MAX_TEXTURE_UNITS, &mut units);
+    let env = |g: &mut dyn GLES, p| {
+        let mut v = 0;
+        g.GetTexEnviv(gles11::TEXTURE_ENV, p, &mut v);
+        v as u32
+    };
+    let (mut ok, mut textured) = (true, false);
+    for u in 0..units.clamp(1, 4) as u32 {
+        g.ActiveTexture(gles11::TEXTURE0 + u);
+        let mut en = 0;
+        g.GetBooleanv(gles11::TEXTURE_2D, &mut en);
+        if en == 0 {
+            continue;
+        }
+        textured = true;
+        let colour_src = |s: u32| s == gles11::PREVIOUS || s == gles11::PRIMARY_COLOR;
+        ok = match env(g, gles11::TEXTURE_ENV_MODE) {
+            gles11::MODULATE | gles11::DECAL | gles11::BLEND | gles11::ADD => true,
+            gles11::COMBINE => {
+                let (s0, s1) = (env(g, gles11::SRC0_ALPHA), env(g, gles11::SRC1_ALPHA));
+                let (o0, o1) = (env(g, gles11::OPERAND0_ALPHA), env(g, gles11::OPERAND1_ALPHA));
+                match env(g, gles11::COMBINE_ALPHA) {
+                    gles11::MODULATE => o0 == gles11::SRC_ALPHA && o1 == gles11::SRC_ALPHA && (colour_src(s0) || colour_src(s1)),
+                    gles11::REPLACE => o0 == gles11::SRC_ALPHA && colour_src(s0),
+                    _ => false,
+                }
+            }
+            _ => false,
+        };
+        if !ok {
+            break;
+        }
+    }
+    g.ActiveTexture(active as u32);
+    ok && textured
+}
+
 /// Runs the game's GL call `name`. Returns false if it isn't one handled here.
 pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
     if !is_gl(name) {
@@ -1114,6 +1357,10 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
     let frame = gfx.frames;
     let mut gb = gfx.gl();
     let g: &mut dyn GLES = gb.as_mut();
+    // A faded model ends before the picture is cleared or the target changes.
+    if name == "glClear" || name == "glBindFramebufferOES" {
+        unsafe { fade_flush() };
+    }
     // Argument `i` as a pointer, or as an offset into the buffer bound at `binding`.
     macro_rules! array_ptr {
         ($i:expr, $binding:expr) => {{
@@ -1316,7 +1563,9 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             }
             "glDrawArrays" => {
                 let fog = clamp_fog(g);
+                let fade = begin_faded_draw(g);
                 g.DrawArrays(a[0], int(1), int(2));
+                end_faded_draw(g, fade);
                 restore_fog(g, fog);
                 0
             }
@@ -1333,7 +1582,9 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
                     log_draw(base, a[1], a[2], a[3], eb != 0, &mv, &pr, mode as u32);
                 }
                 let fog = clamp_fog(g);
+                let fade = begin_faded_draw(g);
                 g.DrawElements(a[0], int(1), a[2], q);
+                end_faded_draw(g, fade);
                 restore_fog(g, fog);
                 0
             }
@@ -1377,6 +1628,11 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
                 0
             }
             "glTexSubImage2D" => {
+                if crate::textures::tex_log() {
+                    let mut t = 0;
+                    g.GetIntegerv(gles11::TEXTURE_BINDING_2D, &mut t);
+                    println!("texlog sub tex={t} level={} at {},{} {}x{} fmt={:#x}", int(1), int(2), int(3), int(4), int(5), a[6]);
+                }
                 g.TexSubImage2D(a[0], int(1), int(2), int(3), int(4), int(5), a[6], a[7], p(8));
                 0
             }

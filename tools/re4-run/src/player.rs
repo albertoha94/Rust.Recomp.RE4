@@ -54,8 +54,25 @@ const FIRE: u32 = 6;
 /// button fires).
 const SCOPE: u32 = 4;
 
-pub fn hooks() -> [u32; 2] {
-    [MAIN_MISSION, CHANGE_STATE]
+pub fn hooks() -> [u32; 3] {
+    [MAIN_MISSION, CHANGE_STATE, SCP_MESS]
+}
+
+/// `GM_CtrlMain_Event::_Frame_ScpMess(GM_CtrlMain*)`: an event's text pages
+/// (Next / Skip). Its `this` is kept for the input log (`skip_state`).
+const SCP_MESS: u32 = 0x805f4;
+static EVENT_OBJ: AtomicU32 = AtomicU32::new(0);
+
+/// The event's own skip state, for the input log: +0x38b skip allowed
+/// (`Set_EveSkipFlg`, the Skip button is enabled from it), +0xf9 skip asked
+/// (the rest of the pages are skipped), +0x37f the page's state (2: waiting
+/// for Next / Skip).
+pub fn skip_state(h: &Host) -> String {
+    let e = EVENT_OBJ.load(Ordering::Relaxed);
+    if e == 0 {
+        return "no event text yet".into();
+    }
+    format!("event {e:#x}: skip allowed {}, skip asked {}, page state {}", h.rd8(e + 0x38b), h.rd8(e + 0xf9), h.rd8(e + 0x37f))
 }
 
 fn log() -> bool {
@@ -83,6 +100,7 @@ const GUN_BUTTON: u32 = LYT_INPUT + 0x14;
 /// Called at the entry of a hooked function.
 pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
     match addr {
+        SCP_MESS => EVENT_OBJ.store(r[0], Ordering::Relaxed),
         MAIN_MISSION => {
             LAST_STEP.store(frame + 1, Ordering::Relaxed);
             let btn = h.rd32(GUN_BUTTON);
@@ -137,10 +155,13 @@ pub fn hold(bits: u32) {
 }
 
 /// The player is in control: its step ran in the last few presented frames
-/// (not in menus, the inventory, or cutscenes).
+/// (not in menus, the inventory, or cutscenes), and no cutscene or message
+/// window shows its Next / Skip. Some cutscenes keep the player's step
+/// running (a chapter's opening one, 2026-12-08): without the second check
+/// Esc / B opened the pause menu there instead of skipping.
 pub fn in_gameplay(frame: u64) -> bool {
     let last = LAST_STEP.load(Ordering::Relaxed);
-    last != 0 && frame < last + 5
+    last != 0 && frame < last + 5 && !crate::lyt::cutscene_up()
 }
 
 /// The player has the gun (or knife) up: raising it, aiming (a scope too)

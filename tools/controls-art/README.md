@@ -1,0 +1,18 @@
+# controls-art
+
+Generator of the controls pictures, scheme icons and per-device glyphs (Xbox, PS5, Switch 2 Pro,
+keyboard and mouse) that the runner draws: `tools/re4-run/src/controls_art.rs`. The mock's Steam Deck drawings (`d3.py`, `grp.py`, `lib2.py`) are not
+written to the runner for now.
+
+- `gen3.py <mock dir>` writes the mock the user approved on 2026-12-07 (`build/mock/controls/controls_mock.html`).
+- `conv.py <mock dir> tools/re4-run/src/controls_art.rs` records the same drawings and writes them as Rust shape
+  tables (rects, rounded rects, circles, polygons, labels; clipped regions are cut into pieces, strokes into quads).
+
+Both read `<mock dir>/font/font.json`, the game font's measurements cut from screenshots when the mock was made
+(gitignored, like everything made from the game). The drawings are traced from the user's references
+(`~/.claude/ui/controller-refs`); no logos. Change the drawings here and run `conv.py` again; don't edit
+`controls_art.rs` by hand.
+
+Files: `lib2.py` (palette, primitives, keyboard / icons), `ps_ns.py` (PS5 and Switch 2 icons), `ps7.py` (PS5
+picture), `grp.py` (grouped leader lines), `d3.py` (Xbox, Steam Deck and Switch 2 pictures in their 3D view, the
+large Deck layout), `kbd2.py` (keyboard and mouse picture).

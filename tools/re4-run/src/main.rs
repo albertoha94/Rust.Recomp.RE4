@@ -35,6 +35,7 @@ mod systext;
 mod import;
 mod actions;
 mod controls;
+mod controls_art;
 mod notice;
 mod input;
 mod interp;
@@ -467,7 +468,7 @@ fn main() {
     args.retain(|a| a != "--extract-textures");
     // --prepare-textures [--realesrgan=<folder>]: setup's step (esrgan.rs):
     // save the images, upscale the listed ones with Real-ESRGAN into
-    // textures/load, write textures/upscaled-all.txt, then quit.
+    // textures/load, write textures/upscaled-all-v2.txt, then quit.
     let prepare_textures = args.iter().any(|a| a == "--prepare-textures");
     args.retain(|a| a != "--prepare-textures");
     let realesrgan = args.iter().find_map(|a| a.strip_prefix("--realesrgan=")).map(str::to_string);
@@ -867,7 +868,7 @@ fn trace_setup() {
     let list = std::env::var("RE4_TRACE_FN").unwrap_or_default();
     let traced: std::collections::HashSet<u32> =
         list.split(',').filter_map(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()).collect();
-    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()) {
+    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW, LASER_MOVE_Z, OPTION_CLEARED].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()) {
         add_hook(a);
     }
     let _ = TRACED.set(traced);
@@ -926,10 +927,18 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         // Extreme (only the dot was drawn); the port always shows the beam.
         host().wr8((*c).r[0] + LASER_BEAM_ON, 1);
     }
+    if addr == LASER_MOVE_Z && (*c).r[14] == LASER_MOVE_Z_LR {
+        laser_full_length(&mut *c);
+    }
+    if addr == OPTION_CLEARED && (*c).r[14] == OPTION_CLEARED_LR {
+        // r4 is the Bio4_UserData being cleared (callee-saved in _clearOption).
+        host().wr8((*c).r[4] + AIM_ROT_SPD + AIM_KNIFE, AIM_VERY_FAST);
+        host().wr8((*c).r[4] + AIM_ROT_SPD + AIM_GUN, AIM_NORMAL);
+    }
     if addr == RENDER && !IN_EXTRA.load(std::sync::atomic::Ordering::Relaxed) {
         *RENDER_ARGS.lock().unwrap() = [(*c).r[0], (*c).r[1], (*c).r[2]];
     }
-    if [interp::SET_CAMERA, interp::DRAW_FIGURE, interp::SET_FRAME, interp::SET_FRAME_ALL, interp::FIG_SET_FRAME, interp::MODEL_DIRECT_DRAW, interp::MODEL_DRAW]
+    if [interp::SET_CAMERA, interp::DRAW_FIGURE, interp::SET_FRAME, interp::SET_FRAME_ALL, interp::FIG_SET_FRAME, interp::DIRECT_UPDATE, interp::MODEL_DIRECT_DRAW, interp::MODEL_DRAW]
         .contains(&addr)
     {
         interp::on_enter(host(), &mut *c, addr);
@@ -976,6 +985,17 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
             }
         }
         println!("{line}");
+    }
+    // RE4_TRACE_INTS=1: also the first eight words r0 and r1 point to.
+    if std::env::var_os("RE4_TRACE_INTS").is_some() {
+        let h = host();
+        for i in 0..2 {
+            let p = c.r[i];
+            if (0x1000..0xF100_0000).contains(&p) {
+                let v: Vec<i32> = (0..8).map(|k| h.rd32(p + 4 * k) as i32).collect();
+                println!("      *r{i}={v:?}");
+            }
+        }
     }
     // RE4_TRACE_MTX=N: the 16 floats r<N> points to (an engine transform).
     if let Some(n) = std::env::var("RE4_TRACE_MTX").ok().and_then(|v| v.parse::<usize>().ok()) {
@@ -1035,6 +1055,63 @@ pub fn event_now() -> bool {
 /// parameters: 0 on Extreme).
 const LASER_DRAW: u32 = 0x966ac;
 const LASER_BEAM_ON: u32 = 0x12c;
+
+/// The beam's length. `GM_CtrlSub_LaserSite::Set_LaserParam` (0x96724) makes
+/// the beam `L = min(hit distance +0x124, range +0x128)` long; the player's
+/// range is 20000 (`Entry(20000.0)` at 0x8e690), but the dot is drawn at the
+/// hit whatever its distance, so aimed at something farther the beam stopped
+/// in the air short of the dot (as on RE:VS, where the fix raised the range).
+/// Here the range stays the game's (`_Check_LaserHit` also uses it to pick
+/// lock-on targets): right after `L` is computed, at its first call of
+/// `ERP_CalcMtx::Set_MoveVecZ` (0x150f0, return address 0x967c4), `L` is in
+/// s17 and the far end's half-width `L * 10240 / range` in s18 (both
+/// callee-saved, used for the far vertices); on a hit past the range both are
+/// set from the hit distance. RE4_LASERLOG=1 logs each change.
+const LASER_MOVE_Z: u32 = 0x150f0;
+const LASER_MOVE_Z_LR: u32 = 0x967c4;
+const LASER_HIT: u32 = 0x0;
+const LASER_HIT_DIST: u32 = 0x124;
+const LASER_RANGE: u32 = 0x128;
+/// The beam's far half-width per unit of length over range (0x96784).
+const LASER_FAR_WIDTH: f32 = 10240.0;
+
+unsafe fn laser_full_length(c: &mut Cpu) {
+    let h = host();
+    let this = c.r[5];
+    if h.rd8(this + LASER_HIT) == 0 {
+        return;
+    }
+    let hit = f32::from_bits(h.rd32(this + LASER_HIT_DIST));
+    let range = f32::from_bits(h.rd32(this + LASER_RANGE));
+    let len = f32::from_bits(c.ext[17]);
+    if !(hit > len && range > 0.0 && hit.is_finite()) {
+        return;
+    }
+    c.ext[17] = hit.to_bits();
+    c.ext[18] = (hit * LASER_FAR_WIDTH / range).to_bits();
+    static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *LOG.get_or_init(|| std::env::var_os("RE4_LASERLOG").is_some()) {
+        let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
+        println!("laser {frame}: hit {hit} past range {range} (beam was {len})");
+    }
+}
+/// Default aim speeds. `Bio4_UserData::_clearOption()` (0x24a10, the options
+/// of a new save: `Clear` with flag 8, from `_create` and when no save loads)
+/// sets both `aim rotation speed` bytes (`+0x5d1 + index`, index 0 firearm,
+/// 1 knife: `GM_CtrlMain_Player::_Set_AimMainRot` picks 1 with the knife out,
+/// `Bio4_CTTask_ControllerSettingA::_HdlNumSel_Knif/_Gun` set 1/0) to 2,
+/// Normal, of the five steps 0-4 (Very slow, Slow, Normal, Fast, Very fast)
+/// the Controls screen's selector offers. Right after those writes it calls
+/// 0x5d738 (return address 0x24a70); there the knife is set to Very fast and
+/// the firearm stays Normal. `_loadOption` reads both bytes from the save
+/// afterwards, so a save with options keeps its own speeds.
+const OPTION_CLEARED: u32 = 0x5d738;
+const OPTION_CLEARED_LR: u32 = 0x24a70;
+const AIM_ROT_SPD: u32 = 0x5d1;
+const AIM_GUN: u32 = 0;
+const AIM_KNIFE: u32 = 1;
+const AIM_NORMAL: u8 = 2;
+const AIM_VERY_FAST: u8 = 4;
 pub static IN_EXTRA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Its arguments (this, state, arg), seen the last time the game called it.
 pub static RENDER_ARGS: std::sync::Mutex<[u32; 3]> = std::sync::Mutex::new([0; 3]);

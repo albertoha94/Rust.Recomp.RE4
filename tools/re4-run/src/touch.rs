@@ -392,6 +392,56 @@ fn items(h: &Host, o: u32) -> Vec<u32> {
     }
 }
 
+/// Cancels every finger that has touched the screen, down or not
+/// (`touchesCancelled:withEvent:`, phase 4), so the game lets go of any
+/// touch it still holds. A game button keeps the touch that pressed it and
+/// ignores every other one until that touch ends; a release that came while
+/// the button's screen was hidden never reached it, so the button stayed
+/// held and took no more presses. A cancel frees it (`LYT_Cmp_Button` drops
+/// its touch on any cancel, `LYT_Cmp_PushButton` on its own touch's: these
+/// objects are the only touches the game ever gets). Fingers that were down
+/// are up afterwards: their later moves and release are dropped.
+pub fn cancel_all(h: &mut Host, c: &mut Cpu) {
+    let now = h.ui.now();
+    let gl_view = h.ui.vc_view.values().next().copied().unwrap_or(h.ui.key_window);
+    for id in 0..h.touch.fingers.len() {
+        let f = &mut h.touch.fingers[id];
+        if f.obj == 0 {
+            continue;
+        }
+        if f.down {
+            f.down = false;
+            f.last_up = now;
+        }
+        f.prev = f.loc;
+        f.phase = 4;
+        f.time = now;
+        if f.view == 0 {
+            f.view = gl_view;
+        }
+        let (obj, view, loc) = (f.obj, f.view, f.loc);
+        h.touch.time = now;
+        if h.touch.event == 0 {
+            let ecls = objc::native_class(h, "UIEvent");
+            h.touch.event = objc::alloc_instance(h, ecls);
+        }
+        let all: Vec<u32> = h.touch.fingers.iter().filter(|g| g.down || g.obj == obj).map(|g| g.obj).collect();
+        h.touch.all = new_set(h, all);
+        let set = new_set(h, vec![obj]);
+        if h.touch.log.len() < 100 {
+            let line = format!("touch cancelled finger {id} at ({:.0}, {:.0}) -> {}", loc.0, loc.1, objc::class_name(h, objc::isa(h, view)));
+            h.touch.log.push(line);
+        }
+        if view != 0 {
+            let ev = h.touch.event;
+            objc::send(h, c, view, "touchesCancelled:withEvent:", &[set, ev]);
+            if c.halt != 0 {
+                return;
+            }
+        }
+    }
+}
+
 /// Lifts every finger that is down (the window lost the focus: its
 /// releases would go to another window and the game would keep a touch held,
 /// ignoring every other one).
