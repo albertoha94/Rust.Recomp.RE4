@@ -757,3 +757,16 @@ User reports: "reload by shaking" in Basic Training did nothing with R / X; afte
   nothing changes there; the check used a copy. Checked on a fresh home (no `Documents`): title, Options,
   Controls, Control settings shows Firearm Aim Speed Normal, Knife Aim Speed Very Fast, and the new save6.dat
   has 2 / 4.
+
+## 2026-12-08: release 0.2.0
+
+- Crates (`tools/*/Cargo.toml`, `Cargo.lock`) 0.1.0 -> 0.2.0. Nothing else carries the version: the zip name and
+  `recomplauncher.json` take it from the tag (`package.py --version`, `@VERSION@`), the README has none, and the
+  only version text at run time is re4-prepare's log / `rc_game.version` stamp (`CARGO_PKG_VERSION`), so 0.1.0
+  installs rebuild `rc_game.dll` once.
+- `tools/release/notes/v0.2.0.md`: what 09bc3a6 changed, for players. Steam Deck support is not in it (kept out
+  of this release). README unchanged: its table already had the PS5 / Switch 2 Pro row from 09bc3a6.
+- Checked: `py tools/release/notes.py v0.2.0` prints header + notes; `cargo build --release -p re4-analyze -p
+  re4-prepare` and `cargo build --release -p re4-run --features dll --target-dir target/dll` build. `package.py`
+  not run (needs the llvm-mingw, touchHLE dylibs and Real-ESRGAN folders).
+- Critical hit and blood at 60 fps (the EffBase fix of 2026-12-07, "to be checked in play"): checked in play by the user, both right.
