@@ -59,7 +59,7 @@ it yet, please report what you find.
 | Controls picture on **F1** / View (the help icon top left shows it) | ✅ Tested |
 | Switch Pro Controller (USB): buttons by their printed letters (Y reloads, X opens the menu), its own labels, scheme icon and controls picture | ✅ Tested |
 | Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
-| PS5 controller: its own button labels, scheme icon and controls picture (forced with `RE4_DEVICE` in tests) | ⚠️ Not tested on the controller |
+| PS5 controller: its own button labels, scheme icon and controls picture; L1 knife, R2 slash, R1 Ashley, Square reloads, Triangle opens the menu, scope zoom on the right stick | ✅ Tested |
 
 ### Menus and windows
 
