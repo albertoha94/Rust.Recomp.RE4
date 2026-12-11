@@ -9,15 +9,22 @@
 //! | Aim (hold) | right mouse (the mouse aims) | LT |
 //! | Fire | left mouse while aiming, Space | RT |
 //! | Action (doors, ladders, pick up...) | E | A |
-//! | Knife (held: out until released; tapped: stays out) | F | B |
-//! | Slash (knife out) | left mouse, Space, F again | RT, B again |
-//! | Reload | R | X |
-//! | Menu (map, inventory) | Tab, Esc | Y, Start |
-//! | Call / wait for Ashley | Q | LB |
-//! | Turn around (flick back; aiming: dodge back) | Shift + S | D-pad down |
+//! | Knife (held: out until released; tapped: stays out) | F | LB |
+//! | Slash (knife out) | left mouse, Space | RT |
+//! | Put the knife away | F again | LB again |
+//! | Reload | R | X (Switch: Y) |
+//! | Menu (map, inventory) | Tab, Esc | Y (Switch: X), Start |
+//! | Call / wait for Ashley | Q | RB |
+//! | Turn around | Shift + S | D-pad down |
 //! | Dodge left / right while aiming | Shift + A / D | D-pad left / right |
-//! | Step forward while aiming | Shift + W | D-pad up |
+//! | Step forward / back while aiming | Shift + W / S | D-pad up / down |
+//! | Scope zoom in / out | wheel up / down | right stick up / down |
 //! | Controls picture (controls.rs) | F1 | View |
+//!
+//! Controller buttons go by their printed label (window.rs `Button`). On a
+//! Switch controller (Switch 1 / 2 Pro) reload and menu swap: Y (left)
+//! reloads, X (top) opens the menu (`pad_role`, by the controller the press
+//! came from). B does nothing in gameplay (it is Back in menus).
 //!
 //! The game's own flicks (a quick tap on the virtual stick) are dropped
 //! (player.rs): only these keys dodge or turn. The HUD's touch controls
@@ -54,8 +61,8 @@ use crate::player;
 use crate::touch;
 use crate::window::Input;
 use crate::{Cpu, Host};
-use sdl2::controller::{Axis, Button};
-use sdl2::keyboard::Scancode as K;
+use crate::window::{Axis, Button};
+use crate::window::Scancode as K;
 use std::collections::HashSet;
 use std::sync::Mutex;
 
@@ -92,16 +99,13 @@ struct State {
     was: HashSet<&'static str>,
     /// Aim was pressed by the port (released: lower the gun).
     aim_held: bool,
-    /// The port raised the knife (F / B) and it is still out: the fire
+    /// The port raised the knife (F / LB) and it is still out: the fire
     /// controls (left mouse, Space, RT) slash, the mouse aims.
     knife_up: bool,
     /// When the knife was raised, and (while the key is held since) the
     /// same time: a hold lowers it on release, a tap leaves it up.
     knife_raised: f64,
     knife_hold: Option<f64>,
-    /// The knife key's press was a slash (the knife was out): its bit is
-    /// held with the key (the game slashes only while the bit is down).
-    knife_slash: bool,
     /// Mouse moves this pass (window units), their decaying sum (landscape
     /// points; / MOUSE_TAU is the speed) and when it was last updated: the
     /// speed tilts the virtual stick while aiming with the mouse.
@@ -159,6 +163,13 @@ struct State {
     tap_down_step: Option<u64>,
     /// The device of the last input: the prompts are drawn for it.
     scheme: Scheme,
+    /// The right stick's zoom direction held while scoped (+1 in, -1 out)
+    /// and when it steps again.
+    zoom_dir: i32,
+    zoom_next: f64,
+    /// The kind of controller each held button was pressed on (gameplay's
+    /// reload / menu buttons depend on it: `pad_role`).
+    pad_kind: std::collections::HashMap<Button, actions::Device>,
 }
 
 /// The title screen's line (instead of the game's "Tap").
@@ -180,6 +191,10 @@ const CREDIT_OUTLINE: [(f32, f32); 8] = [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (
 /// The knife key held this long (s) lowers the knife on release; a shorter
 /// tap leaves it up.
 const KNIFE_HOLD: f64 = 0.3;
+/// Scope zoom with the right stick: a push past ZOOM_TILT steps once, held
+/// it steps again every ZOOM_REPEAT s.
+const ZOOM_TILT: f32 = 0.6;
+const ZOOM_REPEAT: f64 = 0.35;
 /// Mouse aim: the mouse's speed (landscape points a second, averaged over
 /// about MOUSE_TAU s) that tilts the virtual stick fully (the game's fast
 /// turn); slower moves tilt it less (its slow turn), under 5 % nothing.
@@ -194,10 +209,10 @@ const WHEEL_FLICK_FRAMES: u64 = 3;
 /// The inventory item menu's commands: the action on the bar, its key, its
 /// controller button (None: RT, an axis), the game's button.
 const ITEM_ACTS: [(Act, K, Option<Button>, &str); 4] = [
-    (Act::Equip, K::Num1, None, "BtnEquip"),
-    (Act::Use, K::Num1, None, "BtnUse"),
-    (Act::Combine, K::Num2, Some(Button::X), "BtnComb"),
-    (Act::Discard, K::Num3, Some(Button::LeftShoulder), "BtnThrow"),
+    (Act::Equip, K::_1, None, "BtnEquip"),
+    (Act::Use, K::_1, None, "BtnUse"),
+    (Act::Combine, K::_2, Some(Button::X), "BtnComb"),
+    (Act::Discard, K::_3, Some(Button::LeftShoulder), "BtnThrow"),
 ];
 
 /// The menu pointer before the mouse has moved: the screen's centre.
@@ -419,6 +434,28 @@ fn shift(s: &State) -> bool {
     s.keys.contains(&K::LShift) || s.keys.contains(&K::RShift)
 }
 
+/// Gameplay's reload and menu buttons, by their Xbox / PS5 letters: on a
+/// Nintendo controller they swap (the user's choice, 2026-12-10, after
+/// playing on a Switch Pro: Y, left, reloads; X, top, opens the menu).
+const RELOAD: Button = Button::X;
+const MENU: Button = Button::Y;
+
+/// What a held button does in gameplay: X and Y swap on a Switch
+/// controller (the one the press came from), the rest are themselves.
+fn pad_role(s: &State, b: Button) -> Button {
+    match (b, s.pad_kind.get(&b)) {
+        (Button::X, Some(actions::Device::Switch)) => Button::Y,
+        (Button::Y, Some(actions::Device::Switch)) => Button::X,
+        _ => b,
+    }
+}
+
+/// A button in the `role` of `want` is down (not held since the mode
+/// changed).
+fn pad_role_down(s: &State, want: Button) -> bool {
+    s.pad.iter().any(|&b| !s.stale_pad.contains(&b) && pad_role(s, b) == want)
+}
+
 /// Whether an action's keys / buttons are down (not held since the mode
 /// changed).
 fn down(s: &State, keys: &[K], pad: &[Button]) -> bool {
@@ -527,14 +564,17 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
             bits |= player::GUN;
         }
     }
-    // The knife: a press raises it (out already: slashes). Held, it stays
-    // out until released; a quick tap leaves it out (the game's own way:
-    // aim lowers it).
-    let knife = down(s, &[K::F], &[Button::B]);
+    // The knife (F / the left shoulder): a press raises it, a press with it
+    // out puts it away (the user's choice, 2026-12-10: the fire controls
+    // slash). Held, it stays out until released; a quick tap leaves it out.
+    let knife = down(s, &[K::F], &[Button::LeftShoulder]);
     if pressed(s, "knife", knife) && active {
-        bits |= player::KNIFE;
-        s.knife_slash = s.knife_up;
-        if !s.knife_up {
+        if s.knife_up {
+            s.lower = true;
+            s.knife_hold = None;
+            log_input(|| format!("gameplay: knife put away, frame {frame}"));
+        } else {
+            bits |= player::KNIFE;
             s.knife_up = true;
             s.knife_raised = now;
             s.knife_hold = Some(now);
@@ -548,15 +588,12 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
             }
         }
     }
-    if !knife {
-        s.knife_slash = false;
-    }
     // Held: automatic weapons keep firing, the knife slashes.
     let mut held = 0;
     if fire && !knife_out && player::can_fire() {
         held |= player::GUN;
     }
-    if (fire && knife_out) || (knife && s.knife_slash) {
+    if fire && knife_out {
         held |= player::KNIFE;
     }
     player::hold(if active { held } else { 0 });
@@ -577,12 +614,12 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     let actions: [(&'static str, &[K], &[Button], u32); 4] = [
         ("event", &[K::E], &[Button::A], player::EVENT),
-        ("reload", &[K::R], &[Button::X], 0),
-        ("menu", &[K::Tab, K::Escape], &[Button::Y, Button::Start], player::MENU),
-        ("ashley", &[K::Q], &[Button::LeftShoulder], player::ASHLEY),
+        ("reload", &[K::R], &[RELOAD], 0),
+        ("menu", &[K::Tab, K::Escape], &[MENU, Button::Start], player::MENU),
+        ("ashley", &[K::Q], &[Button::RightShoulder], player::ASHLEY),
     ];
     for (name, keys, pad, bit) in actions {
-        let d = down(s, keys, pad);
+        let d = down(s, keys, &[]) || pad.iter().any(|&b| pad_role_down(s, b));
         if pressed(s, name, d) {
             // The action and Ashley buttons are tapped on screen when shown:
             // the game checks them before the player's step, so the bit set
@@ -614,6 +651,21 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
                 _ => bits |= bit,
             }
         }
+    }
+    // Looking through a scope: the right stick up / down zooms in / out
+    // (the mouse wheel too, `pump`).
+    let zoom = if active && player::scoped() {
+        (s.rstick.1 < -ZOOM_TILT) as i32 - (s.rstick.1 > ZOOM_TILT) as i32
+    } else {
+        0
+    };
+    if zoom == 0 {
+        s.zoom_dir = 0;
+    } else if zoom != s.zoom_dir || now >= s.zoom_next {
+        s.zoom_dir = zoom;
+        s.zoom_next = now + ZOOM_REPEAT;
+        player::zoom(zoom);
+        log_input(|| format!("gameplay: zoom {}, frame {frame}", if zoom > 0 { "in" } else { "out" }));
     }
     // F1 / View: the controls picture.
     let help = down(s, &[K::F1], &[Button::Back]);
@@ -1173,7 +1225,8 @@ pub fn due_script(frame: u64) -> Vec<Input> {
         ks.remove(0);
         out.push(match e {
             Scripted::Key(k, down) => Input::Key(k, down, false),
-            Scripted::Pad(b, down) => Input::Pad(b, down),
+            // Scripted: the controller in use (RE4_DEVICE in tests).
+            Scripted::Pad(b, down) => Input::Pad(b, down, actions::device()),
             Scripted::Axis(a, v) => Input::Axis(a, v),
             Scripted::RightMouse(d) => Input::RightMouse(d),
             Scripted::MouseMove(x, y) => Input::MouseDelta(x, y),
@@ -1200,13 +1253,14 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Key(k, false, _) => {
                 s.keys.remove(&k);
             }
-            Input::Pad(b, true) => {
+            Input::Pad(b, true, d) => {
                 INPUT_LOG.lock().unwrap().buttons += 1;
                 log_input(|| format!("controller {b:?} down, frame {frame}"));
                 s.pad.insert(b);
+                s.pad_kind.insert(b, d);
                 notice::used(Scheme::Controller, now);
             }
-            Input::Pad(b, false) => {
+            Input::Pad(b, false, _) => {
                 s.pad.remove(&b);
             }
             Input::Axis(a, v) => {
@@ -1337,9 +1391,11 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     if !in_game {
         menu(h, c, s, frame);
     } else {
-        // The wheel steps a scope's zoom (the HUD's zoom button).
+        // The wheel steps a scope's zoom: away from the user in, towards
+        // the user out (player.rs `zoom`).
         if s.wheel != 0 && player::scoped() {
-            player::press(player::ZOOM);
+            player::zoom(s.wheel);
+            log_input(|| format!("gameplay: wheel zoom {}, frame {frame}", if s.wheel > 0 { "in" } else { "out" }));
         }
         s.wheel = 0;
         if !s.taps.is_empty() {

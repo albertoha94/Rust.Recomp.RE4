@@ -770,3 +770,53 @@ User reports: "reload by shaking" in Basic Training did nothing with R / X; afte
   re4-prepare` and `cargo build --release -p re4-run --features dll --target-dir target/dll` build. `package.py`
   not run (needs the llvm-mingw, touchHLE dylibs and Real-ESRGAN folders).
 - Critical hit and blood at 60 fps (the EffBase fix of 2026-12-07, "to be checked in play"): checked in play by the user, both right.
+
+## 2026-12-10: Switch Pro controller, knife / Ashley on the shoulders, scope zoom by direction
+
+On the SDL3 runner (uncommitted SDL2 -> SDL3 port in the same tree).
+
+- **Switch 1 Pro Controller (USB, 057e:2009) tested.** SDL3 gives its face buttons by place; `window.rs`
+  `Button::of` turns them into printed labels. The "controller connected" line now prints them: the user's pad
+  reads south B, east A, west Y, north X, so printed X = `Button::X` = reload and printed Y = `Button::Y` = menu,
+  as it was. 0.2.0 (SDL2 2.26.4) agreed: its HIDAPI Switch driver uses the labels by default
+  (`SDL_GAMECONTROLLER_USE_BUTTON_LABELS`), and the user's 0.2.0 log shows `Y` -> bits 0x400 (menu) and `X` ->
+  shake (reload).
+- **Knife on LB, Ashley on RB, B unused in gameplay, every controller** (the user, 2026-12-10; LB / RB are L1 / R1
+  and L / R). A knife press with the knife out puts it away (`s.lower`, the same "Post" as letting go of aim), on
+  F too; RT / left mouse / Space slash. The held-knife slash of F / B is gone (`knife_slash`). Menus unchanged (LB
+  / RB pages, LB discard, B back). Checked (`RE4_PLAYERLOG`, chapter 8 start): LB -> 0x10, 0x15, 2; RT -> 6; LB ->
+  Post, 0x14, 0x11, 0; F / Space / F the same; RB taps `ActBtn_Ash` (Ashley's icon went to "wait"); B: nothing.
+- **Ashley's HUD button not drawn**: `ActBtn_Ash` joins `lyt.rs` `HUD_HIDDEN` (pictures hidden, touch area kept,
+  so Q / RB still tap it).
+- **Scope zoom by direction.** `_State_AtkAimScope` (0x8eecc): the zoom button adds one to the player's +0xa0
+  (s16) and goes back to 0 past +0x9e (the last step); the field of view comes from the table at 0x1a239c (45, 24,
+  16, 10 degrees for the rifle). `player::zoom(+1 / -1)` writes the step before the wanted one and presses the zoom
+  bit, so the game moves there at its own speed; nothing past either end. Wheel away = in, towards = out; right
+  stick up / down while scoped = in / out (a push steps once, held every 0.35 s). Checked with the Rifle (chapter
+  8, bought in this save): steps 0 -> 1 -> 2 (stick up twice) -> 1 (stick down) -> 0 (wheel down) -> 1 (wheel up),
+  screenshots of steps 0 and 2 differ as expected.
+- **Crash when the controller was plugged in at the title (user, 2026-12-10): not reproduced.** The launcher's run
+  record shows the user was on the 0.2.0 release (SDL2), not this build. There was no Application Error / WER event
+  for `re4-run.exe` that day (the other games' crashes are there), so it was no native crash; the launcher keeps
+  only the last run's output, and that later 26-minute run unplugged and replugged the same pad three times (SDL2
+  announced it twice each time) without a problem. One thing that looks like a crash: B on the main menu closes
+  the game at once, and B is the bottom button on a Nintendo pad. On SDL3, `RE4_PLUG_PAD=N` (new, kept as a test
+  switch) plugs a virtual Switch Pro (057e:2009) in at event poll N: at the title, and in gameplay with the
+  controls picture up, it was opened as `Switch` with labels B A Y X, and the first controller input crossfaded
+  the picture to the Switch one; no crash. A controller id already open is no longer opened twice. To make the
+  real pad invisible to SDL in such a run: `SDL_JOYSTICK_HIDAPI=0 SDL_JOYSTICK_RAWINPUT=0
+  SDL_JOYSTICK_DIRECTINPUT=0 SDL_XINPUT_ENABLED=0 SDL_JOYSTICK_WGI=0 SDL_JOYSTICK_GAMEINPUT=0`.
+- **Switch controllers: Y reloads, X opens the menu** (the user, 2026-12-10, after playing on the Switch 1 Pro;
+  Xbox / PS5 keep X reload, Y menu). `window.rs` `Input::Pad` now carries the kind of controller the press came
+  from (scripted `Pad:` presses: `actions::device()`, so `RE4_DEVICE`); `input.rs` `pad_role` swaps X and Y for a
+  press from a `Device::Switch` pad, used only by gameplay's reload / menu (`RELOAD`, `MENU`). Menus keep the
+  printed letters (inventory Combine stays X). No gameplay prompt names these buttons (the interact prompt is A).
+  Checked: `RE4_DEVICE=switch` `Pad:y` -> shake (reload), `Pad:x` -> bits 0x400; `RE4_DEVICE=xbox` the other way.
+- **Switch 2 Pro over USB works** (057e:2069; tested by the user 2026-12-10, all buttons): SDL3's
+  `SDL_JOYSTICK_HIDAPI_SWITCH2` driver opens it through libusb (`libusb-1.0.dll` next to the exe), read as
+  `Switch` with labels B A Y X. Only with Steam fully closed: with Steam running, libusb's open of interface 0
+  fails (`open_device: (0x00000002)`, driver NONE (DISABLED)) because Steam holds the controller; started from
+  Steam, Steam Input passes it on as an Xbox pad. Not over Bluetooth.
+- The controls pictures (`tools/controls-art` -> `controls_art.rs`) are redrawn for this layout by the designer
+  and regenerated separately (not part of these notes). The user played the shoulder knife / Ashley, stick zoom
+  and the Switch 1 Pro on this build (2026-12-10).

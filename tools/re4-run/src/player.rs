@@ -127,6 +127,10 @@ pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
                     println!("player f{frame}: press {bits:#x}");
                 }
             }
+            let dir = ZOOM_STEP.swap(0, Ordering::Relaxed);
+            if dir != 0 && STATE.load(Ordering::Relaxed) == SCOPE {
+                zoom_step(h, frame, r[0], dir);
+            }
         }
         CHANGE_STATE => {
             let st = r[1] as u16 as u32;
@@ -136,6 +140,42 @@ pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
             STATE.store(st, Ordering::Relaxed);
         }
         _ => {}
+    }
+}
+
+/// The scope's zoom (`_State_AtkAimScope` 0x8eecc): the player's +0xa0
+/// (s16) is the zoom step, +0x9e the last one; the zoom button adds one and
+/// goes back to 0 past the last (then aims for the step's entry of the
+/// table at 0x1a239c). The port steps it either way: in (+1) or out (-1).
+const ZOOM_LEVEL: u32 = 0xa0;
+const ZOOM_LAST: u32 = 0x9e;
+const ZOOM_TABLE: u32 = 0x1a239c;
+static ZOOM_STEP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// Asks for one zoom step at the player's next step: +1 in, -1 out (the
+/// mouse wheel, the right stick while looking through a scope).
+pub fn zoom(dir: i32) {
+    ZOOM_STEP.store(dir.signum(), Ordering::Relaxed);
+}
+
+/// One zoom step on player `p`: the step before the wanted one is written
+/// and the game's own zoom button pressed, so the game moves to it as it
+/// does for a tap (its zoom speed included). Nothing past either end.
+fn zoom_step(h: &Host, frame: u64, p: u32, dir: i32) {
+    let level = h.rd16(p + ZOOM_LEVEL) as i16 as i32;
+    let last = h.rd16(p + ZOOM_LAST) as i16 as i32;
+    let want = level + dir;
+    if last <= 0 || !(0..=last).contains(&level) || !(0..=last).contains(&want) {
+        if log() {
+            println!("player f{frame}: zoom {dir:+} at step {level} of 0..{last}: nothing");
+        }
+        return;
+    }
+    h.wr16(p + ZOOM_LEVEL, (want - 1).rem_euclid(last + 1) as u16);
+    h.wr32(INPUT_TRIG, h.rd32(INPUT_TRIG) | ZOOM);
+    if log() {
+        let table: Vec<f32> = (0..=last as u32).map(|i| f32::from_bits(h.rd32(ZOOM_TABLE + 4 * i))).collect();
+        println!("player f{frame}: zoom {dir:+}: step {level} -> {want} of 0..{last} (table {table:?})");
     }
 }
 

@@ -1,0 +1,98 @@
+# Controls design notes
+
+Decisions the user made about how the port plays on PC. dev-recomp and designer-ui-ux follow them in this port and
+carry them to the others (RE:M3D, RE:VS, ...) where they apply. The user's newest words win; add each new decision
+here with its date. Anything visual needs a designer-ui-ux mock the user approves before it is built.
+
+## Rules for every port
+
+1. **Pointer in gameplay:** hidden and held at the window's centre all through play, aiming or not; mouse aiming
+   still needs the right button held. Released and shown at once on focus loss / Alt+Tab, pause, any menu or
+   popup, loading / results, the end of a mission and closing; taken again when play resumes.
+2. **Mouse aiming:** hold the right button; aim moves in proportion to the mouse, the same at 30 and 60 fps;
+   the game's own aim speed and invert options apply.
+3. **Menus fade** in and out, never pop; never a blank screen between pages.
+4. **Select / back:** A / Enter / Space / left click select; B / Esc / Backspace / right click go back; on the top
+   menu Back becomes Quit through a confirm dialog. Every action plays the game's own sound.
+5. **Actions bar** bottom left: only what works on the current screen, for the device used last, in the order
+   Move, Change/Adjust, Select, Details, Back/Quit.
+6. **Keyboard and mouse:** W A S D move, Shift + W A S D move while aiming (dodges, step), mouse aims and fires.
+7. **Controller menus:** held D-pad / left stick repeats after 0.22 s, then every 0.055 s; past a list's edge a
+   held direction scrolls a row every 8 frames. The pointer is hidden when a screen opens with the controller and
+   shows once the right stick moves it (420 points/s at full tilt, from the focused button). The pointer takes the
+   selection box only while it moves: a D-pad choice stands even with the pointer over another button.
+8. **Dual-screen ports:** top screen only, full screen 16:9; touch menus pop up by themselves over a dimmed top
+   screen.
+9. **No pointer arrow on menu rows;** the only drawn pointer is the mouse cursor.
+10. **Per-device prompts:** labels, glyphs, the scheme icon (top right, with "Control scheme changed.") and the
+    F1 / View controls picture follow the device that sent the last input: keyboard and mouse, Xbox, PS5 or Switch
+    (picked from USB ids: Sony 054c, Nintendo 057e, else Xbox; `RE4_DEVICE` forces one in tests). Pictures
+    crossfade when the device changes. Before any input: the controller if one is connected.
+11. **No touch buttons left on PC (2026-12-10):** every original iOS on-screen button that a PC control replaces is
+    hidden (picture hidden, touch area kept if the port taps it). None may remain; Ashley's button (`ActBtn_Ash`)
+    was still showing and must join the hidden list. When adding a PC control for a touch button, hide that
+    button in the same change.
+12. **Hot-plug (2026-12-10):** connecting a controller at any time, title screen included, works at once, and its
+    first input switches prompts, icon and controls picture to it. Unplugging shows "Control disconnected" and
+    falls back to keyboard and mouse prompts. Nothing waits for a restart.
+13. **Controller parity (2026-12-10):** whatever the keyboard / mouse can do, the controller can too (e.g. scope
+    zoom). A new keyboard action ships with its controller button.
+
+## Controller buttons by printed label
+
+Buttons are read by the label printed on them (window.rs `Button::of`), so A confirms on every controller, on
+whichever side it sits (Nintendo's A is the right-hand button).
+
+| Action | Xbox | PS5 | Switch (2026-12-10) | Keyboard / mouse |
+|---|---|---|---|---|
+| Action / confirm | A | Cross | **A** (right) | E (gameplay), Enter |
+| Back / cancel / Skip | B | Circle | **B** | Esc |
+| Reload | X | Square | **Y** (left) | R |
+| Menu (inventory, map) | Y, Start | Triangle, Options | **X** (top), Plus | Tab, Esc |
+| Knife | **LB** | **L1** | **L** | F |
+| Call / wait for Ashley | **RB** | **R1** | **R** | Q |
+| Aim / fire | LT / RT | L2 / R2 | ZL / ZR | right / left mouse |
+| Scope zoom | right stick up / down | same | **right stick up / down** | mouse wheel |
+| Dodges, turn around, step | D-pad | D-pad | D-pad | Shift + W A S D |
+| Controls picture | View | Create | Minus | F1 |
+| Menu pages | LB / RB | L1 / R1 | L / R | Q / E |
+
+- **Why (2026-12-10):** A confirms (right-hand on Switch, as in Nintendo's games), B goes back, by printed
+  label. Reload and inventory, after the user's test on a real Switch 1 Pro: **on Switch only, printed Y reloads
+  and printed X opens the inventory**; Xbox / PS5 keep X / Square reload and Y / Triangle inventory. (By place
+  this is the same on all pads: reload on the left face button, inventory on the top one.)
+  **The user tested the whole layout on a Switch 1 Pro and approved it (2026-12-10).** The knife moved off B to the left shoulder and
+  Ashley to the right shoulder, the same on every controller (Xbox LB / RB, PS5 L1 / R1, Switch L / R). In menus
+  the shoulders still switch pages (no conflict: gameplay and menus never read them at once).
+- **B / Circle in gameplay does nothing** (no knife, no slash; the user, 2026-12-10). It stays Back in menus and
+  Skip in cutscenes. With the knife out, RT / R2 / ZR slashes; pressing the knife shoulder (LB / L1 / L)
+  again puts the knife away and never slashes (the user, 2026-12-10). Keyboard the same: left click / Space
+  slash, F again puts the knife away (2026-12-10).
+- **Scope zoom on the controller:** while scoped, right stick up zooms in, down zooms out: one step per push
+  past the dead zone, repeating while held (about 0.25 s). The left stick keeps turning the scope. If the game's
+  zoom button only cycles, find its zoom level so up / down go one way each, and make the wheel match (up in,
+  down out; today any wheel turn steps). Show the zoom on the actions bar while scoped.
+- **Help screen rows (2026-12-10), on every device's controls picture:**
+  - "Aiming - Step fwd / back" (this exact wording on every picture, pads and keyboard): D-pad up / down,
+    Shift + W / S.
+  - "Aiming - Dodge": D-pad left / right, Shift + A / D.
+  - Controllers: right stick "Scope - Zoom in / out". Keyboard / mouse: mouse wheel "Scope - Zoom".
+  - Picture changes go through a designer-ui-ux mock.
+
+## Controllers tested
+
+- Xbox: tested.
+- **Switch 1 Pro Controller: tested 2026-12-10** (user); the full layout above approved on it.
+- **Switch 2 Pro Controller: tested over USB 2026-12-10** (user), all buttons right. Needs SDL3 with libusb
+  (`libusb-1.0.dll` next to the exe), **USB only** (SDL has no Bluetooth support for it yet), and **Steam fully
+  closed** (Steam holds the controller and SDL's libusb open fails). Say all three in the README.
+- PS5: labels and picture done, not tested on the controller.
+
+## Testing a controls change
+
+- Every device: keyboard / mouse, and each controller (or `RE4_DEVICE=xbox|ps5|switch`); check the actions bar,
+  prompts, scheme icon and F1 / View picture.
+- Plug a controller in on the title screen, in a menu and in gameplay; unplug it in each.
+- Focus loss / Alt+Tab, pause, menus and the end of a mission: the pointer is released each time.
+- 30 and 60 fps for anything that moves the aim or the scope.
+- Gameplay HUD: no iOS touch button visible (Ashley's chapters, e.g. chapter 7 "To The Castle Gate").

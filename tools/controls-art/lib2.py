@@ -120,6 +120,10 @@ def mouse(s,r,lit):
     s.rect([mx+1,my+split,mw-2,0.8],ACCENT_HI); s.rect([mx+mw/2-0.4,my+1,0.8,split],ACCENT_HI)
     ww=max(mw*0.16,1.8); s.rr([mx+mw/2-ww/2,my+split*0.25,ww,split*0.5],ww/2,DIM)
 def mouse_prompt(s,c,b):
+    if b=='W':
+        mouse(s,[c[0]-6,c[1]-8.5,12,17],'-'); s.rr([c[0]-1.1,c[1]-7.3,2.2,4.6],1.1,ACCENT_HI)
+        for tip,d in ((c[1]-10.5,1),(c[1]+10.5,-1)): s.poly([(c[0]+9,tip),(c[0]+6.5,tip+3*d),(c[0]+11.5,tip+3*d)],ACCENT_HI)
+        return
     mouse(s,[c[0]-6,c[1]-8.5,12,17],'M' if b=='M' else b)
     if b=='M':
         for tip,d in ((c[0]-10,1),(c[0]+10,-1)): s.poly([(tip,c[1]),(tip+3*d,c[1]-2.5),(tip+3*d,c[1]+2.5)],ACCENT_HI)

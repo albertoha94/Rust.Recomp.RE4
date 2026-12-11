@@ -13,3 +13,10 @@ CMAKE_POLICY_VERSION_MINIMUM = "3.5"
 # it SDL's CMake, reads CFLAGS_<target>).
 CFLAGS_x86_64_unknown_linux_gnu = "-std=gnu17"
 CFLAGS_aarch64_unknown_linux_gnu = "-std=gnu17"
+# libusb for SDL3's Switch 2 controller driver (it sends the controller its
+# start-up over USB). Windows: the libusb release unpacked into build/libusb
+# (libusb-1.0.30.7z from github.com/libusb/libusb/releases); SDL loads
+# libusb-1.0.dll next to the exe at run time. Linux / macOS: the system's
+# libusb (libusb-1.0-0-dev / brew libusb) is found without these.
+CMAKE_INCLUDE_PATH = { value = "build/libusb/include", relative = true }
+CMAKE_LIBRARY_PATH = { value = "build/libusb/VS2022/MS64/dll", relative = true }

@@ -159,6 +159,9 @@ impl Host {
     pub fn rd16(&self, a: u32) -> u16 {
         unsafe { (self.at(a) as *const u16).read_unaligned() }
     }
+    pub fn wr16(&self, a: u32, v: u16) {
+        unsafe { (self.at(a) as *mut u16).write_unaligned(v) }
+    }
     pub fn rd8(&self, a: u32) -> u8 {
         unsafe { *self.at(a) }
     }

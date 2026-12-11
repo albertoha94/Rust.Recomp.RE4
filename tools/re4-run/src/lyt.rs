@@ -160,10 +160,11 @@ pub const STORE: &str = "BtnDate";
 pub const OFF_FOCUS: [&str; 2] = [MODE, STORE];
 
 /// The gameplay HUD's touch controls, not drawn (the keys and buttons do
-/// their work): the menu icon, gun, knife, lower-gun and scope buttons, and
-/// the virtual stick. Their pictures get visible = 0 each draw; the stick's
-/// touch areas stay (the port moves the stick with a finger).
-const HUD_HIDDEN: [&str; 6] = ["cmp_btn_F_status", "ActBtn_Gun", "ActBtn_Knif", "ActBtn_Post", "ActBtn_Scope", "Pad"];
+/// their work): the menu icon, gun, knife, lower-gun, scope and Ashley
+/// buttons, and the virtual stick. Their pictures get visible = 0 each draw;
+/// their touch areas stay (the port moves the stick with a finger, and taps
+/// the Ashley button for Q / RB, input.rs).
+const HUD_HIDDEN: [&str; 7] = ["cmp_btn_F_status", "ActBtn_Gun", "ActBtn_Knif", "ActBtn_Post", "ActBtn_Scope", "ActBtn_Ash", "Pad"];
 
 /// Parts hidden by `hide_hud`, with their names: some are also drawn by a
 /// Draw call of their own, outside their button's tree (the action button's

@@ -69,8 +69,10 @@ def deck(s, cx, cy):
 def ps5(s, cx, cy):
     t = ps7.ps5(s, cx, cy); T = Dev(cx, cy, 0.9).T
     sl = ps7.STICKS7[0]
-    return dict(LT=t['LT'][0], LB=t['LB'][0], RT=t['RT'][0], VIEW=t['VIEW'], LS=('below', T((sl[0], sl[1] + 12.6))),
-                DP=('up', t['DP'][0]), FACE=t['B'][0], BOT=cy + 42.9 * 0.9, TOPD=cy - 48.5 * 0.9)
+    sr = ps7.STICKS7[1]
+    return dict(LT=t['LT'][0], LB=t['LB'][0], RT=t['RT'][0], RB=T((67.0, -30.0)), VIEW=t['VIEW'], LS=('below', T((sl[0], sl[1] + 12.6))),
+                RS=T((sr[0], sr[1] + 12.6)), DP=('up', t['DP'][0]), FACE=t['A'][0], FACE_X=t['B'][0][0], BOT=cy + 42.9 * 0.9,
+                TOPD=cy - 48.5 * 0.9)
 
 def switch(s, cx, cy):
     t = ps_ns.switch(s, cx, cy); T = Dev(cx, cy, 0.85).T
@@ -86,7 +88,7 @@ def glyph(s, dev, g, c):
     if kind == 'pill': L.pill(s, L.PILLS[dev][g[1]], c); return 10.0
     if kind == 'face': L.face_prompt(s, dev, g[1], c); return PROMPT / 2
     if kind == 'sys': L.sys_prompt(s, dev, g[1], c); return PROMPT / 2
-    if kind == 'stick': L.stick_prompt(s, 'L', c); return PROMPT / 2 + 0.5
+    if kind == 'stick': L.stick_prompt(s, g[1] if len(g) > 1 else 'L', c); return PROMPT / 2 + 0.5
     if kind == 'dpad': L.dpad(s, c, PROMPT / 2 + 0.5, g[1]); return PROMPT / 2 + 0.5
 
 def row(s, dev, g, label, gx, y, side):
@@ -95,9 +97,11 @@ def row(s, dev, g, label, gx, y, side):
     else: L.text(s, label, gx + hw + 4, y)
     return hw
 
-DP_ROWS = [(('dpad', [False, True, False, False]), 'Turn around'), (('dpad', [False, False, True, True]), 'While aiming - Dodge'),
-           (('dpad', [True, False, False, False]), 'While aiming - Step forward')]
-FACE_ROWS = [(('face', 'A'), 'Action / Pick up'), (('face', 'B'), 'Knife'), (('face', 'X'), 'Reload'), (('face', 'Y'), 'Inventory / Map')]
+DP_ROWS = [(('dpad', [False, True, False, False]), 'Turn around'), (('dpad', [False, False, True, True]), 'Aiming - Dodge'),
+           (('dpad', [True, True, False, False]), 'Aiming - Step fwd / back')]
+FACE_ROWS = [(('face', 'A'), 'Action / Pick up'), (('face', 'X'), 'Reload'), (('face', 'Y'), 'Inventory / Map')]   # B: nothing in gameplay
+# Switch 2 Pro (the user's decision 2026-12-10): reload on the printed Y, inventory / map on the printed X
+FACE_ROWS_DEV = {'switch': [(('face', 'A'), 'Action / Pick up'), (('face', 'Y'), 'Reload'), (('face', 'X'), 'Inventory / Map')]}
 
 def picture(s, dev, title='Controller'):
     L.panel(s, title)
@@ -107,12 +111,14 @@ def picture(s, dev, title='Controller'):
     def line(grp, pts, end=None): lines.append({'name': grp + str(len(lines)), 'grp': grp, 'pts': pts, 'end': end})
     # top left: Aim (hold) [LT] over Ashley [LB]; one line from under the pair, a stub to each shoulder
     LT, LB = t['LT'], t['LB']; bx = max(min(LT[0], LB[0]) - 9, 140.0)
-    todo += [(('pill', 'LT'), 'Aim (hold)', bx, TOP_Y, 'L'), (('pill', 'LB'), 'Ashley: follow / wait', bx, TOP_Y + STEP, 'L')]
+    todo += [(('pill', 'LT'), 'Aim (hold)', bx, TOP_Y, 'L'), (('pill', 'LB'), 'Knife / Put away', bx, TOP_Y + STEP, 'L')]
     yb_ = max(LT[1], LB[1]); line('SH', [(bx, TOP_Y + STEP + 6), (bx, yb_)])
     for p in (LT, LB): line('SH', [(bx, p[1]), p], p)
-    # top right: [RT] While aiming - Fire
-    RT = t['RT']; gx = RT[0] + 9
-    todo.append((('pill', 'RT'), 'While aiming - Fire', gx, TOP_Y, 'R')); line('RT', [(gx, TOP_Y + 6), (gx, RT[1]), RT], RT)
+    # top right (mirror of the left pair): [RT] Fire / Slash over [RB] Ashley; one line from under the pair, a stub to each
+    RT, RB = t['RT'], t['RB']; gx = min(max(RT[0], RB[0]) + 9, 340.0)
+    todo += [(('pill', 'RT'), 'Fire (aiming) / Slash', gx, TOP_Y, 'R'), (('pill', 'RB'), 'Ashley: follow / wait', gx, TOP_Y + STEP, 'R')]
+    line('SHR', [(gx, TOP_Y + STEP + 6), (gx, max(RT[1], RB[1]))])
+    for p in (RT, RB): line('SHR', [(gx, p[1]), p], p)
     # top centre: [View] Controls, straight down
     V = t['VIEW']; todo.append((('sys', 'view'), 'Controls', V[0], TOP_Y, 'R')); line('VIEW', [(V[0], TOP_Y + PROMPT / 2), V], V)
     # left stick
@@ -140,12 +146,16 @@ def picture(s, dev, title='Controller'):
     # left stick from below (PS5): its row sits on the D-pad rows' first line, right of the bracket
     mode, P = t['LS']
     if mode == 'below':
-        todo.append((('stick',), 'Move / aim', P[0], yb, 'R')); line('LS', [(P[0], yb - PROMPT / 2 - 0.5), P], P)
+        todo.append((('stick',), 'Move / aim', P[0], yb + STEP, 'R')); line('LS', [(P[0], yb + STEP - PROMPT / 2 - 0.5), P], P)
+    # right stick (new): its row under the drawing, glyph then label, one line straight up to the stick
+    P = t['RS']; todo.append((('stick', 'R'), 'Scope - Zoom in / out', P[0], yb, 'R')); line('RS', [(P[0], yb - PROMPT / 2 - 0.5), P], P)
     # face buttons: one column on the right, a bracket on the glyphs' left, one line into the cluster
-    F = t['FACE']; gf = F[0] + t.get('FOFF', 24); bxf = gf - PROMPT / 2 - 5; y0 = F[1] - 1.5 * STEP
-    for i, (g_, lab) in enumerate(FACE_ROWS):
+    rows = FACE_ROWS_DEV.get(dev, FACE_ROWS)
+    F = t['FACE']; gf = t.get('FACE_X', F[0]) + t.get('FOFF', 24); bxf = gf - PROMPT / 2 - 5; n = len(rows)
+    y0 = F[1] - (n - 1) / 2 * STEP
+    for i, (g_, lab) in enumerate(rows):
         y = y0 + i * STEP; todo.append((g_, lab, gf, y, 'R')); line('FACE', [(bxf, y), (gf - PROMPT / 2 - 0.5, y)])
-    line('FACE', [(bxf, y0), (bxf, y0 + 3 * STEP)]); line('FACE', [(bxf, F[1]), F], F)
+    line('FACE', [(bxf, y0), (bxf, y0 + (n - 1) * STEP)]); line('FACE', [(bxf, F[1]), F], F)
     bad = L.crossings(lines)
     L.draw_lines(s, lines)
     ext = []

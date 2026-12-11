@@ -9,6 +9,8 @@
 #
 # Needs Rust (rustup, MSVC toolchain), Visual Studio Build Tools (C++) and CMake. Everything generated goes into
 # build\ (git-ignored): never commit or share it. Then run: target\release\re4-run.exe build
+# Switch 2 controllers also need libusb: unpack libusb-1.0.30.7z (github.com/libusb/libusb/releases) into
+# build\libusb before building, and copy build\libusb\VS2022\MS64\dll\libusb-1.0.dll next to re4-run.exe.
 param(
     [Parameter(Mandatory = $true)][string]$Ipa,
     [string]$Dylibs = ""

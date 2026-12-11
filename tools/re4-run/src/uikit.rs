@@ -300,7 +300,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
             // Presses go to the movie; releases still reach the game (a key
             // held from before the movie mustn't stay down).
             use crate::window::Input as I;
-            events.retain(|e| !matches!(e, I::Key(_, true, _) | I::Pad(_, true) | I::Mouse(0 | 1, ..)));
+            events.retain(|e| !matches!(e, I::Key(_, true, _) | I::Pad(_, true, _) | I::Mouse(0 | 1, ..)));
         }
         crate::input::pump(h, c, events);
         movie_frame(h);
@@ -578,10 +578,10 @@ fn skips_movie(e: &crate::window::Input) -> bool {
     use crate::window::Input;
     match e {
         Input::Key(k, true, _) => {
-            use sdl2::keyboard::Scancode as S;
+            use crate::window::Scancode as S;
             matches!(k, S::Return | S::KpEnter | S::Space | S::Escape | S::E | S::Backspace)
         }
-        Input::Pad(_, true) => true,
+        Input::Pad(_, true, _) => true,
         Input::Mouse(0, ..) => true,
         _ => false,
     }

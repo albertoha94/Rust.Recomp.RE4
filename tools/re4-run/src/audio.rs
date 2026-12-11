@@ -60,7 +60,7 @@ struct Player {
 }
 
 pub struct Audio {
-    out: Option<sdl2::audio::AudioQueue<i16>>,
+    out: Option<crate::window::AudioOut>,
     failed: bool,
     pub mute: bool,
     unit_format: Format,

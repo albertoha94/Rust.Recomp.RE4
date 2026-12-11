@@ -29,7 +29,7 @@ def keyboard_picture(s, k=0.9, ox=None, oy=128.0):
         lines.append({'name': n, 'grp': n, 'pts': [p, (p[0], ty), (p[0] + 3, ty)], 'end': p}); labels.append((lab, p[0] + 5, ty, 'l'))
     # bottom tiers: the rightmost line is the shortest
     bus_y = kb_bot + 10 + 2 * 13
-    for i, (n, lab) in enumerate([('Space', 'Fire'), ('F', 'Knife')]):
+    for i, (n, lab) in enumerate([('Space', 'Fire'), ('F', 'Knife / Put away')]):
         p = bot(n); ty = kb_bot + 10 + i * 13
         lines.append({'name': n, 'grp': n, 'pts': [p, (p[0], ty), (p[0] + 3, ty)], 'end': p}); labels.append((lab, p[0] + 5, ty, 'l'))
     # W A S D: a bus under A S D (W sits right above S)
@@ -47,7 +47,7 @@ def keyboard_picture(s, k=0.9, ox=None, oy=128.0):
     lines.append({'name': 'INV2', 'grp': 'INV', 'pts': [tab, (xl, tab[1])], 'end': tab})
     labels.append(('Inventory / Map', xl - 2, tab[1], 'r'))
     # Shift: its line goes down and becomes the bracket of the three combinations
-    sp = bot('Shift'); rows = [('S', 'Turn around'), ('AD', 'While aiming - Dodge'), ('W', 'While aiming - Step forward')]
+    sp = bot('Shift'); rows = [('S', 'Turn around'), ('AD', 'Aiming - Dodge'), ('WS', 'Aiming - Step fwd / back')]
     y0 = kb_bot + 10 + STEP
     head_y = y0 - STEP
     labels.append(('With Shift:', sp[0] - 3, head_y, 'r'))
@@ -61,15 +61,20 @@ def keyboard_picture(s, k=0.9, ox=None, oy=128.0):
     # mouse, to the right column
     rmb = T((mx + mw + 0.5, my + 12)); lmb = T((mx + 7, my - 0.5)); mv = T((mx + mw / 2, my + mh + 0.5))
     xr = rmb[0] + 10  # room for a visible line from the right button to its row
-    ly = kb_top - 10
+    ly = kb_top - 10; wy = ly; ly = wy - STEP                       # wheel on the old LMB tier, LMB one tier above
     lines.append({'name': 'RMB', 'grp': 'RMB', 'pts': [rmb, (xr, rmb[1])], 'end': rmb})
     lines.append({'name': 'LMB', 'grp': 'LMB', 'pts': [lmb, (lmb[0], ly), (xr, ly)], 'end': lmb})
+    wh = T((mx + mw / 2, my + 1)); wt = T((mx + mw / 2, my - 0.5))
+    lines.append({'name': 'WHL', 'grp': 'WHL', 'pts': [wt, (wt[0], wy), (xr, wy)], 'end': wh})
     my_ = mv[1] + 8
     lines.append({'name': 'MV', 'grp': 'MV', 'pts': [mv, (mv[0], my_), (xr, my_)], 'end': mv})
-    for lab, y, b in (('While aiming - Fire', ly, 'L'), ('Aim (hold)', rmb[1], 'R'), ('While aiming - Aim', my_, 'M')):
+    for lab, y, b in (('While aiming - Fire', ly, 'L'), ('Scope - Zoom', wy, 'W'), ('Aim (hold)', rmb[1], 'R'),
+                      ('While aiming - Aim', my_, 'M')):
         L.mouse_prompt(s, (xr + 2 + 10, y), b); labels.append((lab, xr + 2 + 20 + 4, y, 'l'))
     bad = L.crossings(lines)
     L.draw_lines(s, lines)
+    ext = []
     for lab, x, y, al in labels:
-        L.text(s, lab, x - (L.tw(lab) if al == 'r' else 0), y)
+        x0 = x - (L.tw(lab) if al == 'r' else 0); L.text(s, lab, x0, y); ext.append((x0, x0 + L.tw(lab)))
+    print('kbd text x', round(min(e[0] for e in ext), 1), round(max(e[1] for e in ext), 1))
     return bad

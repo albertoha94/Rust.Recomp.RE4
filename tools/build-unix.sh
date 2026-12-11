@@ -55,7 +55,7 @@ for lib in libgcc_s.1.dylib libstdc++.6.0.9.dylib libsqlite3.dylib; do
     fi
 done
 
-# SDL2 is built with CMake: .cargo/config.toml names the Visual Studio generator
+# SDL3 is built with CMake: .cargo/config.toml names the Visual Studio generator
 # for Windows, and a variable set here wins over it.
 export CMAKE_GENERATOR="Unix Makefiles"
 

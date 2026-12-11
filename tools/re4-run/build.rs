@@ -30,7 +30,7 @@ fn main() {
     gl_bindings();
     // CARGO_CFG_TARGET_OS: the system being built for (build.rs itself runs on the build machine).
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
-        // SDL2 (static) reads audio device names from the registry.
+        // SDL (static) reads audio device names from the registry.
         println!("cargo:rustc-link-lib=advapi32");
         // A symbol map next to the exe, to name the code a --watchdog sample was in.
         println!("cargo:rustc-link-arg-bins=/MAP");

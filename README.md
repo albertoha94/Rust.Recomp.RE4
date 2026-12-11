@@ -51,13 +51,15 @@ it yet, please report what you find.
 | Feature | Status |
 |---|---|
 | Third person shooter controls: the mouse is captured in gameplay; hold the right button to aim and the mouse aims, left click fires | ✅ Tested |
-| Sniper scope: the mouse turns it, left click fires, the wheel zooms, releasing the right button lowers it | ✅ Tested |
-| Knife: **F** held keeps it out until released, tapped leaves it out; left click / Space / F slash | ✅ Tested |
+| Sniper scope: the mouse turns it, left click fires, the wheel zooms in (up) and out (down), releasing the right button lowers it; on a controller the right stick zooms (up in, down out) | ✅ Tested |
+| Knife: **F** / LB held keeps it out until released, tapped leaves it out, pressed again puts it away; left click / Space / RT slash | ✅ Tested |
 | Releasing aim lowers the gun, also mid-shot and during a reload; no aim when nothing is equipped | ✅ Tested |
 | Dodges and turn around on Shift + W A S D (or the D-pad), not on quick key taps | ✅ Tested |
 | Controller (Xbox layout): sticks, triggers, buttons; prompts switch to the device you use | ✅ Tested |
 | Controls picture on **F1** / View (the help icon top left shows it) | ✅ Tested |
-| PS5 and Switch 2 Pro controllers: their own button labels, scheme icon and controls picture (forced with `RE4_DEVICE` in tests) | ⚠️ Not tested on the controllers |
+| Switch Pro Controller (USB): buttons by their printed letters (Y reloads, X opens the menu), its own labels, scheme icon and controls picture | ✅ Tested |
+| Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
+| PS5 controller: its own button labels, scheme icon and controls picture (forced with `RE4_DEVICE` in tests) | ⚠️ Not tested on the controller |
 
 ### Menus and windows
 
@@ -145,17 +147,22 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | Aim (hold) | right mouse; the mouse aims | LT; left stick aims |
 | Fire | left mouse while aiming, Space | RT |
 | Action (doors, ladders, pick up, take, next) | E | A |
-| Knife (held: out until released; tapped: stays out) | F | B |
-| Slash (knife out) | left mouse, Space, F again | RT, B again |
-| Reload | R | X |
-| Scope zoom | mouse wheel | |
-| Menu (map, inventory) | Tab, Esc | Y, Start |
-| Call / wait for Ashley | Q | LB |
-| Turn around (aiming: dodge back) | Shift + S | D-pad down |
+| Knife (held: out until released; tapped: stays out) | F | LB |
+| Slash (knife out) | left mouse, Space | RT |
+| Put the knife away | F again | LB again |
+| Reload | R | X (Switch: Y) |
+| Scope zoom in / out | mouse wheel up / down | right stick up / down |
+| Menu (map, inventory) | Tab, Esc | Y (Switch: X), Start |
+| Call / wait for Ashley | Q | RB |
+| Turn around | Shift + S | D-pad down |
 | Dodge left / right while aiming | Shift + A / D | D-pad left / right |
-| Step forward while aiming | Shift + W | D-pad up |
+| Step forward / back while aiming | Shift + W / S | D-pad up / down |
 | Controls picture | F1 | View |
 | Full screen / window | Alt + Enter | |
+
+Controller buttons go by the letter printed on them. On Switch controllers (Switch Pro, Switch 2 Pro) reload and
+menu swap: Y (left) reloads, X (top) opens the menu. LB / RB are L1 / R1 on a PS5 controller and L / R on a Switch one; B does nothing in gameplay (it
+is Back in menus).
 
 ## Layout
 
@@ -174,8 +181,8 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
   their licences come with them).
 - `vendor/PVRTDecompress/`: Imagination Technologies' PVRTC decoder, MIT (`vendor/PVRTDecompress/LICENSE.md`).
 - Releases bundle Real-ESRGAN (BSD-3-Clause) with realesrgan-ncnn-vulkan (MIT) and clang from llvm-mingw
-  (Apache-2.0 with LLVM exceptions): see `THIRD-PARTY.txt` in the release.
-- Built at compile time, not stored here: SDL2 (zlib licence) through touchHLE's rust-sdl2 fork (MIT), symphonia
+  (Apache-2.0 with LLVM exceptions), and libusb (LGPL-2.1, for Switch 2 controllers): see `THIRD-PARTY.txt` in the release.
+- Built at compile time, not stored here: SDL3 (zlib licence) through the sdl3 crate (MIT), symphonia
   (MPL-2.0) and the other crates in `Cargo.lock` under their own licences.
 - Resident Evil 4 and everything in it belong to Capcom. This repository holds none of it, and it is not affiliated
   with or endorsed by Capcom.

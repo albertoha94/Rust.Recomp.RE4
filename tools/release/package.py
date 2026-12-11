@@ -8,6 +8,8 @@ recompiled on the player's PC from their own .ipa by re4-prepare.
 Expects the release builds:
     cargo build --release -p re4-analyze -p re4-prepare
     cargo build --release -p re4-run --features dll --target-dir target/dll
+with libusb unpacked into build/libusb (see .cargo/config.toml; its
+libusb-1.0.dll goes next to re4-run.exe, checked by SHA-256).
 --clang is the output of tools/release/trim-llvm-mingw.py. --realesrgan is the
 unzipped portable realesrgan-ncnn-vulkan Windows release (from
 https://github.com/xinntao/Real-ESRGAN/releases): only the exe, its OpenMP DLL
@@ -32,6 +34,11 @@ DYLIB_SHA256 = {
     "libgcc_s.1.dylib": "d758fbf1ac952532955d62866bd02df55315c0599f64bdd978ff941fccbdcf83",
     "libstdc++.6.0.9.dylib": "22bb45b80a1e590ca6f2e0bd07581084ac56b347b0c6005b05ca5551ef27142a",
     "libsqlite3.dylib": "d3795f741db6ade461fa07edf13962858fcebc75c738c4c32634c390c93131b6",
+}
+# libusb 1.0.30 (LGPL-2.1), loaded by SDL3 for the Switch 2 controllers.
+LIBUSB = {
+    "libusb-1.0.dll": ("VS2022/MS64/dll/libusb-1.0.dll", "7cbf37e76dae9c840c7e8dbf7348ee8897dcc86c8ba45e46ada60b89411569f7"),
+    "COPYING.libusb": ("COPYING", "5df07007198989c622f5d41de8d703e7bef3d0e79d62e24332ee739a452af62a"),
 }
 # Real-ESRGAN: what setup runs (tools/re4-run/src/esrgan.rs) and nothing else.
 REALESRGAN_SHA256 = {
@@ -121,11 +128,15 @@ dylibs/       ARM builds of libgcc, libstdc++ (GPL-3.0 with the GCC Runtime Libr
 re4-run.exe  includes:
               - touchHLE's OpenGL ES layer (MPL-2.0; source: tools/re4-run/src/gles/ in
                 this project's repository, and https://github.com/touchHLE/touchHLE)
-              - SDL2 (zlib licence, https://libsdl.org) through touchHLE's rust-sdl2 fork (MIT)
+              - SDL3 (zlib licence, https://libsdl.org) through the sdl3 crate (MIT)
               - Imagination Technologies' PVRTC decoder (MIT, vendor/PVRTDecompress)
               - symphonia (MPL-2.0, https://github.com/pdeljanov/Symphonia)
               - other Rust crates listed in Cargo.lock in the repository, under their own
                 licences (MIT and/or Apache-2.0)
+libusb-1.0.dll  libusb 1.0.30 (LGPL-2.1, COPYING.libusb), unchanged from the official
+              release (https://github.com/libusb/libusb/releases/tag/v1.0.30, where its
+              source is); SDL3 loads it to start Switch 2 controllers over USB.
+              Replace it with any compatible libusb-1.0.dll build if you wish.
 realesrgan/   Real-ESRGAN (BSD-3-Clause) with realesrgan-ncnn-vulkan (MIT) and ncnn
               (BSD-3-Clause), run by the setup to upscale the game's images; details
               and licence texts in realesrgan/LICENSE.txt.
@@ -166,6 +177,12 @@ def main():
     # is the small `dll` build (the developer build is about 20 MB bigger).
     if os.path.getsize(exes["re4-run.exe"]) > 12 << 20:
         sys.exit("re4-run.exe looks like a developer build with the game linked in: use --features dll")
+
+    for name, (rel, want) in LIBUSB.items():
+        src = os.path.join(REPO, "build", "libusb", rel)
+        if not os.path.isfile(src) or sha256(src) != want:
+            sys.exit(f"{src}: missing or unexpected SHA-256 (libusb 1.0.30 unpacked into build/libusb expected)")
+        shutil.copy2(src, os.path.join(stage, name))
 
     os.makedirs(os.path.join(stage, "runtime"))
     for f in ["rc_runtime.c", "rc_cpu.h"]:
