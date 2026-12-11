@@ -1,5 +1,7 @@
 # Resident Evil 4 (iOS) Recomp
 
+<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+
 ![Title screen](https://github.com/user-attachments/assets/1738ccc5-4349-4f33-9f30-97c9d2e30c14)
 
 A native PC port of **Resident Evil 4 for iOS** (the Platinum build, version 1.04.10). The build recompiles the game's
@@ -39,6 +41,7 @@ it yet, please report what you find.
 | Native recompiled game: all 9,740 game functions translated, from the title through the chapters | ✅ Tested |
 | Sound effects, music and the game's movies (with sound, skippable) | ✅ Tested |
 | Saves kept across restarts (`--import-save=<folder>` brings a touchHLE / device save over) | ✅ Tested |
+| 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it | ⚠️ Checked on test saves, not yet earned in play |
 | Full screen by default; **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested |
 | 60 fps (camera, models and animation blended between the game's steps); `--fps=60/40/20` | ✅ Tested |
 | Sharper picture: renders several times the game's 480 x 320, picked from your screen (1080p: 4x); `--scale=1..8` | ✅ Tested |
@@ -132,7 +135,9 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | `--scale=N` | render scale 1-8 (default: from your screen; 1 = the original look) |
 | `--textures=original` | the game's own images (no AI-upscaled files, no built-in enlargement) |
 | `--upscale=off` | no built-in enlargement of the 2D images (AI-upscaled files are still used) |
+| `--volume=N` | master volume 0-100 (default 100): sound effects, music and movies |
 | `--mute` | no sound |
+| `--laser=blue` / `green` / `yellow` | laser sight color, beam and dot (default red, the game's) |
 | `--no-movies` | skip the game's movies |
 | `--no-shortcut` | don't make the Desktop / Start menu shortcut on the first start |
 | `--home=DIR` | save folder (default `build\home`) |

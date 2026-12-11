@@ -15,11 +15,15 @@
 //!   textures/load/           all the game's images upscaled with Real-ESRGAN (realesrgan/ next to
 //!                            this exe), by `re4-run --prepare-textures`
 //!   textures/upscaled-all-v2.txt  written last: setup is finished when it exists
+//!   setup.version            which re4-prepare finished the whole setup: a rerun of the
+//!                            same release, with the same copy, prints `progress 1 Already built`
 //! The generated C and object files are deleted at the end. Without --ipa, the
 //! copy kept in --out is used (a new release can rebuild without the .ipa).
 //!
 //! Progress goes to stdout as `progress <0..1> <text>` lines (the launcher shows
 //! them); everything else also goes to <out>/prepare.log. Exit code 0 = done.
+//! A .ipa that isn't the supported game prints `wrong-input game <reason>`
+//! (RecompLauncher asks for the copy again) and exits with 1.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -103,14 +107,27 @@ fn run() -> Result<(), String> {
     // (upscaled.txt: earlier builds, which did only the listed images;
     // upscaled-all.txt: 0.1.0, whose Real-ESRGAN batches could do nothing.)
     let marker = out.join("textures").join(MARKER);
+    let stamp = out.join("rc_game.version");
+    let built = format!("re4-prepare {}", env!("CARGO_PKG_VERSION"));
+    let stamped = |p: &Path| std::fs::read_to_string(p).is_ok_and(|s| s.trim() == built);
+    let same_copy = arg(&args, "ipa").filter(|s| !s.is_empty()).is_none_or(|ipa| same_file(Path::new(&ipa), &out.join("game.ipa")));
+    let keep = same_copy && dll.is_file() && stamped(&stamp);
+
+    // All of it done by this release from this copy: nothing to do (a new
+    // release, or the launcher checking an install, runs this step again).
+    let setup = out.join("setup.version");
+    if keep && marker.is_file() && stamped(&setup) {
+        progress(1.0, "Already built");
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(&setup);
+    // What a cut-short run may have left (the launcher ends it with no clean-up).
+    let _ = std::fs::remove_file(out.join(format!("{DLL}.tmp")));
+    let _ = std::fs::remove_dir_all(out.join("obj"));
+    let _ = std::fs::remove_dir_all(out.join("textures").join("batch"));
     for m in [MARKER, "upscaled-all.txt", "upscaled.txt"] {
         let _ = std::fs::remove_file(out.join("textures").join(m));
     }
-    let stamp = out.join("rc_game.version");
-    let built = format!("re4-prepare {}", env!("CARGO_PKG_VERSION"));
-    let keep = arg(&args, "ipa").filter(|s| !s.is_empty()).is_none_or(|ipa| same_file(Path::new(&ipa), &out.join("game.ipa")))
-        && dll.is_file()
-        && std::fs::read_to_string(&stamp).is_ok_and(|s| s.trim() == built);
     if keep {
         say(&format!("{} was built by this release: keeping it", dll.display()));
     } else {
@@ -127,6 +144,7 @@ fn run() -> Result<(), String> {
     if !marker.is_file() {
         return Err(format!("{} wasn't written", marker.display()));
     }
+    std::fs::write(&setup, &built).map_err(|e| e.to_string())?;
     progress(1.0, "Done");
     say(&format!("set up: {}", dll.display()));
     Ok(())
@@ -145,7 +163,11 @@ fn build(args: &[String], exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), 
                 return Err(format!("{} not found", ipa.display()));
             }
             // Before copying anything: the port only works with one game version.
-            re4_analyze::ipa::check_game(&ipa).map_err(|e| format!("{}: {e}", ipa.display()))?;
+            if let Err(e) = re4_analyze::ipa::check_game(&ipa) {
+                // RecompLauncher marks the copy wrong with this reason and asks again.
+                say(&format!("wrong-input game {}", capitalised(&e)));
+                return Err(format!("{}: {e}", ipa.display()));
+            }
             if std::fs::canonicalize(&ipa).ok() != std::fs::canonicalize(&kept).ok() {
                 std::fs::copy(&ipa, &kept).map_err(|e| format!("copying {}: {e}", ipa.display()))?;
             }
@@ -245,6 +267,11 @@ fn build(args: &[String], exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), 
     }
     let _ = std::fs::remove_dir_all(&obj);
     Ok(())
+}
+
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or(String::new(), |f| f.to_uppercase().chain(c).collect())
 }
 
 /// The same file (by size and contents), e.g. the launcher passing the copy kept in --out.

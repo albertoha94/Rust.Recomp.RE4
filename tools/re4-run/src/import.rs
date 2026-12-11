@@ -10,7 +10,9 @@
 //!
 //! The source is only read. A save already in the port's home is kept, moved
 //! to `Documents.before-import-<unix time>` (and the same for Preferences), so
-//! an import never loses anything.
+//! an import never loses anything. The port's achievements
+//! (`achievements.json`) are carried into the new Documents folder, merged
+//! with any the imported folder has.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -72,15 +74,27 @@ pub fn import_save(src: &Path, home: &Path) -> Result<(), String> {
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let prefs_from = sandbox.join("Library").join("Preferences");
     let prefs_to = home.join("Library").join("Preferences");
+    let mut old_docs = None;
     for (dir, wanted) in [(&docs, true), (&prefs_to, prefs_from.is_dir())] {
         if wanted {
             if let Some(old) = keep_old(dir, stamp)? {
                 println!("import: kept the port's previous files in {}", old.display());
+                if dir == &docs {
+                    old_docs = Some(old);
+                }
             }
         }
     }
     let copied = copy_files(&sandbox.join("Documents"), &docs)?;
     println!("import: {} -> {}: {}", sandbox.join("Documents").display(), docs.display(), copied.join(", "));
+    // The achievements stay: unlocks are only ever added (achievements.rs).
+    if let Some(old) = &old_docs {
+        match crate::achievements::carry_over(old, &docs) {
+            Ok(0) => {}
+            Ok(n) => println!("import: kept {n} achievement unlock(s) in {}", docs.join(crate::achievements::UNLOCK_FILE).display()),
+            Err(e) => println!("import: couldn't carry the achievements over ({e}); they are still in {}", old.display()),
+        }
+    }
     if prefs_from.is_dir() {
         let copied = copy_files(&prefs_from, &prefs_to)?;
         println!("import: {} -> {}: {}", prefs_from.display(), prefs_to.display(), copied.join(", "));

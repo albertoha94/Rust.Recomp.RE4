@@ -1535,7 +1535,12 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             }
             // Vertex data
             "glColor4f" => {
-                g.Color4f(f(0), f(1), f(2), f(3));
+                if crate::laser::active() {
+                    let [r, gr, b] = crate::laser::colour4f(f(0), f(1), f(2));
+                    g.Color4f(r, gr, b, f(3));
+                } else {
+                    g.Color4f(f(0), f(1), f(2), f(3));
+                }
                 0
             }
             "glColorPointer" => {
@@ -1563,9 +1568,11 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             }
             "glDrawArrays" => {
                 let fog = clamp_fog(g);
+                let laser_tex = if crate::laser::active() { crate::laser::before_draw() } else { None };
                 let fade = begin_faded_draw(g);
                 g.DrawArrays(a[0], int(1), int(2));
                 end_faded_draw(g, fade);
+                crate::laser::after_draw(laser_tex);
                 restore_fog(g, fog);
                 0
             }
@@ -1582,9 +1589,11 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
                     log_draw(base, a[1], a[2], a[3], eb != 0, &mv, &pr, mode as u32);
                 }
                 let fog = clamp_fog(g);
+                let laser_tex = if crate::laser::active() { crate::laser::before_draw() } else { None };
                 let fade = begin_faded_draw(g);
                 g.DrawElements(a[0], int(1), a[2], q);
                 end_faded_draw(g, fade);
+                crate::laser::after_draw(laser_tex);
                 restore_fog(g, fog);
                 0
             }
@@ -1607,6 +1616,9 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             }
             "glDeleteTextures" => {
                 crate::textures::on_delete(std::slice::from_raw_parts(p(1) as *const u32, int(0).max(0) as usize));
+                if crate::laser::recolour() {
+                    std::slice::from_raw_parts(p(1) as *const u32, int(0).max(0) as usize).iter().for_each(|&t| crate::laser::forget(t));
+                }
                 g.DeleteTextures(int(0), p(1) as *const u32);
                 0
             }
@@ -1625,6 +1637,9 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             "glTexImage2D" => {
                 g.TexImage2D(a[0], int(1), int(2), int(3), int(4), int(5), a[6], a[7], p(8));
                 crate::textures::on_upload(&mut *g, a[0], int(1), a[6], a[7], a[3], a[4], 0, p(8) as *const u8);
+                if crate::laser::recolour() {
+                    crate::laser::forget(crate::laser::bound_texture());
+                }
                 0
             }
             "glTexSubImage2D" => {
@@ -1639,6 +1654,9 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
             "glCompressedTexImage2D" => {
                 g.CompressedTexImage2D(a[0], int(1), a[2], int(3), int(4), int(5), int(6), p(7));
                 crate::textures::on_upload(&mut *g, a[0], int(1), a[2], 0, a[3], a[4], a[6] as usize, p(7) as *const u8);
+                if crate::laser::recolour() {
+                    crate::laser::forget(crate::laser::bound_texture());
+                }
                 0
             }
             "glTexEnvf" => {

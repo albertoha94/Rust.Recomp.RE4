@@ -5,15 +5,16 @@
   "repo": "albertoha94/Rust.Recomp.RE4",
   "inputs": [
     {
-      "id": "ipa",
+      "id": "game",
       "label": "Your copy of the iOS game: Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa (version 1.04.10, unedited)",
       "role": "game",
+      "help": "The iOS app file from your own purchase. Setup checks the game's code and says so if it's another version or edited.",
       "formats": [{ "type": "file", "extensions": ["ipa"] }]
     }
   ],
   "prepare": {
     "program": ["re4-prepare.exe"],
-    "args": ["--ipa={input:ipa}", "--out={install}/game"],
+    "args": ["--ipa={input:game}", "--out={install}/game"],
     "label": "Recompiling the game from your copy and upscaling all its images with AI (several minutes)",
     "done": ["{install}/game/rc_game.dll", "{install}/game/game.ipa", "{install}/game/textures/upscaled-all-v2.txt"],
     "keeps_copy": true
@@ -32,6 +33,71 @@
         { "label": "AI-upscaled", "args": [] },
         { "label": "Original", "args": ["--textures=original"] }
       ]
+    },
+    {
+      "id": "scale",
+      "label": "Render Scale",
+      "help": "How many times the iPhone's 480 x 320 the game draws at. Auto picks it from your screen (1080p: 4x).",
+      "in": "args",
+      "choices": [
+        { "label": "Auto", "args": [] },
+        { "label": "1x (original)", "args": ["--scale=1"] },
+        { "label": "2x", "args": ["--scale=2"] },
+        { "label": "3x", "args": ["--scale=3"] },
+        { "label": "4x", "args": ["--scale=4"] },
+        { "label": "6x", "args": ["--scale=6"] },
+        { "label": "8x", "args": ["--scale=8"] }
+      ]
+    },
+    {
+      "id": "fps",
+      "label": "Frame Rate",
+      "help": "60 and 40 blend the camera, models and animation between the game's own steps; the game itself runs at the same speed.",
+      "in": "args",
+      "choices": [
+        { "label": "60 fps", "args": [] },
+        { "label": "40 fps", "args": ["--fps=40"] },
+        { "label": "20 fps (original)", "args": ["--fps=20"] }
+      ]
+    },
+    {
+      "id": "window",
+      "label": "Display Mode",
+      "help": "Alt+Enter switches between them while you play.",
+      "in": "args",
+      "choices": [
+        { "label": "Full Screen", "args": [] },
+        { "label": "Windowed", "args": ["--windowed"] }
+      ]
+    },
+    {
+      "id": "movies",
+      "label": "Movies",
+      "help": "The game's video scenes. They can be skipped while they play, too.",
+      "in": "args",
+      "choices": [
+        { "label": "On", "args": [] },
+        { "label": "Off", "args": ["--no-movies"] }
+      ]
+    },
+    {
+      "id": "laser",
+      "label": "Laser Sight Color",
+      "help": "The color of the laser sight's beam and dot when you aim.",
+      "in": "args",
+      "choices": [
+        { "label": "Red (original)", "args": [] },
+        { "label": "Blue", "args": ["--laser=blue"] },
+        { "label": "Green", "args": ["--laser=green"] },
+        { "label": "Yellow", "args": ["--laser=yellow"] }
+      ]
+    },
+    {
+      "id": "volume",
+      "label": "Volume",
+      "help": "The volume of the game's music, sound effects and movies. 0 is silent, 100 is the game's own level.",
+      "in": "args",
+      "slider": { "min": 0, "max": 100, "step": 1, "format": "%d", "args": ["--volume={value}"] }
     }
   ],
   "folders": {

@@ -96,3 +96,12 @@ whichever side it sits (Nintendo's A is the right-hand button).
 - Focus loss / Alt+Tab, pause, menus and the end of a mission: the pointer is released each time.
 - 30 and 60 fps for anything that moves the aim or the scope.
 - Gameplay HUD: no iOS touch button visible (Ashley's chapters, e.g. chapter 7 "To The Castle Gate").
+
+## Launcher settings (2026-12-11, user)
+
+- **Laser Sight Color**: Red (original, default), Blue, Green, Yellow. Only the color changes (beam and dot); range,
+  length and behaviour stay the game's. Runner flag `--laser=blue|green|yellow`.
+- **Volume**: a 0-100 slider for the whole game (music, effects, movies), replacing Sound On/Off. Runner flag
+  `--volume=N`; no flag = 100 = the game's own level.
+- **Graphics** (AI-upscaled / Original) already covers using the game's original textures.
+- No on-screen achievement popup: RecompLauncher shows achievements.

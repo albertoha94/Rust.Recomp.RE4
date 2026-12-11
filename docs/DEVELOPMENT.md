@@ -830,3 +830,92 @@ On the SDL3 runner (uncommitted SDL2 -> SDL3 port in the same tree).
   Switch Y / X, knife and Ashley on the shoulders, scope zoom, controls pictures, SDL3).
 - The release zip now also carries `libusb-1.0.dll` and `COPYING.libusb` (release.yml downloads libusb 1.0.30;
   package.py checks both SHA-256).
+
+## 2026-12-11: achievements
+
+The 15 achievements of `docs/ACHIEVEMENTS.md` (approved by the user 2026-12-11), in `tools/re4-run/src/achievements.rs`.
+RE4 iOS has none of its own, so all of them come from the game's own save.
+
+- **Detection.** `Bio4_UserData::Save(mask)` 0x24340 is hooked at its entry (`rc_trace`); the runner reads
+  `Documents/save6.dat` at the next presented frame (`uikit.rs` `after_present`), once at start (imported saves,
+  progress made before this feature) and at the end of the run if a Save is still waiting. Seen in a run on a copy of
+  `build\home`: Save(4) at boot, Save(0x20) at the mission start (frame 1103), both read right after.
+- **Save layout** (offsets in the module's doc comment): Coin Shoot top score @0x7f, ranks per chapter and
+  difficulty @0xf4 + 8ch + 3 + d, the game's "chapters ranked on d or higher" counter @0x1e4 + d, Leon missions
+  @0x1f0 + 21m (cleared + 5 u32 high scores), the story attache case @0x646 (items: u16 id + 15 i16 attributes for
+  weapons, ids 0-15 and 1000-1003 = item type 0, else one i16; attribute k+1 = level of upgrade type k).
+- **Rules:** difficulty d (1-4) = counter[d] >= 22 (cumulative, Beginner never counts); weapon maxed = every upgrade
+  type at its max (table hard-coded as numbers from `item_tuneup_info.bin`, the max per type like `GetMaxLevel`);
+  XL case = item 64 in the story case; story complete = all 22 chapters ranked on one d >= 1; Mercenary for Hire =
+  missions 1-44 each cleared with a high score > 0 on some d >= 1; Coin Shoot Champion = top score > 30000.
+- **Unlock file** `Documents/achievements.json`: `{"format": 1, "unlocked": {id: unix time}, "progress": {...}}`
+  (progress = the current save's chapters per difficulty, missions counted, Coin Shoot top score; display only).
+  Written through `achievements.json.tmp` + rename, only when something changed. Unlocks are only added, ids this
+  version doesn't know are kept, a file that isn't JSON is moved to `achievements.json.broken-<time>`.
+- **`--import-save`** carries the unlock file from the Documents folder it sets aside into the new one (merged with
+  any the import brought; the earlier time wins).
+- **Log:** `achievement unlocked: Coin Shoot Champion (coin_shoot_complete)`. The game has no popup for it and the
+  port shows nothing on screen. `RE4_ACHLOG=1` prints every read of the save (why, what it meets, progress).
+- **Tests:** `cargo test --release -p re4-run achievements` (18 tests on synthetic saves: each achievement,
+  Beginner-only clears unlock nothing, a Hell / Normal mix gives Normal but not Story Complete, Extreme gives all
+  four, Mercenaries with a Normal+ mix / one mission on Beginner only / a clear without a score, case walk with
+  non-weapon items between weapons, add-only across an older save, broken file set aside, import carry-over).
+- **Checked on a copy of `build\home`** (hidden, muted, the scripted run to gameplay): only Coin Shoot Champion
+  unlocked (its top score is 43,615); progress Normal 4, Professional 4, Hell 2, Extreme 2 chapters, 0 missions,
+  matching the save. `--import-save` into that copy kept the unlock with its first time. The original save was not
+  touched.
+- **RecompLauncher:** its manifest format has no achievements section (checked against the launcher 0.95.0-beta.1's
+  manifest checks), so `recomplauncher.json` is unchanged and the launcher doesn't show these yet.
+
+### Next
+
+- Earn one in real play through the Save hook (a story result on Normal, a Coin Shoot round over 30,000, a maxed
+  weapon at the next mission start) and check the log line and the file.
+- Optional instant unlocks: the shop's `_Set_CustParam` 0x4dbd0 (weapon levels reach the disk only at the next
+  mission start) and `_calcResult_CS` 0x5cc20.
+- Hook the launcher in once it has a format for port achievements.
+
+## 2026-12-11: master volume (`--volume=N`)
+
+For the RecompLauncher "Volume" slider (`recomplauncher.json`: `--volume={value}`, 0-100, replaces Sound On/Off;
+the launcher passes it only once the slider has moved, so no flag = 100).
+
+- `--volume=N` (main.rs, next to `--mute`): clamped to 0-100, junk ignored (stays 100), the last valid one wins.
+- Applied in `audio.rs` `pump` to the final mix (sound effects + music + movie sound) before the i16 clamp, so a
+  quieter mix also clips less. 100 skips the multiply: output bit-identical to before.
+- Curve: squared (gain = (N/100)^2, 16.16 fixed point): 50 = -12 dB, about half as loud to the ear (loudness halves
+  per ~10 dB); 25 = -24 dB; 0 = silence. Linear would put 50 at only -6 dB and bunch the audible range at the bottom.
+- The `audio:` line at the end now shows `volume N`; the peak is measured after the gain, before `--mute`, so muted
+  test runs still show the volume's effect.
+- Checked: `cargo test --release -p re4-run audio::` (gain curve, unity is identity, argument parsing). Hidden, muted
+  400-frame runs on a copy of `build\home` (title, music, res4.m4v movie): `--volume=100` peak 8381, `--volume=50`
+  peak 2096 (= 8381 / 4), `--volume=0` peak 0.
+- `--mute` stays for test runs.
+
+## 2026-12-11: laser sight colour (`--laser=blue|green|yellow`)
+
+For the launcher's "Laser Sight Color" (`recomplauncher.json`: Red passes nothing, the others `--laser=<name>`;
+design note in `docs/DESIGN-CONTROLS.md` "Launcher settings"). Code in `tools/re4-run/src/laser.rs`.
+
+- **How the game colours it** (`GM_CtrlSub_LaserSite`): the beam is an `ERP_Prim` (+0xa4) with no texture,
+  coloured by `ERP_Prim::Set_PolColor` 0x16f38: `0xff202060` from `_Make_LaserSite` 0x965d4, i.e.
+  `glColor4f(1, 0.125, 0.125, 0.376)` at the draw; `Frame` 0x96bcc fades it from (128, 128, 255) back to that red
+  over a timer at +0x138. The dot is a `GM_Element_Model` (+0x14), drawn on hits (byte +0) with `GL_REPLACE` and
+  additive blending: its colour is its texture's, a red disc in a **shared effects sheet** (256x128 PVRTC,
+  1024x512 enlarged; fire, smoke, sparks, a blue disc... in the same picture). So the sheet must not be
+  recoloured in place (that would tint explosions too).
+- **The change:** with a colour other than red, the `LASER_DRAW` hook runs `Draw` itself (`guest_call`, the inner
+  call comes back to the hook and runs normally) inside `laser::DRAWING`, and skips the game's call. While it is
+  set, gfx.rs moves `glColor4f` (the beam) and, for a textured draw (the dot), binds a recoloured copy of the bound
+  texture on unit 0 (made once per texture with its filters and wrap, dropped when the game uploads to or deletes
+  the original) and binds the original back after the draw.
+- **Recolour rule:** only the red part moves: `e = r - max(g, b)`, `new = (r - e, g, b) + e * target`. Grey and
+  white parts, the alpha and the blue flash keep their values. Targets: blue (0.16, 0.47, 1), green (0.16, 1, 0.31),
+  yellow (1, 0.9, 0.16); the beam's red (1, .125, .125) becomes e.g. blue (0.27, 0.54, 1). Red (or no flag) runs
+  none of this: the game's own calls, as before. An unknown name prints `--laser=...: unknown colour` and stays red.
+- **Checked** (hidden, muted, copy of `build\home`, Beginner, chapter 5 start, aim with the right mouse button and
+  turn onto the altar box, frames 1205-1240): beam and dot red / blue / green / yellow; range, length and the dot's
+  position as in the red run; log `laser: dot sheet 20 (1024x512) recoloured <name> into texture 21`.
+  `cargo test --release -p re4-run laser` (red is the identity, grey / white / blue flash unchanged, names).
+- **Not checked:** the blue flash after `Set_StopLaser` with a colour on (it keeps its blue by the rule), and the
+  other effects of the sheet on screen in the same run (the sheet is only read, never written).

@@ -8,7 +8,8 @@
 //!   mixed the same way.
 //!
 //! The output is 44.1 kHz stereo i16; other rates are resampled (linear).
-//! `--mute` keeps everything running but sends silence.
+//! `--mute` keeps everything running but sends silence; `--volume=N` (0..100)
+//! scales the final mix (sound effects, music and movie sound alike).
 
 use symphonia::core::io::MediaSourceStream;
 
@@ -63,6 +64,8 @@ pub struct Audio {
     out: Option<crate::window::AudioOut>,
     failed: bool,
     pub mute: bool,
+    /// Master volume 0..=100 (`--volume=N`); 100 = the mix unchanged.
+    pub volume: u32,
     unit_format: Format,
     /// Formats the game set on the input / output scope (touchHLE's rules:
     /// input set -> 1 buffer at its rate; only output set -> 2 buffers with
@@ -90,6 +93,7 @@ impl Audio {
             out: None,
             failed: false,
             mute: false,
+            volume: 100,
             unit_format: Format { rate: 44100.0, format_id: 0x6C70636D, flags: 0xC, bytes_per_frame: 4, channels: 2, bits: 16 },
             input_format: None,
             output_format: None,
@@ -306,7 +310,11 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         }
     }
     let mut out = Vec::with_capacity(n as usize * 2);
+    let gain = master_gain(h.audio.volume);
     for (l, r) in mix {
+        // Master volume before the clamp (a quieter mix clips less); the
+        // peak is measured after it, before --mute.
+        let (l, r) = (apply_gain(l, gain), apply_gain(r, gain));
         let (l, r) = (l.clamp(-32768, 32767) as i16, r.clamp(-32768, 32767) as i16);
         h.audio.peak = h.audio.peak.max(l.saturating_abs()).max(r.saturating_abs());
         if h.audio.mute {
@@ -321,6 +329,54 @@ pub fn pump(h: &mut Host, c: &mut Cpu) {
         if d != 0 && objc::responds(h, d, "audioPlayerDidFinishPlaying:successfully:") {
             objc::send(h, c, d, "audioPlayerDidFinishPlaying:successfully:", &[obj, 1]);
         }
+    }
+}
+
+/// Fixed-point gain (1 << 16 = unity) for a 0..=100 volume: a squared
+/// curve, so 50 is -12 dB (about half as loud to the ear), 25 is -24 dB.
+pub fn master_gain(volume: u32) -> i64 {
+    let v = volume.min(100) as i64;
+    v * v * 65536 / 10000
+}
+
+/// One mixed sample times the gain; unity returns it unchanged.
+pub fn apply_gain(s: i32, gain: i64) -> i32 {
+    if gain == 65536 {
+        return s;
+    }
+    ((s as i64 * gain) >> 16) as i32
+}
+
+/// `--volume=N`: 0..=100 (clamped); None for junk.
+pub fn parse_volume(v: &str) -> Option<u32> {
+    v.trim().parse::<i64>().ok().map(|n| n.clamp(0, 100) as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gain_curve() {
+        assert_eq!(master_gain(100), 65536);
+        assert_eq!(master_gain(0), 0);
+        assert_eq!(master_gain(50), 16384);
+        assert_eq!(master_gain(500), 65536);
+        for s in [-40000, -32768, -1, 0, 1, 12345, 32767, 50000] {
+            assert_eq!(apply_gain(s, master_gain(100)), s);
+            assert_eq!(apply_gain(s, master_gain(0)), 0);
+        }
+        assert_eq!(apply_gain(20000, master_gain(50)), 5000);
+        assert_eq!(apply_gain(-20000, master_gain(50)), -5000);
+    }
+
+    #[test]
+    fn volume_args() {
+        assert_eq!(parse_volume("50"), Some(50));
+        assert_eq!(parse_volume("150"), Some(100));
+        assert_eq!(parse_volume("-5"), Some(0));
+        assert_eq!(parse_volume("loud"), None);
+        assert_eq!(parse_volume(""), None);
     }
 }
 

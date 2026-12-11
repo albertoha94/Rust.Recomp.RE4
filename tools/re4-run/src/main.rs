@@ -21,6 +21,7 @@
 //!   host functions     0xFFF0_0000 + 4 * index (never mapped: calling one
 //!                      through a pointer lands in rc_miss, which dispatches)
 
+mod achievements;
 mod audio;
 mod esrgan;
 mod font;
@@ -39,6 +40,7 @@ mod controls_art;
 mod notice;
 mod input;
 mod interp;
+mod laser;
 mod lyt;
 mod mcts;
 mod movie;
@@ -387,8 +389,11 @@ fn main() {
     args.retain(|a| !a.starts_with("--home="));
     // --no-movies: skip the FMVs at once (scripted runs; see movie.rs).
     // A Desktop / Start menu shortcut with the game's icon on first start
-    // (shortcut.rs), not for scripted runs or with --no-shortcut.
-    let make_shortcut = frames.is_none() && screenshot.is_none() && !args.iter().any(|a| a == "--no-shortcut");
+    // (shortcut.rs), not for scripted runs or with --no-shortcut. Not under
+    // RecompLauncher (RECOMPLAUNCHER=1): it makes its own shortcuts, and a
+    // game it looks after writes nothing outside its folder.
+    let launcher = std::env::var("RECOMPLAUNCHER").is_ok_and(|v| v == "1");
+    let make_shortcut = frames.is_none() && screenshot.is_none() && !launcher && !args.iter().any(|a| a == "--no-shortcut");
     args.retain(|a| a != "--no-shortcut");
     let no_movies = args.iter().any(|a| a == "--no-movies");
     args.retain(|a| a != "--no-movies");
@@ -461,6 +466,19 @@ fn main() {
     // --mute: sound runs but the output is silent (for test runs).
     let mute = args.iter().any(|a| a == "--mute");
     args.retain(|a| a != "--mute");
+    // --volume=N: master volume 0..100 (clamped; junk ignored = 100), the
+    // launcher's Volume slider. Applies to the whole mix (audio.rs).
+    let volume = args.iter().filter_map(|a| a.strip_prefix("--volume=")).filter_map(audio::parse_volume).last().unwrap_or(100);
+    args.retain(|a| !a.starts_with("--volume="));
+    // --laser=blue|green|yellow (or red, the game's): the laser sight's colour
+    // (laser.rs), the launcher's "Laser Sight Color".
+    if let Some(v) = args.iter().filter_map(|a| a.strip_prefix("--laser=")).last() {
+        match laser::set(v) {
+            Ok(()) => println!("laser sight: {}", laser::name()),
+            Err(e) => println!("{e}"),
+        }
+    }
+    args.retain(|a| !a.starts_with("--laser="));
     // --dump-textures: save the game's 2D images to <build>/textures/dump
     // (textures.rs); replacements are read from <build>/textures/load.
     let dump_textures = args.iter().any(|a| a == "--dump-textures");
@@ -560,6 +578,7 @@ fn main() {
     };
     h.touch.script = taps;
     h.audio.mute = mute;
+    h.audio.volume = volume;
     h.ui.max_frames = frames;
     h.ui.no_movies = no_movies;
     h.ui.screenshot = screenshot;
@@ -587,6 +606,9 @@ fn main() {
         }
         return;
     }
+
+    // Achievements (achievements.rs): what the save already meets.
+    achievements::start(&home);
 
     // 1. Load every image.
     let mut loaded = Vec::new();
@@ -829,7 +851,13 @@ fn main() {
     for l in &h.audio.log {
         println!("  {l}");
     }
-    println!("audio: {} frames out, peak {}{}", h.audio.frames_out, h.audio.peak, if h.audio.mute { " (muted)" } else { "" });
+    println!(
+        "audio: {} frames out, volume {}, peak {}{}",
+        h.audio.frames_out,
+        h.audio.volume,
+        h.audio.peak,
+        if h.audio.mute { " (muted)" } else { "" }
+    );
     for l in &h.ui.log {
         println!("  {l}");
     }
@@ -840,6 +868,7 @@ fn main() {
         }
     }
     println!("heap: {} KB in use", (h.heap.used() + 1023) / 1024);
+    achievements::finish();
     coverage_write();
     // Repeated last, so the reason the run ended is never scrolled away.
     println!("end of run: {outcome}");
@@ -871,7 +900,7 @@ fn trace_setup() {
     let list = std::env::var("RE4_TRACE_FN").unwrap_or_default();
     let traced: std::collections::HashSet<u32> =
         list.split(',').filter_map(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()).collect();
-    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW, LASER_MOVE_Z, OPTION_CLEARED].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()) {
+    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW, LASER_MOVE_Z, OPTION_CLEARED].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()).chain([achievements::SAVE].iter()) {
         add_hook(a);
     }
     let _ = TRACED.set(traced);
@@ -929,6 +958,16 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         // The beam's "draw" byte: the difficulty's parameters clear it on
         // Extreme (only the dot was drawn); the port always shows the beam.
         host().wr8((*c).r[0] + LASER_BEAM_ON, 1);
+        // --laser: run Draw here, its GL calls recoloured (laser.rs), and skip
+        // the game's call. The call from here comes back to this hook with
+        // DRAWING set and runs the game's Draw as usual.
+        if laser::recolour() && !laser::DRAWING.load(std::sync::atomic::Ordering::Relaxed) {
+            laser::DRAWING.store(true, std::sync::atomic::Ordering::Relaxed);
+            let (this, main) = ((*c).r[0], (*c).r[1]);
+            guest_call(&mut *c, LASER_DRAW, &[this, main]);
+            laser::DRAWING.store(false, std::sync::atomic::Ordering::Relaxed);
+            return 1;
+        }
     }
     if addr == LASER_MOVE_Z && (*c).r[14] == LASER_MOVE_Z_LR {
         laser_full_length(&mut *c);
@@ -954,6 +993,9 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         } else {
             lyt::on_draw(host(), (*c).r[0]);
         }
+    }
+    if addr == achievements::SAVE {
+        achievements::on_save(host().gfx.as_ref().map_or(0, |g| g.frames));
     }
     if player::is_hook(addr) {
         let h = host();

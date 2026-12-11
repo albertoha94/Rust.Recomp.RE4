@@ -619,6 +619,7 @@ fn movie_frame(h: &mut Host) {
 fn after_present(h: &mut Host) {
     let frames = h.gfx.as_ref().map_or(0, |g| g.frames);
     crate::coverage_frame(frames);
+    crate::achievements::frame(frames);
     watch_frame(h, frames);
     if h.ui.shots.contains(&frames) {
         if let Some(base) = h.ui.screenshot.clone() {
