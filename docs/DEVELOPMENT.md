@@ -820,3 +820,13 @@ On the SDL3 runner (uncommitted SDL2 -> SDL3 port in the same tree).
 - The controls pictures (`tools/controls-art` -> `controls_art.rs`) are redrawn for this layout by the designer
   and regenerated separately (not part of these notes). The user played the shoulder knife / Ashley, stick zoom
   and the Switch 1 Pro on this build (2026-12-10).
+
+## 2026-12-10: release 0.2.1
+
+- Crates (`tools/*/Cargo.toml`, `Cargo.lock`) 0.2.0 -> 0.2.1 (a small release after 0.2.0, as the user asked).
+  re4-analyze, re4-check, re4-prepare and `recomplauncher.json` did not change since 0.2.0, so a 0.2.0 install's
+  `rc_game.dll` stays valid; if setup runs again, the `rc_game.version` stamp makes it rebuild the DLL once.
+- `tools/release/notes/v0.2.1.md`: what c234aff changed, for players (Switch 2 Pro over USB with Steam closed,
+  Switch Y / X, knife and Ashley on the shoulders, scope zoom, controls pictures, SDL3).
+- The release zip now also carries `libusb-1.0.dll` and `COPYING.libusb` (release.yml downloads libusb 1.0.30;
+  package.py checks both SHA-256).
