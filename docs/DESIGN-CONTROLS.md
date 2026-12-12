@@ -55,6 +55,7 @@ whichever side it sits (Nintendo's A is the right-hand button).
 | Scope zoom | right stick up / down | same | **right stick up / down** | mouse wheel |
 | Dodges, turn around, step | D-pad | D-pad | D-pad | Shift + W A S D |
 | Controls picture | View | Create | Minus | F1 |
+| Close the controls picture | B, View | Circle, Create | **B**, Minus | Esc, F1 |
 | Menu pages | LB / RB | L1 / R1 | L / R | Q / E |
 
 - **Why (2026-12-10):** A confirms (right-hand on Switch, as in Nintendo's games), B goes back, by printed
@@ -64,7 +65,8 @@ whichever side it sits (Nintendo's A is the right-hand button).
   **The user tested the whole layout on a Switch 1 Pro and approved it (2026-12-10).** The knife moved off B to the left shoulder and
   Ashley to the right shoulder, the same on every controller (Xbox LB / RB, PS5 L1 / R1, Switch L / R). In menus
   the shoulders still switch pages (no conflict: gameplay and menus never read them at once).
-- **B / Circle in gameplay does nothing** (no knife, no slash; the user, 2026-12-10). It stays Back in menus and
+- **B / Circle in gameplay does nothing** (no knife, no slash; the user, 2026-12-10), except close the controls
+  picture (the user, 2026-12-11: Esc / B close it, and only it: the press doesn't open the menu too). It stays Back in menus and
   Skip in cutscenes. With the knife out, RT / R2 / ZR slashes; pressing the knife shoulder (LB / L1 / L)
   again puts the knife away and never slashes (the user, 2026-12-10). Keyboard the same: left click / Space
   slash, F again puts the knife away (2026-12-10).

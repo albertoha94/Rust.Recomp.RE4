@@ -919,3 +919,19 @@ design note in `docs/DESIGN-CONTROLS.md` "Launcher settings"). Code in `tools/re
   `cargo test --release -p re4-run laser` (red is the identity, grey / white / blue flash unchanged, names).
 - **Not checked:** the blue flash after `Set_StopLaser` with a colour on (it keeps its blue by the rule), and the
   other effects of the sheet on screen in the same run (the sheet is only read, never written).
+
+## 2026-12-11: Esc / B close the controls picture
+
+The user asked for B on a controller to close the controls picture (until now only F1 / View again did), and Esc
+on the keyboard as everywhere else ("Esc or B goes back").
+
+- input.rs `gameplay`: while the picture is shown (`controls::shown`), Esc / Backspace / B hide it and are marked
+  stale (ignored until released), so the same press doesn't also open the menu (Esc is a menu key in gameplay).
+  B is the button printed B (window.rs labels), the same one menus take as Back, also on Switch pads. F1 / View
+  still toggle it. With the picture closed nothing changed: Esc opens the menu, B does nothing.
+- The picture itself has no "close" hint (adding one would need a mock): only README and DESIGN-CONTROLS say it.
+- **Checked** (hidden, muted, `--controller=9`, empty scratch `--home`, Basic Training, frames 1400-1880):
+  keyboard: F1 opens, Esc closes with no menu bits (no `gameplay bits 0x400` in the log), Esc with it closed opens
+  the Options menu as before. `RE4_DEVICE=xbox` and `switch` with scripted `Pad:back` / `Pad:b`: View opens, B
+  closes, B with it closed leaves gameplay as is, View / View and F1 / F1 toggle. Screenshots at each step.
+- Not checked: a real Switch pad (scripted input stands for the printed B), Esc / B in menus (code unchanged).

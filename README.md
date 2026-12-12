@@ -59,7 +59,7 @@ it yet, please report what you find.
 | Releasing aim lowers the gun, also mid-shot and during a reload; no aim when nothing is equipped | ✅ Tested |
 | Dodges and turn around on Shift + W A S D (or the D-pad), not on quick key taps | ✅ Tested |
 | Controller (Xbox layout): sticks, triggers, buttons; prompts switch to the device you use | ✅ Tested |
-| Controls picture on **F1** / View (the help icon top left shows it) | ✅ Tested |
+| Controls picture on **F1** / View (the help icon top left shows it); Esc / B also close it | ✅ Tested |
 | Switch Pro Controller (USB): buttons by their printed letters (Y reloads, X opens the menu), its own labels, scheme icon and controls picture | ✅ Tested |
 | Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
 | PS5 controller: its own button labels, scheme icon and controls picture; L1 knife, R2 slash, R1 Ashley, Square reloads, Triangle opens the menu, scope zoom on the right stick | ✅ Tested |
@@ -162,12 +162,12 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | Turn around | Shift + S | D-pad down |
 | Dodge left / right while aiming | Shift + A / D | D-pad left / right |
 | Step forward / back while aiming | Shift + W / S | D-pad up / down |
-| Controls picture | F1 | View |
+| Controls picture (Esc / B close it too) | F1 | View |
 | Full screen / window | Alt + Enter | |
 
 Controller buttons go by the letter printed on them. On Switch controllers (Switch Pro, Switch 2 Pro) reload and
 menu swap: Y (left) reloads, X (top) opens the menu. LB / RB are L1 / R1 on a PS5 controller and L / R on a Switch one; B does nothing in gameplay (it
-is Back in menus).
+is Back in menus) except close the controls picture.
 
 ## Layout
 

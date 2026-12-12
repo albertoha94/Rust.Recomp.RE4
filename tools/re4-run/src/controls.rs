@@ -44,6 +44,11 @@ pub fn hide() {
     STATE.lock().unwrap().shown = false;
 }
 
+/// Asked to show (Esc / B close it then, input.rs).
+pub fn shown() -> bool {
+    STATE.lock().unwrap().shown
+}
+
 /// The picture to draw this frame (nothing once faded out).
 pub fn frame(now: f64, scheme: Scheme) -> Vec<Ui> {
     let mut s = STATE.lock().unwrap();

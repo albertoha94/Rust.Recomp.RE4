@@ -19,12 +19,13 @@
 //! | Dodge left / right while aiming | Shift + A / D | D-pad left / right |
 //! | Step forward / back while aiming | Shift + W / S | D-pad up / down |
 //! | Scope zoom in / out | wheel up / down | right stick up / down |
-//! | Controls picture (controls.rs) | F1 | View |
+//! | Controls picture (controls.rs; Esc / B also close it) | F1 | View |
 //!
 //! Controller buttons go by their printed label (window.rs `Button`). On a
 //! Switch controller (Switch 1 / 2 Pro) reload and menu swap: Y (left)
 //! reloads, X (top) opens the menu (`pad_role`, by the controller the press
-//! came from). B does nothing in gameplay (it is Back in menus).
+//! came from). B does nothing in gameplay (it is Back in menus) except close
+//! the controls picture.
 //!
 //! The game's own flicks (a quick tap on the virtual stick) are dropped
 //! (player.rs): only these keys dodge or turn. The HUD's touch controls
@@ -611,6 +612,21 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         if pressed(s, name, d) {
             bits |= bit;
         }
+    }
+    // Esc / Backspace / B close the controls picture, and do only that: the
+    // keys are spent until released, so Esc doesn't also open the menu (B
+    // does nothing in gameplay). B by its printed label, as Back in menus.
+    if active && controls::shown() && down(s, &[K::Escape, K::Backspace], &[Button::B]) {
+        controls::hide();
+        for k in [K::Escape, K::Backspace] {
+            if s.keys.contains(&k) {
+                s.stale_keys.insert(k);
+            }
+        }
+        if s.pad.contains(&Button::B) {
+            s.stale_pad.insert(Button::B);
+        }
+        log_input(|| format!("gameplay: controls picture closed (back), frame {frame}"));
     }
     let actions: [(&'static str, &[K], &[Button], u32); 4] = [
         ("event", &[K::E], &[Button::A], player::EVENT),
