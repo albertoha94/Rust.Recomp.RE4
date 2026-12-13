@@ -1013,3 +1013,25 @@ changed." (86 lines alternating `control scheme: Controller` / `Keyboard` in the
   left stick arrows and left trackpad wheel / clicks still flipped the scheme (now covered by the in-use state).
 - **Not checked yet:** the second Deck run with real presses (`~/claude-tests/re4/kbm-check.sh`), a USB keyboard on
   the Deck, a Steam Controller on a Linux PC, Windows on a Deck (Steam's desktop layout there; left as is).
+
+## 2026-12-13: Steam Deck picture, icon and labels
+
+On a Steam Deck the actions bar, the header icon and the F1 / View picture showed the Xbox. The Deck part of the
+2026-12-08 work (kept out of 09bc3a6) was never committed; its drawings were still in `tools/controls-art`
+(`lib2.py` `icon_deck`, `d3.py` `deck_picture`), only `conv.py` left them out.
+
+- actions.rs: `Device::Deck` (Xbox letters, View / Menu, L1 R1 L2 R2). `Device::of`: Valve 28de:1205 or a name
+  with "steam deck" = Deck; any other 28de pad (Steam's virtual pad, 28de:11ff) = Deck only on a Deck (`on_deck`:
+  DMI product_name Jupiter / Galileo, or SteamDeck=1; Linux only). `RE4_DEVICE=deck` forces it.
+- controls.rs: a fifth picture (`art::DECK`), crossfaded like the others; notice.rs: `ICON_DECK` in the header.
+- `conv.py` writes DECK and ICON_DECK again (controls_art.rs: a pure insertion, the other tables unchanged).
+  `d3.py` `deck_picture` had the 2026-12-07 labels; now the shoulders of 2026-12-10 (L1 Knife / Put away, R2 Fire
+  (aiming) / Slash, R1 Ashley, mirrored like the left pair) and the right stick's "Scope - Zoom in / out" under it
+  (label then glyph); the face rows moved one row down for it. The rest is the approved mock's large Deck layout.
+- **Checked:** `cargo test --release -p re4-run` (Windows 43 passed; Deck distrobox 38 passed on a9132a8 + this);
+  Windows hidden muted Basic Training runs (empty scratch home, View at 1400) with `RE4_DEVICE=deck`: Deck icon on
+  the title, L1 / R1 Mode on the chapter list, the Deck picture; xbox / ps5 / switch pictures unchanged. On the
+  Deck (hidden, muted, no `RE4_DEVICE`): `controller connected: Steam Deck Controller (28de, 1205: Deck)`, the
+  same icon, bar and picture.
+- **Not checked:** Steam's virtual pad path (the Deck run got the controller itself through SDL's HIDAPI), Game
+  Mode, and how the new right-hand rows look to the user (the layout change past the mock).

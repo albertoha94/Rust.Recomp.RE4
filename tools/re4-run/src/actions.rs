@@ -32,17 +32,29 @@ pub enum Device {
     /// SDL_GAMECONTROLLER_USE_BUTTON_LABELS is on by default), Minus / Plus,
     /// L R ZL ZR.
     Switch,
+    /// Steam Deck: Xbox letters (A B X Y in the same places), View / Menu,
+    /// L1 R1 L2 R2.
+    Deck,
 }
 
 static DEVICE: AtomicU8 = AtomicU8::new(0);
 
 impl Device {
     /// The device a controller is, from its SDL name and USB ids.
-    pub fn of(name: &str, vendor: Option<u16>, _product: Option<u16>) -> Device {
+    pub fn of(name: &str, vendor: Option<u16>, product: Option<u16>) -> Device {
+        Device::of_on(name, vendor, product, on_deck())
+    }
+
+    /// The same, knowing whether this machine is a Steam Deck: there the
+    /// Deck's own controls are Valve's controller (28de:1205) or Steam's
+    /// virtual pad (vendor 28de too, an Xbox 360 pad to SDL).
+    fn of_on(name: &str, vendor: Option<u16>, product: Option<u16>, on_deck: bool) -> Device {
         let n = name.to_ascii_lowercase();
         match vendor {
             Some(0x054C) => Device::Ps5,
             Some(0x057E) => Device::Switch,
+            Some(0x28DE) if product == Some(0x1205) || on_deck => Device::Deck,
+            _ if n.contains("steam deck") => Device::Deck,
             _ if n.contains("dualsense") || n.contains("ps5") || n.contains("ps4") || n.contains("playstation") => Device::Ps5,
             _ if n.contains("nintendo") || n.contains("switch") => Device::Switch,
             _ => Device::Xbox,
@@ -52,10 +64,10 @@ impl Device {
     /// Its name for an Xbox bumper or trigger.
     pub fn pill(self, xbox: &'static str) -> &'static str {
         match (self, xbox) {
-            (Device::Ps5, "LB") => "L1",
-            (Device::Ps5, "RB") => "R1",
-            (Device::Ps5, "LT") => "L2",
-            (Device::Ps5, "RT") => "R2",
+            (Device::Ps5 | Device::Deck, "LB") => "L1",
+            (Device::Ps5 | Device::Deck, "RB") => "R1",
+            (Device::Ps5 | Device::Deck, "LT") => "L2",
+            (Device::Ps5 | Device::Deck, "RT") => "R2",
             (Device::Switch, "LB") => "L",
             (Device::Switch, "RB") => "R",
             (Device::Switch, "LT") => "ZL",
@@ -65,7 +77,20 @@ impl Device {
     }
 }
 
-/// The controller in use (RE4_DEVICE=xbox / ps5 / switch forces one,
+/// Running on a Steam Deck: the machine is one (DMI product Jupiter: LCD,
+/// Galileo: OLED), or Steam says so (SteamDeck=1, not always set). Linux
+/// only; checked once.
+fn on_deck() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        cfg!(target_os = "linux")
+            && (std::env::var("SteamDeck").is_ok_and(|v| v == "1")
+                || std::fs::read_to_string("/sys/devices/virtual/dmi/id/product_name")
+                    .is_ok_and(|n| matches!(n.trim(), "Jupiter" | "Galileo")))
+    })
+}
+
+/// The controller in use (RE4_DEVICE=xbox / ps5 / switch / deck forces one,
 /// for test runs without that controller).
 pub fn device() -> Device {
     static FORCED: std::sync::OnceLock<Option<Device>> = std::sync::OnceLock::new();
@@ -73,6 +98,7 @@ pub fn device() -> Device {
         "xbox" => Some(Device::Xbox),
         "ps5" => Some(Device::Ps5),
         "switch" => Some(Device::Switch),
+        "deck" => Some(Device::Deck),
         _ => None,
     });
     if let Some(d) = *forced {
@@ -81,6 +107,7 @@ pub fn device() -> Device {
     match DEVICE.load(Ordering::Relaxed) {
         1 => Device::Ps5,
         2 => Device::Switch,
+        3 => Device::Deck,
         _ => Device::Xbox,
     }
 }
@@ -392,5 +419,12 @@ mod device_tests {
         assert_eq!(Device::of("Nintendo Switch Pro Controller", Some(0x057E), Some(0x2009)), Device::Switch);
         assert_eq!(Device::of("Xbox Series X Controller", Some(0x045E), Some(0x0B12)), Device::Xbox);
         assert_eq!(Device::Switch.pill("LT"), "ZL");
+        assert_eq!(Device::of_on("Steam Deck Controller", Some(0x28DE), Some(0x1205), false), Device::Deck);
+        assert_eq!(Device::of_on("Steam Virtual Gamepad", Some(0x28DE), Some(0x11FF), true), Device::Deck);
+        assert_eq!(Device::of_on("Steam Virtual Gamepad", Some(0x28DE), Some(0x11FF), false), Device::Xbox);
+        assert_eq!(Device::of_on("Xbox Series X Controller", Some(0x045E), Some(0x0B12), true), Device::Xbox);
+        assert_eq!(Device::of_on("PS5 Controller", Some(0x054C), Some(0x0CE6), true), Device::Ps5);
+        assert_eq!(Device::Deck.pill("RB"), "R1");
+        assert_eq!(Device::Deck.pill("LT"), "L2");
     }
 }

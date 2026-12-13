@@ -221,17 +221,20 @@ def deck_picture(s, title='Controller'):
     lines, todo = [], []
     def line(g, pts, end=None): lines.append({'name': g + str(len(lines)), 'grp': g, 'pts': pts, 'end': end})
     PH = L.PROMPT / 2
-    # above, left: Aim (hold) [L2] over Ashley [L1]: glyph then label, one line down the left, a stub to each shoulder
+    # above, left: Aim (hold) [L2] over Knife [L1]: glyph then label, one line down the left, a stub to each shoulder
+    # (the shoulder actions of 2026-12-10: knife L1, Ashley R1, slash R2)
     gx = 54.0; LT = U(172, 325); LB = U(135, 412)
-    todo += [(('pill', 'LT'), 'Aim (hold)', gx, 70.0, 'R'), (('pill', 'LB'), 'Ashley: follow / wait', gx, 89.0, 'R')]
+    todo += [(('pill', 'LT'), 'Aim (hold)', gx, 70.0, 'R'), (('pill', 'LB'), 'Knife / Put away', gx, 89.0, 'R')]
     line('SH', [(gx, 95.0), (gx, LB[1])]); line('SH', [(gx, LT[1]), LT], LT); line('SH', [(gx, LB[1]), LB], LB)
     # top centre: [View] Controls; down through the top strip (between the jack and the vents), along under L1 to View
     V = U(320, 467 - 15); vx = U(760, 0)[0]; yr = U(0, 435)[1]
     todo.append((('sys', 'view'), 'Controls', vx, 70.0, 'R'))
     line('VIEW', [(vx, 70.0 + PH), (vx, yr), (V[0], yr), V], V)
-    # above, right: While aiming - Fire [R2], straight down onto R2's top face
-    R2 = U(1785, 305); todo.append((('pill', 'RT'), 'While aiming - Fire', R2[0], 70.0, 'L'))
-    line('RT', [(R2[0], 76.0), R2], R2)
+    # above, right (mirror of the left pair): Fire / Slash [R2] over Ashley [R1]: label then glyph, one line down
+    # the right, a stub to each shoulder
+    gr = 480.0 - gx; RT = U(2007 - 172, 325); RB = U(2007 - 135, 412)
+    todo += [(('pill', 'RT'), 'Fire (aiming) / Slash', gr, 70.0, 'L'), (('pill', 'RB'), 'Ashley: follow / wait', gr, 89.0, 'L')]
+    line('SHR', [(gr, 95.0), (gr, RB[1])]); line('SHR', [(gr, RT[1]), RT], RT); line('SHR', [(gr, RB[1]), RB], RB)
     # below, left: Move / aim, straight up to the left stick; the D-pad rows as a column under the D-pad
     yb = 238.0
     LS = U(395, 545 + 6.6 / KD); todo.append((('stick',), 'Move / aim', LS[0], yb, 'R'))
@@ -240,11 +243,14 @@ def deck_picture(s, title='Controller'):
     for i, (g_, lab) in enumerate(grp.DP_ROWS):
         y = yb + (i + 1) * L.STEP; todo.append((g_, lab, DP[0], y, 'R')); line('DP', [(bx, y), (DP[0] - PH - 0.5, y)])
     line('DP', [(bx, yb + L.STEP), (bx, yb + 3 * L.STEP)]); line('DP', [(DP[0], yb + L.STEP - PH - 0.5), DP], DP)
-    # below, right: the four face rows as a column under the face cluster (label then glyph), one line up to A
-    A = U(1777, 553 + 3.1 / KD + 9); bf = A[0] + PH + 5
+    # below, right of centre: Scope - Zoom [right stick], label then glyph, straight up to the right stick
+    RS = U(1610, 545 + 6.6 / KD); todo.append((('stick', 'R'), 'Scope - Zoom in / out', RS[0], yb, 'L'))
+    line('RS', [(RS[0], yb - PH - 0.5), RS], RS)
+    # below, right: the face rows as a column under the face cluster, one row lower (label then glyph), one line up to A
+    A = U(1777, 553 + 3.1 / KD + 9); bf = A[0] + PH + 5; yf = yb + L.STEP; n = len(grp.FACE_ROWS)
     for i, (g_, lab) in enumerate(grp.FACE_ROWS):
-        y = yb + i * L.STEP; todo.append((g_, lab, A[0], y, 'L')); line('FACE', [(A[0] + PH + 0.5, y), (bf, y)])
-    line('FACE', [(bf, yb), (bf, yb + 3 * L.STEP)]); line('FACE', [(A[0], yb - PH - 0.5), A], A)
+        y = yf + i * L.STEP; todo.append((g_, lab, A[0], y, 'L')); line('FACE', [(A[0] + PH + 0.5, y), (bf, y)])
+    line('FACE', [(bf, yf), (bf, yf + (n - 1) * L.STEP)]); line('FACE', [(A[0], yf - PH - 0.5), A], A)
     bad = L.crossings(lines); L.draw_lines(s, lines)
     ext = []
     for g_, lab, x, y, side in todo:

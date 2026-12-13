@@ -196,10 +196,10 @@ def panel(s, title): w = L.tw(title, 15); L.text(s, title, 240 - w / 2, 44, 15)
 L.panel = panel
 
 parts = []
-for dev, name in (('xbox', 'XBOX'), ('ps5', 'PS5'), ('switch', 'SWITCH')):
+for dev, name in (('xbox', 'XBOX'), ('ps5', 'PS5'), ('switch', 'SWITCH'), ('deck', 'DECK')):
     parts.append(rust(name, rec(lambda s: L.controller_picture(s, dev)), f'The controls picture for {dev}: drawing, leader lines, glyphs and labels (panel points).'))
 parts.append(rust('KEYBOARD', rec(lambda s: kbd2.keyboard_picture(s)), 'The controls picture for the keyboard and mouse (panel points).'))
-for k, name in (('ps5', 'ICON_PS5'), ('switch', 'ICON_SWITCH')):
+for k, name in (('ps5', 'ICON_PS5'), ('switch', 'ICON_SWITCH'), ('deck', 'ICON_DECK')):
     parts.append(rust(name, rec(lambda s: L.ICONS[k](s, (0.0, 0.0))), f'The {k} scheme icon around its centre (points; drawn at alpha 1).'))
 for dev, which in (('ps5', 'A'), ('ps5', 'B'), ('ps5', 'X'), ('ps5', 'Y')):
     parts.append(rust(f'GLYPH_PS5_{which}', rec(lambda s: L.face_prompt(s, dev, which, (0.0, 0.0))), f'The PS5 face button in slot {which}, centred.'))
@@ -225,4 +225,4 @@ use Art::*;
 
 '''
 open(sys.argv[2], 'w', encoding='utf-8', newline='\r\n').write(hdr + '\n\n'.join(parts) + '\n')
-print('ok', {n: p.count('\n') for n, p in zip(['xbox', 'ps5', 'switch', 'kbd'], parts)})
+print('ok', {n: p.count('\n') for n, p in zip(['xbox', 'ps5', 'switch', 'deck', 'kbd'], parts)})

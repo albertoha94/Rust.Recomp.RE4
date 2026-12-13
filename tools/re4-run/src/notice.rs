@@ -1,7 +1,7 @@
 //! The port's header, on every screen: a message at the top left for a few
 //! seconds, and with it, at the top right, the icon of the control scheme in
-//! use (keyboard and mouse, or the controller: Xbox, PS5 or
-//! Switch 2 Pro, actions.rs `device`).
+//! use (keyboard and mouse, or the controller: Xbox, PS5, Switch 2 Pro or
+//! Steam Deck, actions.rs `device`).
 //!
 //! - At start: the icon alone, until a few seconds after the first input.
 //! - Switching between keyboard / mouse and a controller: "Control scheme
@@ -139,12 +139,13 @@ pub fn icon(s: Scheme, c: (f32, f32), a: f32) -> Vec<Ui> {
     let mut v = Vec::new();
     match s {
         Scheme::Controller if crate::actions::device() != crate::actions::Device::Xbox => {
-            // PS5, Switch 2 Pro: traced from the user's references
+            // PS5, Switch 2 Pro, Steam Deck: traced from the user's references
             // (controls_art.rs).
             use crate::actions::Device;
             use crate::controls_art as art;
             let shapes = match crate::actions::device() {
                 Device::Ps5 => art::ICON_PS5,
+                Device::Deck => art::ICON_DECK,
                 _ => art::ICON_SWITCH,
             };
             v.extend(crate::controls::draw(shapes, c, 1.0).into_iter().map(|u| u.faded(a)));

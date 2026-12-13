@@ -1,6 +1,6 @@
 //! The controls picture: F1 / View in gameplay shows how to play with the
 //! control scheme in use (notice.rs): a drawing of the controller in use
-//! (Xbox, PS5 or Switch 2 Pro, actions.rs `device`), or of the
+//! (Xbox, PS5, Switch 2 Pro or Steam Deck, actions.rs `device`), or of the
 //! keyboard and mouse, each action's label with its glyph and a leader line
 //! to its button, grouped by cluster (the user's references, 2026-12-07).
 //! The drawings are shape tables (controls_art.rs) generated from the
@@ -20,18 +20,18 @@ use std::sync::Mutex;
 const FADE: f32 = 0.2;
 
 /// The pictures that can be up: the keyboard's, then each controller's.
-const PICTURES: [Option<Device>; 4] = [None, Some(Device::Xbox), Some(Device::Ps5), Some(Device::Switch)];
+const PICTURES: [Option<Device>; 5] = [None, Some(Device::Xbox), Some(Device::Ps5), Some(Device::Switch), Some(Device::Deck)];
 
 struct State {
     /// Asked to show.
     shown: bool,
     /// Opacity of each picture (PICTURES order).
-    alpha: [f32; 4],
+    alpha: [f32; 5],
     /// Time of the last frame (seconds).
     last: f64,
 }
 
-static STATE: Mutex<State> = Mutex::new(State { shown: false, alpha: [0.0; 4], last: 0.0 });
+static STATE: Mutex<State> = Mutex::new(State { shown: false, alpha: [0.0; 5], last: 0.0 });
 
 /// Shows the picture, or hides it if shown.
 pub fn toggle() {
@@ -84,6 +84,7 @@ fn picture(p: Option<Device>) -> &'static [Art] {
         Some(Device::Xbox) => art::XBOX,
         Some(Device::Ps5) => art::PS5,
         Some(Device::Switch) => art::SWITCH,
+        Some(Device::Deck) => art::DECK,
     }
 }
 

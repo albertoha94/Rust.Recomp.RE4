@@ -1,8 +1,8 @@
 # controls-art
 
 Generator of the controls pictures, scheme icons and per-device glyphs (Xbox, PS5, Switch 2 Pro,
-keyboard and mouse) that the runner draws: `tools/re4-run/src/controls_art.rs`. The mock's Steam Deck drawings (`d3.py`, `grp.py`, `lib2.py`) are not
-written to the runner for now.
+keyboard and mouse, Steam Deck) that the runner draws: `tools/re4-run/src/controls_art.rs`. The Steam Deck picture is
+the mock's large layout (`d3.py` `deck_picture`), with the shoulder actions of 2026-12-10 and the right stick's zoom.
 
 - `gen3.py <mock dir>` writes the mock the user approved on 2026-12-07 (`build/mock/controls/controls_mock.html`).
 - `conv.py <mock dir> tools/re4-run/src/controls_art.rs` records the same drawings and writes them as Rust shape
