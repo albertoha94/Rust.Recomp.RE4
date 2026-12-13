@@ -50,8 +50,9 @@ pub enum Obj {
     /// Seconds since 2001-01-01.
     Date(f64),
     Notification { name: u32, object: u32 },
-    /// NSData: `len` bytes at guest address `ptr`.
-    Data { ptr: u32, len: u32 },
+    /// NSData: `len` bytes at guest address `ptr`; `owned`: the buffer is
+    /// ours (a guest heap block freed with the object), not the caller's.
+    Data { ptr: u32, len: u32, owned: bool },
     /// NSFileHandle: a descriptor in fs.rs.
     Handle(u32),
     Conn { src: u32, dst: u32, label: String },
@@ -188,6 +189,15 @@ pub struct Runtime {
     pub app: u32,
     pub delegate: u32,
     pub log: Vec<String>,
+    /// Reference counts of the objects that are really freed (see `track`):
+    /// object -> (count, serial).
+    counts: HashMap<u32, (u32, u64)>,
+    /// Autoreleased objects (object, serial), released after each pass of
+    /// the run loop.
+    pool: Vec<(u32, u64)>,
+    serial: u64,
+    /// Objects and bytes freed so far (end-of-run line).
+    pub freed: (u64, u64),
 }
 
 impl Runtime {
@@ -211,6 +221,10 @@ impl Runtime {
             app: 0,
             delegate: 0,
             log: Vec::new(),
+            counts: HashMap::new(),
+            pool: Vec::new(),
+            serial: 0,
+            freed: (0, 0),
         }
     }
 }
@@ -584,6 +598,7 @@ pub fn send(h: &mut Host, c: &mut Cpu, recv: u32, selector: &str, args: &[u32]) 
 
 // ---------------------------------------------------------------- objects
 
+#[track_caller]
 pub(crate) fn alloc_instance(h: &mut Host, cls: u32) -> u32 {
     let size = h.rd32(ro(h, cls) + 8).max(4);
     let p = crate::os::alloc_zeroed(h, size);
@@ -591,6 +606,92 @@ pub(crate) fn alloc_instance(h: &mut Host, cls: u32) -> u32 {
     p
 }
 
+#[track_caller]
+// ---------------------------------------------------------------- memory
+//
+// Objects made by this runtime were never freed, and the game's per-file
+// reads (`CT_File::Read`: `-[NSFileHandle readDataOfLength:]`, an
+// autoreleased NSData the size of the read) used up the 2.25 GB guest heap
+// after ~2,200 title / attract loops (~6 h idle). Value objects whose
+// contents only this runtime reads (NSData, NSDate) now keep a reference
+// count: `retain` / `copy` add one, `release` takes one, `autorelease` puts
+// them in a pool released after each pass of the run loop (UIKit's own pool
+// drains there too); at zero the object and its bytes go back to the heap.
+// Anything else (strings, collections, game objects) keeps the old rule:
+// never freed.
+
+/// Starts counting `o` (count 1, owned by the caller, as after alloc/init).
+pub fn track(h: &mut Host, o: u32) {
+    h.objc.serial += 1;
+    let s = h.objc.serial;
+    h.objc.counts.insert(o, (1, s));
+}
+
+/// `autorelease` on a counted object; returns it.
+pub fn autoreleased(h: &mut Host, o: u32) -> u32 {
+    if let Some(&(_, s)) = h.objc.counts.get(&o) {
+        h.objc.pool.push((o, s));
+    }
+    o
+}
+
+pub(crate) fn retain_obj(h: &mut Host, o: u32) -> u32 {
+    if let Some(e) = h.objc.counts.get_mut(&o) {
+        e.0 += 1;
+    }
+    o
+}
+
+pub(crate) fn release_obj(h: &mut Host, o: u32) {
+    let Some(e) = h.objc.counts.get_mut(&o) else { return };
+    e.0 = e.0.saturating_sub(1);
+    if e.0 == 0 {
+        h.objc.counts.remove(&o);
+        free_obj(h, o);
+    }
+}
+
+/// Releases what was autoreleased since the last pass of the run loop.
+pub fn drain(h: &mut Host) {
+    if h.objc.pool.is_empty() {
+        return;
+    }
+    for (o, s) in std::mem::take(&mut h.objc.pool) {
+        // Freed meanwhile (and maybe the address reused): not this one.
+        if h.objc.counts.get(&o).is_some_and(|e| e.1 == s) {
+            release_obj(h, o);
+        }
+    }
+}
+
+fn free_obj(h: &mut Host, o: u32) {
+    // Kept alive by a collection or notification of this runtime (which
+    // don't count their members): stays, never freed.
+    let held = h.objc.objs.values().any(|v| match v {
+        Obj::Array(a) => a.contains(&o),
+        Obj::Dict(p) => p.iter().any(|&(k, x)| k == o || x == o),
+        Obj::Notification { name, object } => *name == o || *object == o,
+        _ => false,
+    });
+    if held {
+        return;
+    }
+    let mut bytes = 0;
+    let mut heap = std::mem::replace(&mut h.heap, crate::os::Heap::new(0, 0));
+    if let Some(Obj::Data { ptr, owned: true, .. }) = h.objc.objs.remove(&o) {
+        bytes += 1u64 << h.rd32(ptr - 8);
+        heap.free(h, ptr);
+    }
+    if (crate::HEAP_START..crate::HEAP_END).contains(&o) {
+        bytes += 1u64 << h.rd32(o - 8);
+        heap.free(h, o);
+    }
+    h.heap = heap;
+    h.objc.freed.0 += 1;
+    h.objc.freed.1 += bytes;
+}
+
+#[track_caller]
 pub fn new_string(h: &mut Host, s: String) -> u32 {
     let cls = native_class(h, "NSString");
     let o = alloc_instance(h, cls);
@@ -1098,9 +1199,16 @@ fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             (k != 0) as u32
         },
         // NSObject, instance side (also reached by classes, through the root metaclass)
-        ("NSObject", false, "init" | "retain" | "autorelease" | "self" | "copy") => |_, _, m| m.this,
-        ("NSObject", false, "release" | "dealloc") => |_, _, _| 0,
-        ("NSObject", false, "retainCount") => |_, _, _| 1,
+        ("NSObject", false, "init" | "self") => |_, _, m| m.this,
+        // Counted objects only (see `track`); the rest is never freed.
+        ("NSObject", false, "retain" | "copy") => |h, _, m| retain_obj(h, m.this),
+        ("NSObject", false, "autorelease") => |h, _, m| autoreleased(h, m.this),
+        ("NSObject", false, "release") => |h, _, m| {
+            release_obj(h, m.this);
+            0
+        },
+        ("NSObject", false, "dealloc") => |_, _, _| 0,
+        ("NSObject", false, "retainCount") => |h, _, m| h.objc.counts.get(&m.this).map_or(1, |e| e.0),
         ("NSObject", false, "class") => |h, _, m| isa(h, m.this),
         ("NSObject", false, "hash") => |_, _, m| m.this,
         ("NSObject", false, "isEqual:") => |h, c, m| (m.arg(h, c, 0) == m.this) as u32,
@@ -1134,7 +1242,8 @@ fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             let d = describe(h, m.this);
             new_string(h, d)
         },
-        // NSAutoreleasePool: objects are never freed yet, so draining is a no-op.
+        // NSAutoreleasePool: the run loop releases autoreleased objects after
+        // each pass (`drain`), so the game's own pools have nothing to do.
         ("NSAutoreleasePool", false, "drain") => |_, _, _| 0,
         ("NSAutoreleasePool", true, "addObject:") => |_, _, _| 0,
         // NSString

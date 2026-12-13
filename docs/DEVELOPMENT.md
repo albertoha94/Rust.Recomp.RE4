@@ -935,3 +935,41 @@ on the keyboard as everywhere else ("Esc or B goes back").
   the Options menu as before. `RE4_DEVICE=xbox` and `switch` with scripted `Pad:back` / `Pad:b`: View opens, B
   closes, B with it closed leaves gameplay as is, View / View and F1 / F1 toggle. Screenshots at each step.
 - Not checked: a real Switch pad (scripted input stands for the printed B), Esc / B in menus (code unchanged).
+
+## 2026-12-12: "guest heap full" after ~6 h on the title screen
+
+Found in the Mac and Steam Deck playtests (build 8bb85da): left on the title / attract screen, the game aborted
+after ~6 h with `os.rs: guest heap full` from `CT_File::Read` 0x25cd4 <- `CMN_NormalAcv::Read_Data` <-
+`Bio4_ResourceMgr::Load_Tex2` <- `Load_TitleTex` 0x33ac4 <- `Bio4_CTTask_Title::Init`, after ~2,227
+"play / end 1 / end 2 / end 3" loops (the attract movie; skipped on Mac / Deck, so ~10 s a loop there).
+
+- **Cause:** objc.rs never freed any object (`release` did nothing, `autorelease` returned self, pool `drain` did
+  nothing). `CT_File::Read` reads with `-[NSFileHandle readDataOfLength:]` (an autoreleased NSData), copies its
+  `bytes` and drops it, so every file read left a guest heap block the size of the read. Each title Init reloads
+  the title textures: **+1,049,696 B per loop** (2.25 GB heap / 1 MB = ~2,200 loops, as seen). Level loads left
+  their reads too (15-50 MB per load).
+- **Fix:** NSData and NSDate (value objects whose contents only this runtime reads) are reference counted:
+  `objc::track` on creation (count 1), `retain` / `copy` +1, `release` -1, `autorelease` adds to a pool that the
+  run loop releases after each pass (where UIKit drains its own); at zero the object and its bytes (if ours; not
+  `...BytesNoCopy`) go back to the heap. Convenience constructors (`data...`, `contentsAtPath:`,
+  `readDataOfLength:` / `readDataToEndOfFile` / `availableData`, `+[NSDate date]`) return autoreleased objects,
+  `init...` ones owned. An object still held by an NSArray / NSDictionary / NSNotification of the runtime (they
+  don't count their members) is never freed. `CFRetain` / `CFRelease` act on counted objects only.
+  `appendData:` / `appendBytes:` now free the old buffer. Strings, collections, file handles, views and game
+  objects keep the old rule (never freed).
+- **New switch `RE4_HEAP=N`:** every N presented frames (default 600), heap used / top / live blocks, and the
+  eight owners whose live bytes changed most since the last report (guest: the caller's return address; host:
+  the source line, through `#[track_caller]`). The end-of-run line now also shows the top and what was freed.
+- **Checked** (hidden, muted, copies of `build\home`, `--no-movies` unless said):
+  - before, 3,000 frames idle on the title (14 loops): used 47.4 MB at frame 300, then +1,049,696 B per loop,
+    all from `nsfile.rs` readDataOfLength; 60.9 MB at the end.
+  - after, same run: 32.8 MB at frame 300, +1.3 KB per loop (strings, a view, a file handle); 12,000 frames
+    (60 loops, 585 s): 32,782 KB at frame 1,200 -> 32,851 KB at 12,000 (top 39,988 -> 40,057 KB), 28,021
+    objects / 75.9 MB freed. At 1.3 KB a loop the heap lasts ~1.7 million loops (~200 days).
+  - with movies (Windows decodes `res4.m4v`), 6,000 frames, 5 loops: used 30,066 -> 30,072 KB.
+  - Basic Training from an empty home (new game, Beginner, save written; door "It's locked"), and Continue from
+    the save copy -> Beginner -> chapter 7 -> merchant -> Start Mission -> walking with Ashley; F1 opens and
+    Esc closes the controls picture (`controls picture closed (back)`). Chapter load: used back to 33 MB after.
+  - `cargo test --release -p re4-run`: 39 passed.
+- **Not checked:** a real 6 h run, Mac / Deck (same code), and the long title idle with movies past 5 loops.
+- RE:VS (`revs-run`) and RE:D (`red-run`) have the same never-free objc shim.

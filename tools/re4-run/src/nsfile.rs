@@ -16,15 +16,25 @@ fn yes(b: bool) -> u32 {
 }
 
 /// A new NSData (or NSMutableData) holding a copy of `bytes` in guest memory.
+#[track_caller]
 pub fn new_data(h: &mut Host, class: &str, bytes: &[u8]) -> u32 {
     let ptr = crate::os::alloc_zeroed(h, bytes.len().max(1) as u32);
     unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), h.at(ptr), bytes.len()) };
-    crate::uikit::new_obj(h, class, Obj::Data { ptr, len: bytes.len() as u32 })
+    let o = crate::uikit::new_obj(h, class, Obj::Data { ptr, len: bytes.len() as u32, owned: true });
+    objc::track(h, o);
+    o
+}
+
+/// `new_data`, autoreleased (what the class's convenience methods return).
+#[track_caller]
+fn auto_data(h: &mut Host, class: &str, bytes: &[u8]) -> u32 {
+    let o = new_data(h, class, bytes);
+    objc::autoreleased(h, o)
 }
 
 fn data_bytes(h: &Host, o: u32) -> Option<Vec<u8>> {
     match h.objc.objs.get(&o) {
-        Some(Obj::Data { ptr, len }) => {
+        Some(Obj::Data { ptr, len, .. }) => {
             Some(unsafe { std::slice::from_raw_parts(h.at(*ptr), *len as usize) }.to_vec())
         }
         _ => None,
@@ -272,19 +282,19 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         ("NSFileManager", false, "contentsAtPath:") => |h, c, m| {
             let p = arg_str(h, c, m, 0).unwrap_or_default();
             match h.fs.read_all(&p) {
-                Some(d) => new_data(h, "NSData", &d),
+                Some(d) => auto_data(h, "NSData", &d),
                 None => 0,
             }
         },
         // ---- NSData
-        ("NSData", true, "data") => |h, _, _| new_data(h, "NSData", &[]),
-        ("NSMutableData", true, "data") => |h, _, _| new_data(h, "NSMutableData", &[]),
+        ("NSData", true, "data") => |h, _, _| auto_data(h, "NSData", &[]),
+        ("NSMutableData", true, "data") => |h, _, _| auto_data(h, "NSMutableData", &[]),
         ("NSData", true, "dataWithContentsOfFile:") => |h, c, m| {
             let p = arg_str(h, c, m, 0).unwrap_or_default();
             match h.fs.read_all(&p) {
                 Some(d) => {
                     let cls = objc::class_name(h, m.this);
-                    new_data(h, &cls, &d)
+                    auto_data(h, &cls, &d)
                 }
                 None => 0,
             }
@@ -302,19 +312,21 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         ("NSData", true, "dataWithLength:") => |h, c, m| {
             let n = m.arg(h, c, 0);
             let cls = objc::class_name(h, m.this);
-            new_data(h, &cls, &vec![0; n as usize])
+            auto_data(h, &cls, &vec![0; n as usize])
         },
         ("NSData", true, "dataWithBytes:length:") => |h, c, m| {
             let (p, n) = (m.arg(h, c, 0), m.arg(h, c, 1));
             let b = unsafe { std::slice::from_raw_parts(h.at(p), n as usize) }.to_vec();
             let cls = objc::class_name(h, m.this);
-            new_data(h, &cls, &b)
+            auto_data(h, &cls, &b)
         },
         ("NSData", true, "dataWithBytesNoCopy:length:" | "dataWithBytesNoCopy:length:freeWhenDone:") => |h, c, m| {
             // Uses the caller's bytes as they are.
             let (ptr, len) = (m.arg(h, c, 0), m.arg(h, c, 1));
             let cls = objc::class_name(h, m.this);
-            crate::uikit::new_obj(h, &cls, Obj::Data { ptr, len })
+            let o = crate::uikit::new_obj(h, &cls, Obj::Data { ptr, len, owned: false });
+            objc::track(h, o);
+            objc::autoreleased(h, o)
         },
         ("NSData", false, "initWithBytes:length:") => |h, c, m| {
             let (p, n) = (m.arg(h, c, 0), m.arg(h, c, 1));
@@ -323,7 +335,8 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
         },
         ("NSData", false, "initWithBytesNoCopy:length:" | "initWithBytesNoCopy:length:freeWhenDone:") => |h, c, m| {
             let (ptr, len) = (m.arg(h, c, 0), m.arg(h, c, 1));
-            h.objc.objs.insert(m.this, Obj::Data { ptr, len });
+            h.objc.objs.insert(m.this, Obj::Data { ptr, len, owned: false });
+            objc::track(h, m.this);
             m.this
         },
         ("NSData", false, "initWithLength:") => |h, c, m| {
@@ -451,7 +464,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             let mut buf = vec![0u8; want.min(left) as usize];
             let n = h.fs.read(fd, &mut buf, None).unwrap_or(0);
             buf.truncate(n);
-            new_data(h, "NSData", &buf)
+            auto_data(h, "NSData", &buf)
         },
         ("NSFileHandle", false, "writeData:") => |h, c, m| {
             if let Some(fd) = handle_fd(h, m.this) {
@@ -538,15 +551,23 @@ fn handle_fd(h: &Host, o: u32) -> Option<u32> {
 }
 
 /// -init... on an allocated NSData: store the bytes, return self.
+#[track_caller]
 fn init_data(h: &mut Host, o: u32, b: &[u8]) -> u32 {
     replace_data(h, o, b);
+    objc::track(h, o);
     o
 }
 
+#[track_caller]
 fn replace_data(h: &mut Host, o: u32, d: &[u8]) {
     let ptr = crate::os::alloc_zeroed(h, d.len().max(1) as u32);
     unsafe { std::ptr::copy_nonoverlapping(d.as_ptr(), h.at(ptr), d.len()) };
-    h.objc.objs.insert(o, Obj::Data { ptr, len: d.len() as u32 });
+    // The old bytes (appendData:) go back to the heap if they were ours.
+    if let Some(Obj::Data { ptr: old, owned: true, .. }) = h.objc.objs.insert(o, Obj::Data { ptr, len: d.len() as u32, owned: true }) {
+        let mut heap = std::mem::replace(&mut h.heap, crate::os::Heap::new(0, 0));
+        heap.free(h, old);
+        h.heap = heap;
+    }
 }
 
 /// NSSearchPathForDirectoriesInDomains(directory, domainMask, expandTilde).

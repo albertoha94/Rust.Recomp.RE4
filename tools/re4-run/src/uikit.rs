@@ -164,6 +164,7 @@ pub(crate) fn singleton(h: &mut Host, class: &'static str) -> u32 {
     o
 }
 
+#[track_caller]
 pub(crate) fn new_obj(h: &mut Host, class: &str, state: Obj) -> u32 {
     let cls = objc::native_class(h, class);
     let o = objc::alloc_instance(h, cls);
@@ -386,6 +387,8 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         // Fired one-shot and invalidated timers are gone for good (else the
         // list grows by 20 a second and every pass of this loop walks it).
         h.ui.timers.retain(|t| t.valid);
+        // End of a pass: what was autoreleased in it is released (UIKit's pool).
+        objc::drain(h);
         // Wake for the movie's next frame too (30 fps, the game steps at 21).
         if let Some(t) = h.ui.movie.as_ref().and_then(|m| m.next_at()) {
             next = next.min(t);
@@ -615,12 +618,20 @@ fn movie_frame(h: &mut Host) {
     after_present(h);
 }
 
+thread_local! {
+    /// RE4_HEAP=N: heap report every N presented frames (default 600).
+    static HEAP_EVERY: u64 = std::env::var("RE4_HEAP").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(600);
+}
+
 /// After a presented frame: count it, save a screenshot, stop at --frames.
 fn after_present(h: &mut Host) {
     let frames = h.gfx.as_ref().map_or(0, |g| g.frames);
     crate::coverage_frame(frames);
     crate::achievements::frame(frames);
     watch_frame(h, frames);
+    if frames % HEAP_EVERY.with(|e| *e) == 0 {
+        h.heap.report(frames);
+    }
     if h.ui.shots.contains(&frames) {
         if let Some(base) = h.ui.screenshot.clone() {
             let stem = base.file_stem().map_or("shot".into(), |s| s.to_string_lossy().into_owned());
@@ -1135,7 +1146,11 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             0
         },
         // ---- NSDate (seconds since 2001-01-01)
-        ("NSDate", true, "date") => |h, _, _| new_obj(h, "NSDate", Obj::Date(reference_now())),
+        ("NSDate", true, "date") => |h, _, _| {
+            let o = new_obj(h, "NSDate", Obj::Date(reference_now()));
+            objc::track(h, o);
+            objc::autoreleased(h, o)
+        },
         ("NSDate", true, "timeIntervalSinceReferenceDate") => |_, c, _| ret_dbl(c, reference_now()),
         ("NSDate", false, "timeIntervalSinceReferenceDate") => |h, c, m| {
             let t = match h.objc.objs.get(&m.this) {

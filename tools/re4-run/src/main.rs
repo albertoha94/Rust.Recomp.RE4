@@ -867,7 +867,13 @@ fn main() {
             println!("in-between frames (--fps): {}", g.extra_frames);
         }
     }
-    println!("heap: {} KB in use", (h.heap.used() + 1023) / 1024);
+    println!(
+        "heap: {} KB in use, top {} KB; {} objects freed ({} KB)",
+        (h.heap.used() + 1023) / 1024,
+        (h.heap.top() - HEAP_START) / 1024,
+        h.objc.freed.0,
+        h.objc.freed.1 / 1024
+    );
     achievements::finish();
     coverage_write();
     // Repeated last, so the reason the run ended is never scrolled away.

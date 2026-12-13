@@ -12,11 +12,45 @@ pub struct Heap {
     end: u32,
     free: Vec<Vec<u32>>,
     used: u64,
+    /// Who asks for the next block (RE4_HEAP report).
+    pub tag: Tag,
+    /// RE4_HEAP: every live block's (class, owner).
+    live: Option<std::collections::HashMap<u32, (u32, Tag)>>,
+    last: std::collections::HashMap<Tag, u64>,
+}
+
+/// Owner of a heap block: a guest return address or a host source line.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Tag {
+    Guest(u32),
+    Host(&'static std::panic::Location<'static>),
 }
 
 impl Heap {
     pub fn new(start: u32, end: u32) -> Heap {
-        Heap { next: start, end, free: vec![Vec::new(); 32], used: 0 }
+        let live = (start != end && std::env::var("RE4_HEAP").is_ok()).then(Default::default);
+        Heap { next: start, end, free: vec![Vec::new(); 32], used: 0, tag: Tag::Guest(0), live, last: Default::default() }
+    }
+    /// RE4_HEAP: one line with use and top, then the owners whose live bytes
+    /// changed most since the last report.
+    pub fn report(&mut self, frame: u64) {
+        let Some(live) = &self.live else { return };
+        println!("heap @{frame}: used {} KB, top {} KB, {} blocks", self.used / 1024, (self.next - crate::HEAP_START) / 1024, live.len());
+        let mut now: std::collections::HashMap<Tag, u64> = Default::default();
+        for &(k, t) in live.values() {
+            *now.entry(t).or_default() += 1 << k;
+        }
+        let tags: std::collections::HashSet<Tag> = now.keys().chain(self.last.keys()).copied().collect();
+        let delta = |t: &Tag| *now.get(t).unwrap_or(&0) as i64 - *self.last.get(t).unwrap_or(&0) as i64;
+        let mut d: Vec<(i64, Tag)> = tags.iter().map(|t| (delta(t), *t)).filter(|x| x.0 != 0).collect();
+        d.sort_by_key(|x| -x.0.abs());
+        for (n, t) in d.iter().take(8) {
+            match t {
+                Tag::Guest(a) => println!("  {n:+} B  guest lr 0x{a:x}"),
+                Tag::Host(l) => println!("  {n:+} B  host {}:{}", l.file(), l.line()),
+            }
+        }
+        self.last = now;
     }
     pub fn used(&self) -> u64 {
         self.used
@@ -43,6 +77,9 @@ impl Heap {
         h.wr32(p, k);
         h.wr32(p + 4, size);
         self.used += 1 << k;
+        if let Some(l) = &mut self.live {
+            l.insert(p, (k, self.tag));
+        }
         p + 8
     }
     pub fn free(&mut self, h: &Host, a: u32) {
@@ -51,6 +88,9 @@ impl Heap {
         }
         let k = h.rd32(a - 8);
         self.used -= 1 << k;
+        if let Some(l) = &mut self.live {
+            l.remove(&(a - 8));
+        }
         self.free[k as usize].push(a - 8);
     }
     pub fn size(&self, h: &Host, a: u32) -> u32 {
@@ -59,8 +99,10 @@ impl Heap {
 }
 
 /// Zeroed guest heap block of `size` bytes (calloc).
+#[track_caller]
 pub fn alloc_zeroed(h: &mut Host, size: u32) -> u32 {
     let mut heap = std::mem::replace(&mut h.heap, Heap::new(0, 0));
+    heap.tag = Tag::Host(std::panic::Location::caller());
     let p = heap.alloc(h, size);
     h.heap = heap;
     unsafe { std::ptr::write_bytes(h.at(p), 0, size as usize) };
@@ -262,6 +304,7 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
         // heap
         "malloc" | "_Znwm" | "_Znam" => {
             let mut heap = std::mem::replace(&mut h.heap, Heap::new(0, 0));
+            heap.tag = Tag::Guest(c.r[14]);
             let p = heap.alloc(h, a0);
             h.heap = heap;
             p
@@ -269,6 +312,7 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
         "calloc" => {
             let n = a0.saturating_mul(a1);
             let mut heap = std::mem::replace(&mut h.heap, Heap::new(0, 0));
+            heap.tag = Tag::Guest(c.r[14]);
             let p = heap.alloc(h, n);
             h.heap = heap;
             unsafe { std::ptr::write_bytes(h.at(p), 0, n as usize) };
@@ -282,6 +326,7 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
         }
         "realloc" => {
             let mut heap = std::mem::replace(&mut h.heap, Heap::new(0, 0));
+            heap.tag = Tag::Guest(c.r[14]);
             let p = if a0 == 0 {
                 heap.alloc(h, a1)
             } else {
@@ -412,8 +457,12 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
         "__tolower" => if (b'A' as u32..=b'Z' as u32).contains(&a0) { a0 + 32 } else { a0 },
         "__toupper" => if (b'a' as u32..=b'z' as u32).contains(&a0) { a0 - 32 } else { a0 },
         "getuid" | "geteuid" => 501,
-        "CFRelease" => 0,
-        "CFRetain" => a0,
+        // Toll-free bridged: only the objects objc.rs counts are affected.
+        "CFRelease" => {
+            crate::objc::release_obj(h, a0);
+            0
+        }
+        "CFRetain" => crate::objc::retain_obj(h, a0),
         "atoi" => {
             let s = h.cstr(a0);
             let t = s.trim_start();

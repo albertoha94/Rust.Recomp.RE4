@@ -493,7 +493,7 @@ fn new_player(h: &mut Host, this: u32, data: Vec<u8>) -> u32 {
 
 fn data_of(h: &Host, o: u32) -> Vec<u8> {
     match h.objc.objs.get(&o) {
-        Some(Obj::Data { ptr, len }) => unsafe { std::slice::from_raw_parts(h.at(*ptr), *len as usize) }.to_vec(),
+        Some(Obj::Data { ptr, len, .. }) => unsafe { std::slice::from_raw_parts(h.at(*ptr), *len as usize) }.to_vec(),
         _ => Vec::new(),
     }
 }
