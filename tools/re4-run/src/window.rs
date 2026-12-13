@@ -81,6 +81,11 @@ pub struct Window {
     windowed_rect: Option<(i32, i32, u32, u32)>,
     /// Event polls so far (RE4_PLUG_PAD counts them).
     polls: u64,
+    /// Keys and clicks Steam makes from a Valve controller that is also open
+    /// as a gamepad (Steam Deck desktop): dropped (steam_kbm.rs).
+    steam_kbm: crate::steam_kbm::SteamKbm,
+    /// When the window opened (steam_kbm's clock).
+    opened: std::time::Instant,
 }
 
 impl Window {
@@ -124,7 +129,7 @@ impl Window {
         let window = builder.build().map_err(|e| e.to_string())?;
         let events = sdl.event_pump().map_err(|e| e.to_string())?;
         let controllers = if child { None } else { sdl.gamepad().ok() };
-        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, windowed_rect: None, relative: false, cursor: true, polls: 0 };
+        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), opened: std::time::Instant::now() };
         if !child && !WINDOWED.get().copied().unwrap_or(false) {
             w.toggle_fullscreen();
         }
@@ -198,14 +203,49 @@ impl Window {
             }
             out.push(e);
         };
-        for e in self.events.poll_iter() {
+        // All of this pass's events first, then what the Valve controller's
+        // keyboard / mouse devices sent up to now (it reached them before
+        // the window got it), so a key from the controller can be matched.
+        let events: Vec<Event> = self.events.poll_iter().collect();
+        let valve: Vec<u32> = self.pads.iter().filter(|p| p.1.connected() && p.1.vendor_id() == Some(crate::steam_kbm::VALVE)).map(|p| p.0).collect();
+        let now = self.opened.elapsed().as_secs_f64();
+        let steam = &mut self.steam_kbm;
+        steam.update(!valve.is_empty(), now);
+        // The Valve controller's presses first (a key Steam made from one may
+        // come before it in this pass).
+        for e in &events {
+            match e {
+                Event::GamepadButtonDown { which, button, .. } if valve.contains(&which.raw()) => {
+                    crate::steam_kbm::trace(|| format!("{now:.3} controller {}: {button:?}", which.raw()));
+                    steam.pad_button(*button as i32, true, now);
+                }
+                Event::GamepadButtonUp { which, button, .. } if valve.contains(&which.raw()) => steam.pad_button(*button as i32, false, now),
+                Event::GamepadTouchpadDown { which, touchpad, finger, .. } if valve.contains(&which.raw()) => steam.pad_touch(*touchpad, *finger, Some(true), now),
+                Event::GamepadTouchpadMotion { which, touchpad, finger, .. } if valve.contains(&which.raw()) => steam.pad_touch(*touchpad, *finger, None, now),
+                Event::GamepadTouchpadUp { which, touchpad, finger, .. } if valve.contains(&which.raw()) => steam.pad_touch(*touchpad, *finger, Some(false), now),
+                Event::GamepadAxisMotion { which, axis, value, .. } if valve.contains(&which.raw()) => {
+                    steam.pad_axis(Axis::from(*axis) as usize, *value, now);
+                }
+                _ => {}
+            }
+            crate::steam_kbm::trace_event(e, now);
+        }
+        for e in events {
             match e {
                 Event::Quit { .. } => self.quit = true,
+                Event::MouseButtonDown { mouse_btn: MouseButton::Left, .. } if steam.button(0, true) => {}
+                Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } if steam.button(0, false) => {}
+                Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } if steam.button(1, true) => {}
+                Event::MouseButtonUp { mouse_btn: MouseButton::Right, .. } if steam.button(1, false) => {}
+                Event::MouseWheel { y, .. } if y != 0.0 && steam.wheel() => {}
                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(0, x, y)),
                 Event::MouseMotion { mousestate, x, y, xrel, yrel, .. } => {
                     out.push(Input::MouseDelta(xrel, yrel));
                     if !self.relative {
-                        out.push(if mousestate.left() { Input::Mouse(1, x, y) } else { Input::Hover(x, y) });
+                        // A left button the controller holds (its press was
+                        // dropped) doesn't make the moves drags.
+                        let drag = mousestate.left() && !steam.left_held();
+                        out.push(if drag { Input::Mouse(1, x, y) } else { Input::Hover(x, y) });
                     }
                 }
                 Event::MouseButtonUp { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(3, x, y)),
@@ -227,6 +267,8 @@ impl Window {
                     }
                 }
                 Event::KeyUp { scancode: Some(k), .. } if self.alt_enter == Some(k) => self.alt_enter = None,
+                Event::KeyDown { scancode: Some(k), repeat: false, .. } if steam.key(k, true) => {}
+                Event::KeyUp { scancode: Some(k), .. } if steam.key(k, false) => {}
                 Event::KeyDown { scancode: Some(k), repeat: false, keymod, .. } => {
                     out.push(Input::Key(k, true, keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)))
                 }

@@ -49,6 +49,7 @@ mod net;
 mod os;
 mod player;
 mod shortcut;
+mod steam_kbm;
 mod touch;
 mod uikit;
 mod watchdog;

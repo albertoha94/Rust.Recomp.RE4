@@ -973,3 +973,43 @@ after ~6 h with `os.rs: guest heap full` from `CT_File::Read` 0x25cd4 <- `CMN_No
   - `cargo test --release -p re4-run`: 39 passed.
 - **Not checked:** a real 6 h run, Mac / Deck (same code), and the long title idle with movies past 5 loops.
 - RE:VS (`revs-run`) and RE:D (`red-run`) have the same never-free objc shim.
+
+## 2026-12-12: Steam Deck desktop: "Control scheme changed." on every press
+
+Playtest of a9132a8 on the Deck in Desktop Mode, built-in controls only: every press showed "Control scheme
+changed." (86 lines alternating `control scheme: Controller` / `Keyboard` in the log).
+
+- **Cause (seen with `RE4_KBM_TRACE=1` and real presses, `kbm-check.log`):** with Steam running on the desktop,
+  the Deck controller's desktop layout turns its controls into keys and clicks (seen: A -> Return, B -> Esc, D-pad
+  and left stick -> arrows, R1 -> LAlt, View -> Tab, left trackpad -> wheel and middle click, clicks with no
+  button, likely the triggers), while SDL also opens the controller as a gamepad (`Steam Deck Controller`, 28de:1205). Each press
+  reached input.rs as a button (`notice::used(Controller)`) and as a key / click (`notice::used(Keyboard)`) and
+  could act twice (B and Esc both go back).
+- Steam injects them through the compositor: they come from "Virtual core keyboard (seat0)" / "Virtual core
+  pointer (seat0)" (XWayland) or the seat (Wayland), like a real keyboard, and **not** through the controller's
+  own keyboard / mouse devices (event4 / event9 sent nothing). So neither the device name nor `which` can tell
+  them apart, and a USB keyboard can't be read directly (only Valve devices have the uaccess ACL).
+- On the Deck the sticks are touch buttons too: SDL's `Misc3` is a thumb on the left stick (`misc4` the right),
+  held as long as the thumb rests there; the trackpads send SDL touchpad events (touch / move / let go), their
+  clicks are buttons (`Touchpad`, `Misc2`).
+- **Fix (Linux only, new `steam_kbm.rs`; window.rs looks at the controller's events of each pass first):** while
+  a Valve controller (vendor 28de) is open as a gamepad, a key press, mouse button press or wheel step is dropped
+  (and later the release of a dropped press) while the controller is **in use**: a button held (the stick touch
+  included), a finger on a trackpad, a stick a fifth of the way off centre or a trigger a tenth, or any of these
+  changed in the last 0.25 s. If a Valve keyboard / mouse device ever does send keys (firmware "lizard" mode,
+  other Steam set-ups), those are matched one to one instead. Mouse moves always pass (the right trackpad as
+  mouse still moves the pointer, never as a drag while a dropped click is held). No Valve controller open
+  (Steam holding it): nothing is dropped, the keys and clicks are then the only way to play. A real keyboard /
+  mouse passes when the controller is not in use; while it is (e.g. a thumb resting on a stick), its presses are
+  dropped too: the trade-off for not being able to tell them apart. Windows and macOS: unchanged.
+- **New switch `RE4_KBM_TRACE=1`:** prints each key / click with the device SDL names, each Valve controller
+  button, trackpad touch / let go and stick / trigger off centre / centred, and each Valve keyboard / mouse
+  device event, with times. The first dropped event is logged once.
+- Touchscreen taps arrive as mouse clicks from "Virtual core touch" (SDL's touch mouse) and still switch to the
+  keyboard scheme when the controller is not in use (as before; not part of this fix).
+- **Checked:** `cargo test --release -p re4-run` 43 passed on Windows and on the Deck (distrobox); Windows hidden,
+  muted Basic Training run (F1 / Esc / View / B on the controls picture, Esc to Options) gives the same log and
+  final screenshot as before; first Deck run with the user's presses (time match only): A / B / D-pad dropped,
+  left stick arrows and left trackpad wheel / clicks still flipped the scheme (now covered by the in-use state).
+- **Not checked yet:** the second Deck run with real presses (`~/claude-tests/re4/kbm-check.sh`), a USB keyboard on
+  the Deck, a Steam Controller on a Linux PC, Windows on a Deck (Steam's desktop layout there; left as is).
