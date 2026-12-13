@@ -866,14 +866,14 @@ impl Gfx {
             if std::mem::take(&mut self.capture_next) {
                 self.captured = Some(self.read_back_buffer(ww, wh));
             }
-            self.window.swap_window();
+            self.swap();
             self.extra_frames += 1;
             return;
         }
         if std::mem::take(&mut self.capture_next) {
             self.captured = Some(self.read_back_buffer(ww, wh));
         }
-        self.window.swap_window();
+        self.swap();
         self.frames += 1;
     }
 }
@@ -973,8 +973,31 @@ impl Gfx {
         if std::mem::take(&mut self.capture_next) {
             self.captured = Some(self.read_back_buffer(ww, wh));
         }
-        self.window.swap_window();
+        self.swap();
         self.frames += 1;
+    }
+
+    /// Shows the drawn frame (SDL_GL_SwapWindow) with framebuffer 0, the
+    /// window's, bound: on macOS (Apple's OpenGL on Metal, the view's layer)
+    /// a swap made while another framebuffer is bound never reaches the
+    /// window: it stayed black for the whole run (the game's own framebuffer
+    /// is bound again before the swap). The game's binding is put back.
+    /// Windows / Linux: the swap as before.
+    fn swap(&mut self) {
+        #[cfg(target_os = "macos")]
+        unsafe {
+            let mut fb = 0;
+            {
+                let _g = self.gl();
+                gl21::GetIntegerv(gl21::FRAMEBUFFER_BINDING_EXT, &mut fb);
+                gl21::BindFramebufferEXT(gl21::FRAMEBUFFER_EXT, 0);
+            }
+            self.window.swap_window();
+            let _g = self.gl();
+            gl21::BindFramebufferEXT(gl21::FRAMEBUFFER_EXT, fb as u32);
+        }
+        #[cfg(not(target_os = "macos"))]
+        self.window.swap_window();
     }
 
     /// Saves what the window shows now as a 24-bit BMP (for checking a run).

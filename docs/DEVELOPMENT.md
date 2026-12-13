@@ -1081,3 +1081,31 @@ On a Steam Deck the actions bar, the header icon and the F1 / View picture showe
   same icon, bar and picture.
 - **Not checked:** Steam's virtual pad path (the Deck run got the controller itself through SDL's HIDAPI), Game
   Mode, and how the new right-hand rows look to the user (the layout change past the mock).
+
+## 2026-12-13: macOS: the window showed only black (found: framebuffer bound at the swap)
+
+The user's Mac playtest of the combined build (M1, macOS 15.4.1, "OpenGL 2.1 Metal - 89.4", render scale 3): black
+from the start, in full screen and in a window, after Option+Return, the green button and resizes; sound played and
+clicks reached the game. The earlier rounds saw nothing wrong because every check (screenshots included) reads the
+GL back buffer, which held the game's picture all along.
+
+- **How it was found without screen recording.** On macOS 15 a GL view's picture reaches the screen through its
+  layer: `_NSOpenGLViewBackingLayer`, contents an `NSCGLSurface` whose GL surface sits in a hidden 0 x 0 window of
+  ours, and each swap hands an IOSurface to the layer's image queue (`NSCGLSurface._surface`,
+  `_surfacesToImageQueueBufferIDs`). A plain SDL GL loop (red clear, swap) in the same visible session: two 1920 x 1280
+  IOSurfaces, red. The game: `_surface` nil, the map empty, for the whole run: the layer never got a frame. The same
+  plain loop with a framebuffer object bound at the swap: empty too. That is the game's case: `Gfx::present` draws
+  the picture into framebuffer 0, then puts the game's own framebuffer binding back, then swaps.
+- **Fix (`gfx.rs` `Gfx::swap`):** on macOS the swap binds framebuffer 0 first and puts the game's binding back after
+  it; all three swaps (frame, in-between frame, movie frame) go through it. Windows / Linux: the swap as before
+  (cfg-gated).
+- **Checked on the Mac (visible window, muted, test hooks since removed):** after the fix the layer's IOSurfaces
+  hold the game (title screen, mean 73.8 like the back buffer, 3 buffers); one saved as a picture is the title screen
+  as drawn. Windows: build, `cargo test --release -p re4-run` (43 passed), a hidden run's title screen unchanged.
+- Likely why the 8bb85da playtest showed a picture until it left full screen (not checked): a window covering the
+  screen may be shown without the layer path. The 2026-12-12 "not reproduced" black after full screen is this bug.
+- **Not checked:** full screen on the Mac after the fix (the Mac's screen was locked: macOS doesn't change full
+  screen then). `~/claude-tests/re4/verify-black.command` runs a test build with the probes (`re4-run-probe`; muted, scratch
+  home, ends by itself after ~75 s): full
+  screen at the start, a window at frame 500, full screen at 900; the log `logs/verify-black.log` lists the layer's
+  surfaces every 100 frames.
