@@ -936,6 +936,52 @@ on the keyboard as everywhere else ("Esc or B goes back").
   closes, B with it closed leaves gameplay as is, View / View and F1 / F1 toggle. Screenshots at each step.
 - Not checked: a real Switch pad (scripted input stands for the printed B), Esc / B in menus (code unchanged).
 
+## 2026-12-12: macOS: frozen under the green button's menu, black picture after full screen
+
+Two bugs from the user's Mac playtest (M1, macOS 15.4.1).
+
+- **Frozen while the pointer rests on the green button.** macOS 15 opens its full screen / tiling menu there; the
+  `sample` showed the main thread inside `SDL_PumpEvents` -> `__NSFireDelayedPerform` ->
+  `-[_NSThemeZoomWidgetCell showMenu:]` -> `NSThemeWidgetZoomMenuRemoteView _showMenu:` -> `nextEventMatchingMask`:
+  a loop of AppKit's own, in `NSEventTrackingRunLoopMode`, that returns only when the menu closes. The game made no
+  step and drew nothing until then. Window resizes and the menu bar's menus block the same way. No public switch
+  turns the hover menu off (only removing the green button's full screen, which the user uses).
+- **Fix (new `modal.rs`, `uikit::run_loop` split into `pass`):** on macOS the run loop pumps the window system's
+  events itself (`SDL_PumpEvents` plus SDL's poll sentinel, so the window's own poll takes the events without
+  pumping again), outside any borrow of the window. A `CFRunLoopTimer` in the common modes (which those AppKit
+  loops run) fires every 1/120 s; while one pump has lasted over 40 ms it runs a run-loop `pass` with no input
+  (audio, game steps, in-between frames, present), so the game goes on and keeps drawing under the menu. Logged
+  once: "window: the system held the event pump ...". Windows / Linux: unchanged (the window's poll pumps).
+- **Checked (visible window on the Mac, test hooks since removed):** the pointer put on the green button (cursor
+  warp plus a posted mouse-moved event) opened the menu: the pump stayed in `NSEventTrackingRunLoopMode` for 190 s
+  and the timer ran passes all along: frames 450-800 were drawn and saved during it (title screen animating, "Press
+  any key" blinking). In full screen the same, and leaving full screen from inside the menu worked.
+  Normal runs: same speed as before (903 steps in 45.8 s, 94 %).
+- **Black picture after leaving full screen: not reproduced.** On the Mac, full screen from a window and from the
+  borderless "full screen", out by the green button, by `toggleFullScreen:` sent while the green button's menu was
+  open (the playtest's samples: the menu at 22:44:24, the black window at 22:45:20), with and without the fix
+  above: SDL's state, the window's size / pixel size, the GL context's view, the `_NSOpenGLViewBackingLayer`'s
+  `NSCGLSurface` (same id as the context's CGL surface, attached) and the window server's list (our window on
+  screen, nothing of ours over it) were right every time, and the read-back frames were the game. The screen
+  itself can't be captured over ssh (no screen-recording permission; asking would prompt), so whether the
+  picture was black in those runs is not known.
+- What was wrong, found on the way: our full screen on macOS was the borderless screen-sized window made for
+  Windows. It stays under the menu bar, the green button / Window menu / Globe+F took it into a system full
+  screen of its own, and Option+Return afterwards (or from the start, then the green button) made SDL
+  "maximize" the window (1440 x 773 under the menu bar instead of the 960 x 640 window): two full screen states
+  that disagreed. **Fix (`window.rs` `toggle_fullscreen`):** on macOS full screen is now SDL's
+  (`SDL_SetWindowFullscreen`), the system's own (a Space; menu bar and Dock hidden), the same one as the green
+  button: the game starts in it, Option+Return toggles it, the green button and Option+Return undo each other.
+  Checked on the Mac: start in full screen (1440 x 900, 2880 x 1800 pixels), Option+Return -> the 960 x 640
+  window, Option+Return -> full screen, green button -> window, Option+Return -> full screen; all with
+  Enter/LeaveFullscreen events. Windows / Linux: unchanged.
+- Each full screen change is now logged ("window: full screen, 1440 x 900 (2880 x 1800 pixels)" / "window:
+  windowed, ..."), so a log from the next playtest shows what the window did.
+- **Next:** the user checks on the Mac: green button menu (game keeps running), full screen in / out by green
+  button, Option+Return, Window menu, Globe+F, and says whether the black picture is gone. If it comes back, the
+  log lines above plus a `sample` while black. Also open: a game window that is resized by dragging keeps running
+  now on macOS too (same timer), not tried by hand.
+
 ## 2026-12-12: "guest heap full" after ~6 h on the title screen
 
 Found in the Mac and Steam Deck playtests (build 8bb85da): left on the title / attract screen, the game aborted

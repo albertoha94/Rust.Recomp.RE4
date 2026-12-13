@@ -277,6 +277,11 @@ impl Window {
                 }
                 Event::Window { win_event: WindowEvent::FocusGained, .. } => out.push(Input::Focus(true)),
                 Event::Window { win_event: WindowEvent::FocusLost, .. } => out.push(Input::Focus(false)),
+                Event::Window { win_event: e @ (WindowEvent::EnterFullscreen | WindowEvent::LeaveFullscreen), .. } => {
+                    let ((w, h), (pw, ph)) = (self.window.size(), self.window.size_in_pixels());
+                    let what = if matches!(e, WindowEvent::EnterFullscreen) { "full screen" } else { "windowed" };
+                    println!("window: {what}, {w} x {h} ({pw} x {ph} pixels)");
+                }
                 Event::GamepadAdded { which, .. } => added.push(which),
                 Event::GamepadRemoved { which, .. } if pad_ids.contains(&which.raw()) => {
                     if let Some(i) = self.pads.iter().position(|p| p.0 == which.raw()) {
@@ -389,7 +394,23 @@ impl Window {
     /// screen recorders (Game Bar, Snipping Tool, OBS's display capture) got
     /// about one frame a second (checked: 40 screen grabs in 6 s were all the
     /// same picture during the Capcom logo's fade).
+    #[cfg_attr(target_os = "macos", allow(unreachable_code))]
     pub fn toggle_fullscreen(&mut self) {
+        // macOS: the system's own full screen instead (a Space of its own,
+        // menu bar and Dock hidden), the one the green button and the Window
+        // menu use, so the three share one state: Option+Return undoes the
+        // green button and the other way round. The borderless window stayed
+        // under the menu bar, and after the green button took it to full
+        // screen and back, Option+Return made a "maximized" window instead of
+        // the one before.
+        #[cfg(target_os = "macos")]
+        {
+            let on = self.window.fullscreen_state() != sdl3::video::FullscreenType::Off;
+            if let Err(e) = self.window.set_fullscreen(!on) {
+                println!("window: full screen switch failed: {e}");
+            }
+            return;
+        }
         if let Some((x, y, w, h)) = self.windowed_rect.take() {
             self.window.set_bordered(true);
             let _ = self.window.set_size(w, h);

@@ -277,13 +277,50 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
     }
     let mut idle_since = None;
     while c.halt == 0 && !h.ui.stop {
+        // The window system's events. While it runs a loop of its own in
+        // there (macOS: the green button's menu, a window resize, the menu
+        // bar), the game goes on from inside it: passes with no new input.
+        if h.gfx.is_some() {
+            let (hp, cp) = (h as *mut Host, c as *mut Cpu);
+            crate::modal::pump_events(&mut || {
+                // SAFETY: run_loop uses neither while the events are pumped.
+                let (h, c) = unsafe { (&mut *hp, &mut *cp) };
+                if c.halt == 0 && !h.ui.stop && !h.gfx.as_ref().is_some_and(|g| g.window.quit) {
+                    pass(h, c, false);
+                }
+            });
+        }
+        let Some((now, next, fired)) = pass(h, c, true) else { break };
+        if !fired {
+            // Nothing to do for 10 seconds with no timer: the game is waiting
+            // for something this runner doesn't do yet.
+            let since = *idle_since.get_or_insert(now);
+            if h.ui.timers.iter().all(|t| !t.valid) && now - since > 10.0 {
+                h.ui.log.push("run loop: no timers for 10 s, stopping".into());
+                break;
+            }
+            let wait = (next - h.ui.now()).clamp(0.0, 0.05);
+            std::thread::sleep(std::time::Duration::from_secs_f64(wait));
+        } else {
+            idle_since = None;
+        }
+    }
+    speed_summary(h);
+}
+
+/// One pass of the run loop: input, the movie, the timers that are due.
+/// Returns when it started, when the next thing is due and whether anything
+/// ran; None: stop. `poll`: read the window's input (false: a pass from inside
+/// the window system's own loop, which has none for the game).
+fn pass(h: &mut Host, c: &mut Cpu, poll: bool) -> Option<(f64, f64, bool)> {
+    {
         crate::audio::pump(h, c);
         let mut events = Vec::new();
-        if let Some(g) = h.gfx.as_mut() {
+        if let Some(g) = h.gfx.as_mut().filter(|_| poll) {
             events = g.window.poll_events();
             if g.window.quit {
                 h.ui.log.push("window closed".into());
-                break;
+                return None;
             }
         }
         if let Some(g) = h.gfx.as_ref() {
@@ -311,7 +348,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
             post(h, c, "MPMoviePlayerPlaybackDidFinishNotification", p);
         }
         if c.halt != 0 {
-            break;
+            return None;
         }
         let now = h.ui.now();
         let mut next = now + 0.25;
@@ -393,21 +430,8 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         if let Some(t) = h.ui.movie.as_ref().and_then(|m| m.next_at()) {
             next = next.min(t);
         }
-        if !fired {
-            // Nothing to do for 10 seconds with no timer: the game is waiting
-            // for something this runner doesn't do yet.
-            let since = *idle_since.get_or_insert(now);
-            if h.ui.timers.iter().all(|t| !t.valid) && now - since > 10.0 {
-                h.ui.log.push("run loop: no timers for 10 s, stopping".into());
-                break;
-            }
-            let wait = (next - h.ui.now()).clamp(0.0, 0.05);
-            std::thread::sleep(std::time::Duration::from_secs_f64(wait));
-        } else {
-            idle_since = None;
-        }
+        Some((now, next, fired))
     }
-    speed_summary(h);
 }
 
 /// End-of-run line on the game's speed: how much of real time the 20 steps a

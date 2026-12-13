@@ -43,6 +43,7 @@ mod interp;
 mod laser;
 mod lyt;
 mod mcts;
+mod modal;
 mod movie;
 mod textures;
 mod net;
