@@ -1197,3 +1197,14 @@ The user's PowerA "Xbox Series X Controller PAC-MAN Wireless" (USB 20d6:4036, on
   `open ~/claude-tests/re4/usb-pad-check.command` on the Mac (visible, muted, scratch home; prints `pad:` lines per
   press). No macOS release package exists yet; when one is made it must carry `libusb-1.0.dylib` and
   `COPYING.libusb` next to `re4-run`.
+
+## 2026-12-14: release 1.0.0
+
+- Crates (`tools/*/Cargo.toml`, `Cargo.lock`) 0.2.1 -> 1.0.0 (the user named this release 1.0).
+- `tools/release/notes/v1.0.0.md`: what changed since 0.2.1 (3dc08ca..c064652), for players: RecompLauncher
+  settings and achievements, `--volume`, `--laser` colours, Steam Deck controls picture and Steam's desktop keys
+  ignored, macOS (built from source: full screen, black window fix, wired Xbox-style pads), Esc / B close the
+  controls picture, the title-screen memory fix. Pictures: the four laser colours (Windows, chapter 1) and the
+  Steam Deck controls picture, uploaded to GitHub by the user.
+- README: macOS (Apple Silicon) and Steam Deck listed as running (built from source); feature rows for the Deck's
+  controls picture and macOS full screen. The release zip is still Windows only.

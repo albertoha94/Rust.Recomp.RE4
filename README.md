@@ -12,7 +12,9 @@ Rust, on the toolchain of the [Resident Evil: Mercenaries VS. recomp](https://gi
 | System | Status |
 |---|---|
 | Windows | ✅ Runs |
-| Linux / macOS | ⚠️ Not tested |
+| macOS (Apple Silicon) | ✅ Runs, built from source (`tools/build-unix.sh`) |
+| Steam Deck (SteamOS, Desktop Mode) | ✅ Runs, built from source (`tools/build-unix.sh`) |
+| Other Linux | ⚠️ Not tested |
 
 **This repository contains no part of the game.** You need your own `.ipa`: see "Playing it" below.
 
@@ -43,6 +45,7 @@ it yet, please report what you find.
 | Saves kept across restarts (`--import-save=<folder>` brings a touchHLE / device save over) | ✅ Tested |
 | 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it | ⚠️ Checked on test saves, not yet earned in play |
 | Full screen by default; **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested |
+| macOS: the system's own full screen (green button, or **Option+Return**); the game keeps running while the green button's menu is open | ✅ Tested |
 | 60 fps (camera, models and animation blended between the game's steps); `--fps=60/40/20` | ✅ Tested |
 | Sharper picture: renders several times the game's 480 x 320, picked from your screen (1080p: 4x); `--scale=1..8` | ✅ Tested |
 | **AI-upscaled graphics by default:** setup upscales every image of the game 4x on your own PC (stages, characters, items, menus, HUD) with Real-ESRGAN (bundled). The launcher's **Graphics** setting (or `--textures=original`) shows the game's own images instead | ✅ Tested |
@@ -64,6 +67,7 @@ it yet, please report what you find.
 | Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
 | PS5 controller: its own button labels, scheme icon and controls picture; L1 knife, R2 slash, R1 Ashley, Square reloads, Triangle opens the menu, scope zoom on the right stick | ✅ Tested |
 | macOS: Xbox One / Series controllers over USB, Microsoft's and other makers' (PowerA, PDP, 8BitDo...): macOS has no driver for them, so SDL drives them itself through libusb (`libusb-1.0.dylib` next to `re4-run`, which `tools/build-unix.sh` builds and puts there). Switch 2 Pro over USB goes the same way. Bluetooth controllers go through macOS as before. The build also patches SDL so pads that don't announce themselves (PowerA, PDP) are asked to identify before they are started, as SDL already does for Microsoft's pads (without it a PowerA pad sent its buttons but froze its sticks) | ✅ PowerA Xbox Series X (USB): buttons, triggers and sticks, replugging during play (2026-12-14). Microsoft pads and Switch 2 Pro: not tested |
+| Steam Deck: its own controls picture, scheme icon and button labels (L1 R1 L2 R2); in Desktop Mode the keys and clicks Steam makes from the controller are ignored, so the prompts stay on the Deck | ✅ Tested |
 
 ### Menus and windows
 
