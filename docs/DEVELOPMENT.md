@@ -1109,3 +1109,91 @@ GL back buffer, which held the game's picture all along.
   home, ends by itself after ~75 s): full
   screen at the start, a window at frame 500, full screen at 900; the log `logs/verify-black.log` lists the layer's
   surfaces every 100 frames.
+
+## 2026-12-13: macOS: wired Xbox-style controller not seen (libusb)
+
+The user's PowerA "Xbox Series X Controller PAC-MAN Wireless" (USB 20d6:4036, on a USB hub of the M1 Mac) gave no
+"controller connected" line at all.
+
+- **Cause:** Xbox One / Series controllers over USB speak GIP: one vendor-specific interface (class 255, subclass
+  71, protocol 208), not HID. macOS has no driver for third-party ones (`ioreg -p IOUSB`: the pad is there, class
+  255, nothing attached), so the GameController framework and IOKit HID never see it. SDL3 drives such pads itself
+  with its HIDAPI Xbox One driver over libusb, but the Mac build had no libusb: SDL's CMake found none
+  (`HAVE_LIBUSB` off; the Mac has no Homebrew libusb either), so the binary held no `libusb-1.0` name.
+- **Fix:**
+  - `tools/build-libusb-mac.sh` (new; `build-unix.sh` runs it on macOS): downloads libusb 1.0.30's official source
+    release (same version as Windows; SHA-256 pinned, the same from the Mac and the PC), `./configure
+    --disable-static`, `make`, installs into `build/libusb-mac` (git-ignored), sets the dylib's install name to
+    `@rpath/libusb-1.0.0.dylib`, keeps `COPYING`. Needs only the Command Line Tools; about 10 s.
+  - `build-unix.sh` on macOS exports `CMAKE_INCLUDE_PATH` / `CMAKE_LIBRARY_PATH` to it (the environment wins over
+    the Windows paths in `.cargo/config.toml`), so SDL's CMake finds it and sets
+    `SDL_LIBUSB_DYNAMIC "libusb-1.0.dylib"` (SDL dlopens it at run time, as `libusb-1.0.dll` on Windows). sdl3-sys's
+    build script doesn't rerun when those variables change: if the built `re4-run` lacks the string
+    `libusb-1.0.dylib`, the script runs `cargo clean --release -p sdl3-sys` and builds again. Then it copies
+    `libusb-1.0.dylib` and `COPYING.libusb` next to `re4-run`.
+  - `tools/re4-run/build.rs`: macOS only, `-Wl,-rpath,@executable_path`. dyld tries a bare dlopen name against the
+    caller's rpaths (checked with a small test program: without the rpath, `dlopen("libusb-1.0.dylib")` fails from
+    another folder; with it, it loads the copy next to the exe), so the game finds it wherever it is started from.
+  - No SDL hint needed: on macOS SDL already prefers libusb for Xbox interfaces the OS doesn't own
+    (`RequiresLibUSB` in `SDL_hidapi.c`; opening one macOS owns fails and the GameController framework keeps it), and
+    the Switch 2 controllers are on its libusb-only list, so a Switch 2 Pro over USB on the Mac now goes the same
+    way as on Windows (not tested: no such controller on the Mac). Bluetooth controllers don't touch libusb.
+  - New switch **`RE4_PAD_TRACE=1`** (`window.rs` `pad_trace`): prints each controller button down / up and each
+    stick or trigger crossing half way, as SDL reports them (`=2`: every stick / trigger move). With
+    `SDL_LOGGING=input=debug` SDL also logs "Added HIDAPI device ..." with the driver it picked.
+- **Checked on the Mac (hidden, muted, scratch copies of `build/home_xbox`, 300-400 frames):** `Added HIDAPI device
+  'PowerA Xbox Series X Controller PAC-MAN Wireless' VID 0x20d6, PID 0x4036 ... interface_class 255, interface_subclass
+  71, interface_protocol 208, path = 0-1.4:1.0, driver = SDL_JOYSTICK_HIDAPI_XBOX_ONE (ENABLED)` and `controller
+  connected: PowerA Xbox Series X Controller PAC-MAN Wireless (vendor 20d6, product 4036: Xbox; face buttons south,
+  east, west, north: A B X Y)`, in four runs (one after a `libusb_reset_device` of the pad). Windows: build and
+  `cargo test --release -p re4-run` (43 passed); Windows / Linux builds are unchanged (the rpath and the libusb step
+  are macOS only).
+- **Sticks stuck (the user's checks):** buttons, stick clicks and triggers came through, but the sticks reported
+  X -27521, Y -28322 (both sticks) from the first input on and never moved, however they were pushed (the pointer
+  went to the top-left corner). The pad's sticks work on other PCs and consoles. The "four runs at rest" above
+  proved nothing: the pad sends no packet while untouched.
+  - **Raw packets** (`~/claude-tests/gipdbg` on the Mac: SDL 3.4.22 built on its own with
+    `-DDEBUG_XBOX_PROTOCOL` and libusb + `gipdbg.c`, which prints packets, joystick events and the mapping; no
+    window): in a stuck session every input packet (`20 00 <seq> 20`, 32 bytes) carries the stick bytes
+    `7f 94 a1 6e 7f 94 a1 6e`, and moving the sticks sends no packet at all; in a good session they rest near
+    `a7 00 a7 00 a7 00 92 00` and follow the sticks. So the pad itself stops reporting its sticks; SDL parses it
+    right. On macOS SDL uses `SDL_hidapi_xboxone.c` (the newer `SDL_hidapi_gip.c` turns itself off on macOS).
+  - **What it depends on:** how SDL starts the pad. SDL's Xbox One driver sends PDP / PowerA pads (no announce
+    packet: `ControllerSendsAnnouncement` false) its startup sequence (power on, LED, "security passed", rumble
+    set-up) straight away, without the identification request (`04 20 <seq> 00`) announcing pads get. With
+    that start the sticks froze in most sessions (the game: 5 of 5, one right after a replug; gipdbg: 2 of 5, plus
+    the one session where SDL skipped the startup). Sending the identification request first (gipdbg patched): sticks fine in 2 of 2 sessions after a
+    replug, pressing a button first (the stuck sessions often began with a button, but a stick-first session froze
+    too). SDL's GIP driver with a reset and the full handshake (hello, metadata, start): fine in 2 of 2. The
+    request is what counts, not its answer: in one good session the pad never answered it. Not ruled out: that the
+    ~100 ms the request adds before the startup is what the pad needs.
+  - Also ruled out (same in the game and gipdbg, or no effect): the start-up order alone (a first patch made
+    sure the startup went out before a waiting status packet could skip it: sticks still froze in the game), the
+    SDL build options, the libusb copy, the packets themselves (a debug-SDL game build sent the same packets as
+    gipdbg; writes succeeded), the 5 s IN-pipe aborts in the kernel log (hidapi's read timeout while the pad is
+    idle), the missing product string (`0x20d6/0x4036` name: string reads stall on endpoint 0 sometimes), a USB
+    reset (`libusb_reset_device` keeps the stuck state).
+  - **Fix:** `tools/sdl3-patches/xboxone-identify-first.patch`: pads without an announce packet start at
+    ANNOUNCED, so they get the identification request, then the startup sequence when the answer comes or after
+    the 100 ms timeout (once: a late answer doesn't send it again); a status or input packet no longer marks the
+    init complete before the startup went out; the init step runs before the packets are read in
+    `UpdateDevice`; debug-level logs "Xbox One: sending the identification request / identification received /
+    sending the startup sequence" (`SDL_LOGGING=input=debug`). `tools/sdl3-src-mac.sh` (new; `build-unix.sh`
+    runs it on macOS) copies the `sdl3-src` crate at the `Cargo.lock` version from cargo's registry to
+    `build/sdl3-src-mac`, applies `tools/sdl3-patches/*.patch` and stamps the copy (version + patch hash; a new
+    copy makes `build-unix.sh` run `cargo clean --release -p sdl3-sys`). `build-unix.sh` builds re4-run with
+    `--config patch.crates-io.sdl3-src.path="<repo>/build/sdl3-src-mac"` and puts the committed `Cargo.lock`
+    back afterwards (cargo writes the path source into it). It also takes re4-analyze from `CARGO_TARGET_DIR`
+    when that is set. Windows and Linux builds don't use the patch (wired Xbox pads go through the OS driver or
+    SDL's GIP driver there). Microsoft pads on macOS start the same way as before, except that a status packet
+    can no longer cut their identification / startup short.
+  - Checked: `tools/build-unix.sh game.ipa` on the Mac (`CARGO_TARGET_DIR=target-mw`, 1:44): "Patched SDL
+    3.4.22", `Compiling sdl3-src v3.4.22 (.../build/sdl3-src-mac)`, `Cargo.lock` unchanged after; the game
+    (hidden, muted, 9 s) logs the identification request, the answer, then one startup sequence.
+  - **Verified 2026-12-14** by the user in the game (`usb-pad-check.command`, `RE4_PAD_TRACE=1`): identification
+    answered in ~0.2 s, then the startup; both sticks follow and rest at center (LeftX/Y ~170, RightX/Y ~28
+    half-way crossings), buttons, D-pad and triggers fine, and replugging during play works.
+- **Not checked:** Microsoft's own pads and Switch 2 Pro over USB on the Mac (none at hand). The user's check is
+  `open ~/claude-tests/re4/usb-pad-check.command` on the Mac (visible, muted, scratch home; prints `pad:` lines per
+  press). No macOS release package exists yet; when one is made it must carry `libusb-1.0.dylib` and
+  `COPYING.libusb` next to `re4-run`.

@@ -35,6 +35,13 @@ fn main() {
         // A symbol map next to the exe, to name the code a --watchdog sample was in.
         println!("cargo:rustc-link-arg-bins=/MAP");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        // SDL loads libusb-1.0.dylib by bare name (Xbox One / Series controllers
+        // over USB, Switch 2 controllers); dyld tries such a name against the
+        // caller's rpaths, so this finds the copy next to re4-run
+        // (tools/build-libusb-mac.sh).
+        println!("cargo:rustc-link-arg-bins=-Wl,-rpath,@executable_path");
+    }
 }
 
 /// Compiles the generated C (developer builds) into the exe.

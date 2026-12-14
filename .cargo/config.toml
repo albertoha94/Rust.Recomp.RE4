@@ -16,7 +16,10 @@ CFLAGS_aarch64_unknown_linux_gnu = "-std=gnu17"
 # libusb for SDL3's Switch 2 controller driver (it sends the controller its
 # start-up over USB). Windows: the libusb release unpacked into build/libusb
 # (libusb-1.0.30.7z from github.com/libusb/libusb/releases); SDL loads
-# libusb-1.0.dll next to the exe at run time. Linux / macOS: the system's
-# libusb (libusb-1.0-0-dev / brew libusb) is found without these.
+# libusb-1.0.dll next to the exe at run time. Linux: the system's libusb
+# (libusb-1.0-0-dev) is found without these. macOS: tools/build-unix.sh builds
+# libusb from source and sets both variables in the environment (they win over
+# these); SDL loads libusb-1.0.dylib from next to re4-run (also Xbox One / Series
+# controllers over USB there, which macOS has no driver for).
 CMAKE_INCLUDE_PATH = { value = "build/libusb/include", relative = true }
 CMAKE_LIBRARY_PATH = { value = "build/libusb/VS2022/MS64/dll", relative = true }

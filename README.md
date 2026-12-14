@@ -63,6 +63,7 @@ it yet, please report what you find.
 | Switch Pro Controller (USB): buttons by their printed letters (Y reloads, X opens the menu), its own labels, scheme icon and controls picture | ✅ Tested |
 | Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
 | PS5 controller: its own button labels, scheme icon and controls picture; L1 knife, R2 slash, R1 Ashley, Square reloads, Triangle opens the menu, scope zoom on the right stick | ✅ Tested |
+| macOS: Xbox One / Series controllers over USB, Microsoft's and other makers' (PowerA, PDP, 8BitDo...): macOS has no driver for them, so SDL drives them itself through libusb (`libusb-1.0.dylib` next to `re4-run`, which `tools/build-unix.sh` builds and puts there). Switch 2 Pro over USB goes the same way. Bluetooth controllers go through macOS as before. The build also patches SDL so pads that don't announce themselves (PowerA, PDP) are asked to identify before they are started, as SDL already does for Microsoft's pads (without it a PowerA pad sent its buttons but froze its sticks) | ✅ PowerA Xbox Series X (USB): buttons, triggers and sticks, replugging during play (2026-12-14). Microsoft pads and Switch 2 Pro: not tested |
 
 ### Menus and windows
 
@@ -122,6 +123,12 @@ To upscale your build's images with AI as the release does (Real-ESRGAN from its
 ```powershell
 target\release\re4-run.exe build --prepare-textures --realesrgan=<Real-ESRGAN folder>
 ```
+
+On macOS or Linux: `tools/build-unix.sh <your RE4 1.04.10 .ipa>` (Rust, CMake and a C compiler: on macOS the
+Xcode Command Line Tools). On macOS it also builds libusb from its official source release (into `build/libusb-mac`,
+no Homebrew needed) and copies `libusb-1.0.dylib` next to `target/release/re4-run`: keep the two together. It builds
+SDL from a copy of its source with the fixes in `tools/sdl3-patches` applied (`build/sdl3-src-mac`). On Linux,
+install your system's libusb development package (`libusb-1.0-0-dev`) for Switch 2 controllers.
 
 **Never share what you build.** `build\` and a built `re4-run` contain the recompiled game: they are yours only.
 The same goes for anything made from your `.ipa`: textures, dumps, saves, screenshots.
@@ -187,7 +194,10 @@ is Back in menus) except close the controls picture.
 - `vendor/PVRTDecompress/`: Imagination Technologies' PVRTC decoder, MIT (`vendor/PVRTDecompress/LICENSE.md`).
 - Releases bundle Real-ESRGAN (BSD-3-Clause) with realesrgan-ncnn-vulkan (MIT) and clang from llvm-mingw
   (Apache-2.0 with LLVM exceptions), and libusb (LGPL-2.1, for Switch 2 controllers): see `THIRD-PARTY.txt` in the release.
-- Built at compile time, not stored here: SDL3 (zlib licence) through the sdl3 crate (MIT), symphonia
+  macOS builds download libusb's source, build it unchanged and put `libusb-1.0.dylib` next to `re4-run` (LGPL-2.1,
+  `build/libusb-mac/COPYING`).
+- Built at compile time, not stored here: SDL3 (zlib licence; on macOS with the small fixes in `tools/sdl3-patches`)
+  through the sdl3 crate (MIT), symphonia
   (MPL-2.0) and the other crates in `Cargo.lock` under their own licences.
 - Resident Evil 4 and everything in it belong to Capcom. This repository holds none of it, and it is not affiliated
   with or endorsed by Capcom.

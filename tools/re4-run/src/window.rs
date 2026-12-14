@@ -229,6 +229,7 @@ impl Window {
                 _ => {}
             }
             crate::steam_kbm::trace_event(e, now);
+            pad_trace(e, now);
         }
         for e in events {
             match e {
@@ -480,6 +481,34 @@ fn plug_test_pad(poll: u64) {
     d.name = c"Nintendo Switch Pro Controller".as_ptr();
     let id = unsafe { j::SDL_AttachVirtualJoystick(&d) };
     println!("test: virtual Switch Pro Controller plugged in (joystick {}), poll {poll}", id.0);
+}
+
+/// RE4_PAD_TRACE=1: prints every controller button press / release and each
+/// stick or trigger crossing half way, as SDL reports them (checks a real
+/// controller reaches the game, e.g. one SDL drives through libusb);
+/// RE4_PAD_TRACE=2: every stick / trigger move too.
+fn pad_trace(e: &sdl3::event::Event, now: f64) {
+    use sdl3::event::Event;
+    static LEVEL: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+    let level = *LEVEL.get_or_init(|| std::env::var("RE4_PAD_TRACE").ok().and_then(|v| v.parse().ok()).unwrap_or(0));
+    if level == 0 {
+        return;
+    }
+    thread_local! {
+        static ZONE: std::cell::RefCell<std::collections::HashMap<(u32, i32), i8>> = Default::default();
+    }
+    match e {
+        Event::GamepadButtonDown { which, button, .. } => println!("pad: {now:.3} controller {} {button:?} down", which.raw()),
+        Event::GamepadButtonUp { which, button, .. } => println!("pad: {now:.3} controller {} {button:?} up", which.raw()),
+        Event::GamepadAxisMotion { which, axis, value, .. } => {
+            let zone = if *value > 16384 { 1 } else if *value < -16384 { -1 } else { 0 };
+            let changed = ZONE.with(|z| z.borrow_mut().insert((which.raw(), *axis as i32), zone) != Some(zone));
+            if changed || level >= 2 {
+                println!("pad: {now:.3} controller {} {axis:?} {value}", which.raw());
+            }
+        }
+        _ => {}
+    }
 }
 
 /// What kind of controller this is (actions.rs `Device`).
