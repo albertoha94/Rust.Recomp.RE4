@@ -1208,3 +1208,48 @@ The user's PowerA "Xbox Series X Controller PAC-MAN Wireless" (USB 20d6:4036, on
   Steam Deck controls picture, uploaded to GitHub by the user.
 - README: macOS (Apple Silicon) and Steam Deck listed as running (built from source); feature rows for the Deck's
   controls picture and macOS full screen. The release zip is still Windows only.
+
+## 2026-12-14: macOS .dmg and Linux / Steam Deck .AppImage
+
+- **`tools/release/package-unix.sh <version>`** makes the two packages on the machine they are for, like
+  `package.py` does the Windows zip: release builds (`re4-analyze`, `re4-prepare`, `re4-run --features dll` in
+  `target/dll`; macOS with libusb and the patched SDL, as `build-unix.sh`), pinned SHA-256-checked downloads into
+  `build/release-deps` (touchHLE dylibs + COPYING files, Real-ESRGAN v0.2.5.0 macOS / Ubuntu zip, Zig 0.17.1,
+  appimagetool 1.9.1, type2 runtime 20251108), the same files as the zip, a per-platform `THIRD-PARTY.txt`, the
+  same "nothing from a game" check (plus `functions.json` / `images.json`) and the 12 MB `re4-run` size check.
+  - macOS: `dist/Rust.Recomp.RE4-v<ver>-macos-arm64.dmg` = `RE4 Mobile Edition.app` (launcher script as
+    `Contents/MacOS/re4-launcher`, the release files in `Contents/Resources/re4/`, each Mach-O then the app signed
+    ad hoc; `codesign --verify --deep --strict` passes), `Read me first.txt` (Gatekeeper, `xcode-select
+    --install`) and an Applications link.
+  - Linux: `dist/Rust.Recomp.RE4-v<ver>-linux-x86_64.AppImage` (`AppRun` = launcher, `re4/`, `zig/` with a
+    `zig-cc` wrapper, a neutral crosshair icon `tools/release/unix/icon.svg`). appimagetool needs `file`, which the
+    Ubuntu distrobox lacks: the script stops after laying out `dist/stage-unix` and is run again with
+    `--appimage` on the SteamOS host. Deck recipe: `distrobox enter claude-build -- sh tools/release/package-unix.sh
+    1.0.0`, then `sh tools/release/package-unix.sh 1.0.0 --appimage` on the host.
+- **`tools/release/unix/launcher.sh`** (both packages): data in `~/Library/Application Support/Rust.Recomp.RE4/`
+  or `${XDG_DATA_HOME:-~/.local/share}/Rust.Recomp.RE4/` (`game/` = `--out`, `home/` = `--home`; `RE4_DATA`
+  overrides). If `setup.version` already matches the package's `re4/VERSION`, it starts the game at once;
+  otherwise it checks the compiler (macOS: `xcode-select -p` / CLT clang, never the `cc` shim that pops Apple's
+  installer; says `xcode-select --install`), asks for the `.ipa` (macOS `choose file`; Linux zenity, else
+  kdialog; `RE4_IPA` skips the picker), runs `re4-prepare` and shows its `progress` lines (zenity / kdialog
+  progress; macOS a small Cocoa window, `progress-mac.js` via `osascript -l JavaScript`, reading
+  `.setup/progress`). `wrong-input game` shows the reason and asks again; other failures name `game/prepare.log`.
+  Then `exec re4-run game --home=home "$@"`. `RE4_HIDDEN=1`: no dialogs at all (and re4-run hidden). Zig's cache
+  (`zig-cache/`, ~240 MB) is deleted after setup.
+- **dll mode on macOS / Linux** needed no code change: `librc_game.dylib` (system cc) and `librc_game.so`
+  (`zig cc`, `-fno-sanitize=undefined`) built, loaded and ran first time.
+- **Real-ESRGAN**: the macOS build is universal (x86_64 + arm64, MoltenVK linked in) and runs natively on the M1
+  ("[0 Apple M1]"); the Ubuntu build needs `libvulkan.so.1` and `libgomp.so.1` (both on SteamOS). The zips have no
+  exec bit on the binary (the script sets it). Their four model files are byte-identical to the Windows zip's.
+- **Tested 2026-12-14** from the finished packages (copied out of the mounted dmg / the AppImage itself), scratch
+  `RE4_DATA`, `RE4_IPA=<the test copy>`, `RE4_HIDDEN=1`, `--mute`:
+  - Mac (M1, macOS 15.4.1): full setup 2743 s (compile ~15 min, 228/228 images upscaled ~30 min), then the title
+    screen with "228 replacements"; second start 17 s with no setup; `re4-prepare` alone "Already built"
+    instantly; a non-game `.ipa` gives "Not an iOS game .ipa ..." and exit 1; `progress-mac.js` checked in its
+    no-window mode (`RE4_PROGRESS_TEST`), the AppleScript dialogs with `osacompile`.
+  - Deck (SteamOS 3.9.5, glibc 2.43; built in Ubuntu 24.04, glibc 2.39): AppImage runs with no install (FUSE 3);
+    setup 1618 s, Zig compiled the 38 files, 228/228 upscaled, title screen with the Deck icon; second start 26 s;
+    wrong `.ipa` handled. zenity 3.44 has every option the launcher uses, and its first dialog did open.
+- **Not checked:** a real download (quarantine / Gatekeeper "Open Anyway" flow), the macOS progress window and
+  dialogs on screen, the missing-CLT message, kdialog, Gaming Mode, other distros (glibc older than 2.39 won't run
+  it; Real-ESRGAN needs libgomp).

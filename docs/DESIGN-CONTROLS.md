@@ -26,7 +26,7 @@ here with its date. Anything visual needs a designer-ui-ux mock the user approve
 9. **No pointer arrow on menu rows;** the only drawn pointer is the mouse cursor.
 10. **Per-device prompts:** labels, glyphs, the scheme icon (top right, with "Control scheme changed.") and the
     F1 / View controls picture follow the device that sent the last input: keyboard and mouse, Xbox, PS5 or Switch
-    (picked from USB ids: Sony 054c, Nintendo 057e, else Xbox; `RE4_DEVICE` forces one in tests). Pictures
+    (Steam Deck its own, 2026-12-13; picked from USB ids: Sony 054c, Nintendo 057e, else Xbox; `RE4_DEVICE` forces one in tests). Pictures
     crossfade when the device changes. Before any input: the controller if one is connected.
 11. **No touch buttons left on PC (2026-12-10):** every original iOS on-screen button that a PC control replaces is
     hidden (picture hidden, touch area kept if the port taps it). None may remain; Ashley's button (`ActBtn_Ash`)
@@ -89,6 +89,25 @@ whichever side it sits (Nintendo's A is the right-hand button).
   (`libusb-1.0.dll` next to the exe), **USB only** (SDL has no Bluetooth support for it yet), and **Steam fully
   closed** (Steam holds the controller and SDL's libusb open fails). Say all three in the README.
 - PS5: labels and picture done, not tested on the controller.
+- **Steam Deck: its own picture, icon and labels (2026-12-13, user)**, see below.
+- **macOS, wired Xbox One / Series pads over USB (e.g. PowerA) (2026-12-14, user):** work like any other Xbox pad,
+  sticks included, with the same labels, layout and controls picture.
+
+## Steam Deck (2026-12-13, user)
+
+- **Own controls picture:** a drawing of the Deck, not the Xbox one; **own scheme icon** (top right). The user
+  approved the art 2026-12-13.
+- **Labels:** the shoulders and triggers read **L1 / R1 / L2 / R2** on the Deck (knife L1, Ashley R1, aim / fire
+  L2 / R2, menu pages L1 / R1); the face buttons keep the Xbox labels.
+- **Desktop Mode:** Steam's desktop layout sends fake keys / mouse alongside the pad. Those are ignored while the
+  pad is in use, so prompts stay on the Deck and "Control scheme changed." no longer flips on every press.
+- **Open (not decided):** whether a touchscreen tap should switch the scheme.
+
+## macOS (2026-12-13, user)
+
+- **Green window button:** native full screen, in its own Space. The game keeps running while the green
+  button's hover menu or a window resize is open (no freeze).
+- **Option + Return** toggles full screen: the Mac's Alt + Enter.
 
 ## Testing a controls change
 

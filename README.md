@@ -1,6 +1,6 @@
 # Resident Evil 4 (iOS) Recomp
 
-<a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+<a href="https://recomplauncher.com/dev?view=game&game=rust-recomp-re4"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
 ![Title screen](https://github.com/user-attachments/assets/1738ccc5-4349-4f33-9f30-97c9d2e30c14)
 
@@ -12,8 +12,8 @@ Rust, on the toolchain of the [Resident Evil: Mercenaries VS. recomp](https://gi
 | System | Status |
 |---|---|
 | Windows | ✅ Runs |
-| macOS (Apple Silicon) | ✅ Runs, built from source (`tools/build-unix.sh`) |
-| Steam Deck (SteamOS, Desktop Mode) | ✅ Runs, built from source (`tools/build-unix.sh`) |
+| macOS (Apple Silicon) | ✅ Runs: release `.dmg`, or built from source (`tools/build-unix.sh`) |
+| Steam Deck (SteamOS, Desktop Mode) | ✅ Runs: release `.AppImage`, or built from source (`tools/build-unix.sh`) |
 | Other Linux | ⚠️ Not tested |
 
 **This repository contains no part of the game.** You need your own `.ipa`: see "Playing it" below.
@@ -85,7 +85,8 @@ it yet, please report what you find.
 
 ### With RecompLauncher, or from a release
 
-Releases are Windows zips with **no game files in them**. A setup step recompiles the game on your PC from your own
+Releases (a Windows zip, a macOS `.dmg` and a Linux / Steam Deck `.AppImage`) have **no game files in them**. A
+setup step recompiles the game on your computer from your own
 `Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa` (unedited, from your own purchase), then upscales all its images
 4x with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). It takes several minutes and needs nothing else
 installed: the zip brings a small C compiler (clang from llvm-mingw) and Real-ESRGAN. Upscaling uses your graphics
@@ -94,7 +95,7 @@ card through Vulkan; without it, setup still finishes and the port enlarges the 
 Only version **1.04.10** works for now. Setup checks the game's code first and says so if your copy is another
 version or isn't the unedited game.
 
-- **RecompLauncher:** add the game, pick your `.ipa` when it asks, let setup finish, then Play. Saves go in the
+- **[RecompLauncher](https://recomplauncher.com/dev?view=game&game=rust-recomp-re4):** add the game, pick your `.ipa` when it asks, let setup finish, then Play. Saves go in the
   launcher's data folder. The **Graphics** setting picks AI-upscaled (default) or Original.
 - **By hand:** unzip the release, then run:
 
@@ -106,6 +107,19 @@ version or isn't the unedited game.
   `re4-prepare` makes the `game` folder: a copy of your `.ipa`, maps, `rc_game.dll` (the recompiled game) and
   `textures/load` (the upscaled images; `textures/upscaled-all-v2.txt` says setup finished them). It's yours only:
   never share that folder. Running `re4-prepare` again redoes only what is missing.
+- **macOS (Apple Silicon):** open `Rust.Recomp.RE4-v<version>-macos-arm64.dmg`, drag **RE4 Mobile Edition** into
+  Applications and open it. It asks for your `.ipa`, sets the game up (a progress window; about 45 minutes on an M1
+  MacBook Air, most of it the AI upscale) and starts it; later starts go straight to the game. Setup compiles with Apple's Command Line Tools: if you don't have them,
+  run `xcode-select --install` in Terminal first (the app tells you so too). The app is signed ad hoc, not by an
+  Apple developer account: the first time macOS blocks it, so open it once, then click **Open Anyway** in System
+  Settings > Privacy & Security. Your game and setup log go in `~/Library/Application Support/Rust.Recomp.RE4/game`,
+  saves and settings in `.../Rust.Recomp.RE4/home`. Options go after the app's launcher, e.g.
+  `"/Applications/RE4 Mobile Edition.app/Contents/MacOS/re4-launcher" --windowed`.
+- **Steam Deck / Linux (x86_64):** in Desktop Mode, download `Rust.Recomp.RE4-v<version>-linux-x86_64.AppImage`,
+  make it executable (Properties > Permissions, or `chmod +x`) and open it. Same steps as on macOS, with nothing to
+  install: the AppImage brings its own C compiler (Zig) and Real-ESRGAN. Data goes in
+  `~/.local/share/Rust.Recomp.RE4/` (`game/`, `home/`). To play from Gaming Mode, add the AppImage to Steam
+  (Add a Non-Steam Game) after the first start. Options go after it, e.g. `./Rust.Recomp.RE4-...AppImage --windowed`.
 
 ### Building it from your own copy
 
@@ -198,6 +212,9 @@ is Back in menus) except close the controls picture.
 - `vendor/PVRTDecompress/`: Imagination Technologies' PVRTC decoder, MIT (`vendor/PVRTDecompress/LICENSE.md`).
 - Releases bundle Real-ESRGAN (BSD-3-Clause) with realesrgan-ncnn-vulkan (MIT) and clang from llvm-mingw
   (Apache-2.0 with LLVM exceptions), and libusb (LGPL-2.1, for Switch 2 controllers): see `THIRD-PARTY.txt` in the release.
+  The macOS `.dmg` bundles Real-ESRGAN's macOS build and libusb built from source; the `.AppImage` bundles
+  Real-ESRGAN's Ubuntu build, Zig (MIT) and the AppImage type2 runtime (MIT). `tools/release/package-unix.sh` makes
+  both, from pinned, SHA-256-checked downloads.
   macOS builds download libusb's source, build it unchanged and put `libusb-1.0.dylib` next to `re4-run` (LGPL-2.1,
   `build/libusb-mac/COPYING`).
 - Built at compile time, not stored here: SDL3 (zlib licence; on macOS with the small fixes in `tools/sdl3-patches`)

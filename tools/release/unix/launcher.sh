@@ -1,0 +1,254 @@
+#!/bin/sh
+# First-start launcher of the macOS app and the Linux AppImage (the app's
+# executable / the AppImage's AppRun). The package holds no game: the first
+# time, this asks for the player's own .ipa, has re4-prepare recompile it and
+# upscale its images (several minutes), then starts the game. After that it
+# goes straight to the game (re4-prepare says "Already built" right away, or
+# rebuilds after an update of the package).
+#
+# Data (not inside the package, which is read-only):
+#   macOS: ~/Library/Application Support/Rust.Recomp.RE4/
+#   Linux: ${XDG_DATA_HOME:-~/.local/share}/Rust.Recomp.RE4/
+#     game/   re4-prepare --out (the recompiled game, upscaled images, prepare.log)
+#     home/   re4-run --home (saves, settings)
+# Environment:
+#   RE4_DATA=<folder>  use this data folder instead
+#   RE4_IPA=<file>     the .ipa to set up from (no file picker)
+#   RE4_HIDDEN=1       no dialogs at all (progress and errors go to stderr); re4-run
+#                      also keeps its window hidden (scripted test runs)
+# Arguments are passed on to re4-run (--windowed, --scale=N, --mute, ...).
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+if [ -n "$APPDIR" ] && [ -x "$APPDIR/re4/re4-run" ]; then
+    BIN=$APPDIR/re4
+elif [ -x "$HERE/re4/re4-run" ]; then
+    BIN=$HERE/re4
+else
+    BIN=$(cd "$HERE/../Resources/re4" 2>/dev/null && pwd)
+fi
+TITLE="Resident Evil 4 Mobile Edition"
+
+if [ "$(uname -s)" = Darwin ]; then
+    MAC=1
+    DATA=${RE4_DATA:-$HOME/Library/Application Support/Rust.Recomp.RE4}
+    LIB=librc_game.dylib
+else
+    MAC=
+    DATA=${RE4_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/Rust.Recomp.RE4}
+    LIB=librc_game.so
+fi
+GAME=$DATA/game
+STATE=$DATA/.setup
+
+# --- dialogs -----------------------------------------------------------------
+
+# AppleScript text: backslashes and quotes escaped.
+as_text() {
+    printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
+# Linux: zenity, or kdialog (KDE), or nothing.
+linux_ui() {
+    if command -v zenity >/dev/null 2>&1; then
+        echo zenity
+    elif command -v kdialog >/dev/null 2>&1; then
+        echo kdialog
+    fi
+}
+
+say_error() {
+    echo "$TITLE: $1" >&2
+    [ -n "$RE4_HIDDEN" ] && return
+    if [ -n "$MAC" ]; then
+        osascript -e "display dialog \"$(as_text "$1")\" with title \"$(as_text "$TITLE")\" buttons {\"OK\"} default button \"OK\" with icon stop" >/dev/null 2>&1
+    else
+        case $(linux_ui) in
+            zenity) zenity --error --title="$TITLE" --no-markup --text="$1" 2>/dev/null ;;
+            kdialog) kdialog --title "$TITLE" --error "$1" 2>/dev/null ;;
+        esac
+    fi
+}
+
+# Prints the chosen .ipa, or nothing (cancelled / no dialog possible).
+pick_ipa() {
+    if [ -n "$RE4_IPA" ]; then
+        printf '%s\n' "$RE4_IPA"
+        RE4_IPA=
+        return
+    fi
+    [ -n "$RE4_HIDDEN" ] && return
+    text="Choose your copy of the iOS game: Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa (version 1.04.10, unedited). Setup then recompiles it and upscales all its images with AI: this takes a while (up to about 45 minutes), and the game starts by itself."
+    if [ -n "$MAC" ]; then
+        osascript -e "POSIX path of (choose file with prompt \"$(as_text "$text")\" of type {\"ipa\", \"com.apple.itunes.ipa\", \"public.zip-archive\"})" 2>/dev/null
+    else
+        case $(linux_ui) in
+            zenity)
+                zenity --info --title="$TITLE" --no-markup --text="$text" 2>/dev/null || return
+                zenity --file-selection --title="$TITLE: your .ipa" --file-filter="iOS app (*.ipa) | *.ipa *.IPA" 2>/dev/null ;;
+            kdialog)
+                kdialog --title "$TITLE" --msgbox "$text" 2>/dev/null || return
+                kdialog --title "$TITLE: your .ipa" --getopenfilename "$HOME" "*.ipa *.IPA|iOS app (*.ipa)" 2>/dev/null ;;
+            *) echo "$TITLE: run it with RE4_IPA=<your .ipa> the first time (no zenity or kdialog found)" >&2 ;;
+        esac
+    fi
+}
+
+# Progress window while setup runs; reads "progress <0..1> <text>" lines on stdin.
+# Writes $STATE/wrong-input (the reason) when the .ipa isn't the supported game.
+progress_ui() {
+    # A closed progress window must not stop the setup: keep reading.
+    trap '' PIPE
+    shown=
+    while IFS= read -r line; do
+        case $line in
+            "progress "*)
+                rest=${line#progress }
+                f=${rest%% *}
+                text=${rest#* }
+                if [ -n "$RE4_HIDDEN" ]; then
+                    echo "setup: $line" >&2
+                    continue
+                fi
+                # "Already built" alone: no window at all.
+                if [ -z "$shown" ] && [ "$f" = "1.000" ]; then
+                    continue
+                fi
+                shown=1
+                pct=$(awk -v f="$f" 'BEGIN { printf "%d", f * 100 }')
+                if [ -n "$MAC" ]; then
+                    printf '%s\t%s\n' "$pct" "$text" > "$STATE/progress.tmp" && mv "$STATE/progress.tmp" "$STATE/progress"
+                else
+                    printf '%s\n# %s (%s%%)\n' "$pct" "$text" "$pct"
+                fi
+                ;;
+            "wrong-input game "*)
+                printf '%s\n' "${line#wrong-input game }" > "$STATE/wrong-input"
+                ;;
+        esac
+    done
+}
+
+# The window itself: zenity / kdialog on Linux, a small Cocoa window (JXA) on macOS.
+progress_window() {
+    if [ -n "$RE4_HIDDEN" ]; then
+        cat >/dev/null
+        return
+    fi
+    if [ -n "$MAC" ]; then
+        cat >/dev/null
+        return
+    fi
+    case $(linux_ui) in
+        zenity)
+            zenity --progress --title="$TITLE" --text="Setting up the game" --percentage=0 --auto-close --no-cancel --width=480 2>/dev/null
+            ;;
+        kdialog)
+            ref=$(kdialog --title "$TITLE" --progressbar "Setting up the game" 100 2>/dev/null)
+            svc=${ref%% *}
+            obj=${ref#* }
+            while IFS= read -r l; do
+                case $l in
+                    "# "*) qdbus "$svc" "$obj" setLabelText "${l#\# }" >/dev/null 2>&1 ;;
+                    *) qdbus "$svc" "$obj" Set "" value "$l" >/dev/null 2>&1 ;;
+                esac
+            done
+            qdbus "$svc" "$obj" close >/dev/null 2>&1
+            ;;
+        *) cat >/dev/null ;;
+    esac
+}
+
+# macOS: the progress window runs beside the setup, reading $STATE/progress.
+mac_window_start() {
+    [ -n "$MAC" ] && [ -z "$RE4_HIDDEN" ] || return
+    rm -f "$STATE/progress" "$STATE/done"
+    RE4_PROGRESS_DIR=$STATE RE4_TITLE=$TITLE osascript -l JavaScript "$BIN/progress-mac.js" >/dev/null 2>"$STATE/progress-window.log" &
+    WINDOW_PID=$!
+}
+
+mac_window_stop() {
+    [ -n "$WINDOW_PID" ] || return
+    : > "$STATE/done"
+    sleep 1
+    kill "$WINDOW_PID" 2>/dev/null
+    WINDOW_PID=
+}
+
+# --- compiler ----------------------------------------------------------------
+
+CC_ARG=
+if [ -n "$MAC" ]; then
+    # Xcode's Command Line Tools give cc. Ask xcode-select first: calling cc
+    # without them only pops up Apple's installer with no word from us.
+    need_cc() {
+        xcode-select -p >/dev/null 2>&1 && [ -x "$(xcode-select -p)/usr/bin/clang" ] || [ -x /Library/Developer/CommandLineTools/usr/bin/clang ] \
+            || xcrun --find clang >/dev/null 2>&1
+    }
+else
+    # Bundled Zig (zig cc) in the AppImage; else the system's cc.
+    if [ -x "$BIN/../zig/zig-cc" ]; then
+        CC_ARG=--cc=$(cd "$BIN/../zig" && pwd)/zig-cc
+        export ZIG_GLOBAL_CACHE_DIR="$DATA/zig-cache"
+        export ZIG_LOCAL_CACHE_DIR="$DATA/zig-cache"
+    fi
+    need_cc() {
+        [ -n "$CC_ARG" ] || command -v "${CC:-cc}" >/dev/null 2>&1
+    }
+fi
+
+# --- setup -------------------------------------------------------------------
+
+mkdir -p "$GAME" "$STATE" "$DATA/home" || { say_error "Can't create $DATA"; exit 1; }
+VERSION=$(cat "$BIN/VERSION" 2>/dev/null)
+
+# Setup runs unless this package already finished it.
+if [ -f "$GAME/$LIB" ] && [ -f "$GAME/setup.version" ] && [ "$(cat "$GAME/setup.version")" = "$VERSION" ] && [ -f "$GAME/textures/upscaled-all-v2.txt" ]; then
+    :
+else
+    if ! need_cc; then
+        if [ -n "$MAC" ]; then
+            say_error "Setup needs Apple's Command Line Tools (the C compiler). Open Terminal, run:
+
+xcode-select --install
+
+then start the game again once they are installed."
+        else
+            say_error "Setup needs a C compiler (cc) and none was found."
+        fi
+        exit 1
+    fi
+    while :; do
+        IPA_ARG=
+        if [ ! -f "$GAME/game.ipa" ]; then
+            ipa=$(pick_ipa)
+            [ -n "$ipa" ] || exit 0
+            IPA_ARG=--ipa=$ipa
+        fi
+        rm -f "$STATE/wrong-input" "$STATE/status"
+        mac_window_start
+        { "$BIN/re4-prepare" "--out=$GAME" ${IPA_ARG:+"$IPA_ARG"} ${CC_ARG:+"$CC_ARG"} 2>"$STATE/prepare.err"; echo $? > "$STATE/status"; } \
+            | progress_ui | progress_window
+        mac_window_stop
+        status=$(cat "$STATE/status" 2>/dev/null)
+        if [ "$status" = 0 ]; then
+            break
+        fi
+        if [ -f "$STATE/wrong-input" ]; then
+            say_error "$(cat "$STATE/wrong-input")
+
+Choose your unedited Resident Evil 4 1.04.10 .ipa (Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa)."
+            [ -z "$RE4_HIDDEN" ] || exit 1
+            continue
+        fi
+        say_error "Setup failed: $(tail -n 1 "$STATE/prepare.err" 2>/dev/null)
+
+The full log is in:
+$GAME/prepare.log"
+        exit 1
+    done
+    # Zig's cache isn't needed once the game is built.
+    rm -rf "$DATA/zig-cache"
+fi
+
+cd "$DATA" || exit 1
+exec "$BIN/re4-run" "$GAME" "--home=$DATA/home" "$@"
