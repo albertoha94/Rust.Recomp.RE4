@@ -60,11 +60,14 @@ shop uses. Only the story attache case counts, because Leon-mission preset cases
 `{data}/home/Documents/achievements.json` (the launcher's saves folder), written by `re4-run`:
 
 ```json
-{ "format": 1, "unlocked": { "difficulty_normal": 1797379200 }, "progress": {} }
+{ "format": 1, "unlocked": { "difficulty_normal": 1797379200 }, "notified": ["difficulty_normal"], "progress": {} }
 ```
 
 - Unix time of each unlock. `progress` is kept for the launcher (for example chapters cleared per difficulty, or
   missions cleared). It is optional and only for display.
+- `notified` (since 2026-12-15): the unlocks whose notice was shown to the end. One that was cut off, or that came as
+  the game closed, shows at the next start. A file without it (v1.0.0) counts everything in it as shown. v1.0.0 reads
+  the new file too: it ignores the field.
 - The file is written atomically: written to a temp file, then renamed.
 - Unlocks are only ever added. Replacing the save with an older one, or selling a maxed weapon, removes nothing.
 - `--import-save` sets the whole `Documents` folder aside. It must carry `achievements.json` over into the new folder.
@@ -81,6 +84,19 @@ shop uses. Only the story attache case counts, because Leon-mission preset cases
 - The max-level table is hard-coded from `item_tuneup_info.bin`, or read from that file at start. A level counts as
   maxed when it is >= the max (the P.M. Rifle has two Size rows at level 3; the game's rule gives 3).
 
+## On screen (2026-12-15)
+
+Design: `DESIGN-ACHIEVEMENTS-UI.md`; mocks approved by the user 2026-12-15. Code: `achievements_ui.rs` (drawing, list,
+notice), `input.rs` (when, and the input), `lyt.rs` `taken` (what is at the top of the screen).
+
+- **Notice**, top centre: 4 seconds, one after the other in the list's order; four or more at once are one notice with
+  their number. It waits through cutscenes, movies, messages, loading, the pause menu, the controls picture and the
+  results pages (their title is in its place: it shows on the page after), and while aiming or with the knife out. It
+  never covers health: in gameplay it moves down, or waits, if something is in its place.
+- What the start finds (an imported save) comes at once on the main menu.
+- **Round button** above the wrench on the main menu opens the **list**: all 15, with the date, or how far along it is.
+  Coin Shoot shows "Best" once there is a score of the player's own (the table starts with the game's five).
+
 ## Decisions (2026-12-11)
 
 1. No "all weapons maxed" achievement: the seven per-weapon ones cover it.
@@ -96,5 +112,7 @@ shop uses. Only the story attache case counts, because Leon-mission preset cases
 - Not built: the instant shop hook (0x4dbd0) and the Coin Shoot hook (0x5cc20). Weapon levels unlock at the next
   save after the purchase (the next mission start or result); Coin Shoot saves its table at its own result.
 - A Leon mission high score of 0 on a cleared run does not count (the game's jewel does not light either).
-- RecompLauncher's manifest (`recomplauncher.json`) has no section for achievements, so the launcher doesn't list
-  or read these yet.
+- The launcher doesn't list or read these yet. It never reads a port's own file, and its manifest
+  (`recomplauncher.json`) has no section for them: the game must link the Recomp Achievements C library and send it
+  named events, and the list is made in the List Builder on the launcher's site (its docs, checked 2026-12-11). See
+  item 11 of `DESIGN-BACKLOG.md`.

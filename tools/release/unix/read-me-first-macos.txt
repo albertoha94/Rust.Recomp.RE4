@@ -25,7 +25,16 @@ Your game, its upscaled images and setup log (prepare.log) are kept in
 in ~/Library/Application Support/Rust.Recomp.RE4/home. Delete that folder
 to start over with another copy.
 
-Options (window, render scale, frame rate...) can be passed from Terminal:
+Options (volume, laser sight color, graphics, frame rate, sharpness, window)
+are in a text file the app makes the first time you open it:
+
+    ~/Library/Application Support/Rust.Recomp.RE4/options.txt
+
+In Finder choose Go > Go to Folder, paste that line, and open the file with
+TextEdit. Delete the # in front of an option to switch it on, save, and start
+the game again. Updates never change this file.
+
+The same options can be passed from Terminal, where they win over the file:
 
     "/Applications/RE4 Mobile Edition.app/Contents/MacOS/re4-launcher" --windowed --scale=3
 

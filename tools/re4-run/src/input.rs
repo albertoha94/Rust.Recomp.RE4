@@ -40,25 +40,42 @@
 //! game's own buttons (lyt.rs). Arrows / W A S D / D-pad / left stick move it
 //! (to the nearest button that way), Enter / Space / A press it (finger 3;
 //! the slide-to-confirm bar is dragged), Esc / Backspace / B press `BtnBack`
-//! (not drawn, lyt.rs; else a dialog's `BtnNo`; on the main menu they close
-//! the game), F1 / View the "?" button (`BtnHelp`), Menu the screen's
+//! (not drawn, lyt.rs; else a dialog's `BtnNo`; on the main menu they ask
+//! "Quit game?", quit.rs), F1 / View the "?" button (`BtnHelp`), Menu the screen's
 //! `BtnOK`. A bar at the bottom left lists these for the screen (actions.rs).
-//! With no buttons on screen (the title), the press taps the screen. A new
+//! A right click goes back as Esc does, but never skips a cutscene or message
+//! and never quits. The title's "Press any key" takes any key or button
+//! (`title_key`) and taps the screen. Touchscreen taps press what they touch
+//! in menus, without changing the prompts, and do nothing in gameplay. A new
+//! The port's own windows over the main menu (`Over`: "Quit game?" and the
+//! achievements list, opened by the port's round button) take all the input
+//! while they are open; the menu under them gets none. A new
 //! screen focuses its first list row, else OK / Start / Select, else its
 //! first button. The box always shows; the mouse moves it to the button it
 //! goes over. The scheme notice (notice.rs) is on every screen.
 //! Keys held when gameplay starts or ends are ignored until released.
 //!
+//! When the window loses the focus in gameplay, or the last controller is
+//! unplugged while in use, the game's own menu opens (`pause_ask`), which
+//! pauses it. Not in scripted runs (`RE4_HIDDEN=1`, `--frames`), unless the
+//! script asks for it (`Away`, RE4_UNPLUG_PAD).
+//!
 //! Scripted taps (`--tap`, `--hold`, touch.rs) and scripted keys
 //! (`--key=F1-F2:NAME`, SDL key names, or `Pad:a` / `Axis:lefty=-1` /
 //! `Axis:lefttrigger=1`, or `MouseRight` held / `MouseMove:dx,dy` every
-//! frame / `Wheel:n` notches at F1) are replayed by presented frame.
+//! frame / `Wheel:n` notches at F1 / `Click:x,y` and `Touch:x,y` the left
+//! button or a touchscreen finger down from F1 to F2 at a landscape point
+//! (`x,y>x2,y2` drags it there) / `Away` the window without the focus from F1 to F2) are replayed by
+//! presented frame.
 
+use crate::achievements;
+use crate::achievements_ui::{self, Screen};
 use crate::actions::{self, Act, Scheme};
 use crate::controls;
 use crate::lyt;
 use crate::notice;
 use crate::player;
+use crate::quit;
 use crate::touch;
 use crate::window::Input;
 use crate::{Cpu, Host};
@@ -93,6 +110,17 @@ struct State {
     lt: f32,
     rt: f32,
     right_mouse: bool,
+    /// A right press in a menu, not yet looked at: back.
+    right_back: bool,
+    /// A key or button went down (`title_key`), not yet looked at: the
+    /// title's "Press any key".
+    any_press: bool,
+    /// The title was told to go on and is still there.
+    title_go: bool,
+    /// The window doesn't have the focus.
+    away: bool,
+    /// The game's menu was asked for (to pause) and hasn't opened yet.
+    pause_ask: bool,
     /// The left mouse button is firing (pressed while aiming with the right
     /// one): it doesn't touch the screen.
     mouse_fire: bool,
@@ -168,9 +196,104 @@ struct State {
     /// and when it steps again.
     zoom_dir: i32,
     zoom_next: f64,
+    /// A window of the port's over the main menu: open, or fading out.
+    over: Option<Over>,
+    over_open: bool,
+    over_fade: Fade,
+    /// "Quit game?": the box is on Yes.
+    quit_yes: bool,
+    /// The achievements list: its box and scroll.
+    list: achievements_ui::Place,
+    /// What the box was on (`part`), and since when the screen is between two
+    /// (`settling`).
+    box_on: Option<String>,
+    settle_since: Option<f64>,
+    /// The port's round button on the main menu: its opacity, and whether it
+    /// can be pressed now.
+    button_fade: Fade,
+    button_on: bool,
+    /// A press (mouse or touchscreen) on one of these, and one that ended and
+    /// hasn't been looked at.
+    press: Option<Press>,
+    released: Option<Press>,
+    /// The game's sounds to play for them: (frame, sound).
+    sounds: Vec<(u64, u32)>,
+    /// The scope's "Zoom" on the actions bar.
+    zoom_bar: Fade,
+    /// The achievement notice, and whether a mission is going on (the menus
+    /// then are the pause menu's).
+    note: achievements_ui::Notice,
+    in_mission: bool,
     /// The kind of controller each held button was pressed on (gameplay's
     /// reload / menu buttons depend on it: `pad_role`).
     pad_kind: std::collections::HashMap<Button, actions::Device>,
+}
+
+/// The port's windows over the main menu.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Over {
+    Quit,
+    Achievements,
+}
+
+/// A press that is the port's own (its round button, its windows).
+#[derive(Clone, Copy)]
+struct Press {
+    touch: bool,
+    from: (f32, f32),
+    at: (f32, f32),
+    /// The list's first row when it began (a finger drags the list).
+    top: usize,
+}
+
+/// Something that fades in and out: its opacity, and when it last changed.
+#[derive(Clone, Copy, Default)]
+struct Fade {
+    a: f32,
+    t: f64,
+}
+
+impl Fade {
+    /// On to 1 or 0, in OVER_FADE seconds all the way.
+    fn go(&mut self, now: f64, on: bool) -> f32 {
+        let step = (now - self.t).clamp(0.0, 0.1) as f32 / OVER_FADE;
+        self.t = now;
+        self.a = if on { (self.a + step).min(1.0) } else { (self.a - step).max(0.0) };
+        self.a
+    }
+}
+
+const OVER_FADE: f32 = 0.2;
+
+/// The game's own sounds (`Bio4_Sound::PlaySE(id)`): what all its buttons do,
+/// "back" too, when pressed and when let go (`LYT_EventSound::OnButtonSound`),
+/// a list moving (`OnTableViewSound`), an item or money taken
+/// (`GM_CtrlMain_Event::_Frame_ItemGet`).
+const SOUND_PRESS: u32 = 0x2d;
+const SOUND_RELEASE: u32 = 0x2b;
+const SOUND_MOVE: u32 = 0x30;
+const SOUND_TAKEN: u32 = 0;
+/// `Bio4_Sound::GetInstance()` and `PlaySE(unsigned char)`: its volume and
+/// mute apply; a sound that isn't loaded is silent.
+const SOUND_INSTANCE: u32 = 0xa11c;
+const PLAY_SE: u32 = 0x21018;
+
+fn press_sound(s: &mut State, frame: u64) {
+    s.sounds.push((frame, SOUND_PRESS));
+    s.sounds.push((frame + 3, SOUND_RELEASE));
+}
+
+/// Plays the sounds that are due.
+fn play_sounds(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
+    let due: Vec<u32> = s.sounds.iter().filter(|e| e.0 <= frame).map(|e| e.1).collect();
+    s.sounds.retain(|e| e.0 > frame);
+    for id in due {
+        if c.halt != 0 || h.gfx.is_none() {
+            return;
+        }
+        let player = crate::guest_call(c, SOUND_INSTANCE, &[]);
+        crate::guest_call(c, PLAY_SE, &[player, id]);
+    }
 }
 
 /// The title screen's line (instead of the game's "Tap").
@@ -294,6 +417,26 @@ enum Scripted {
     RightMouse(bool),
     MouseMove(f32, f32),
     Wheel(i32),
+    /// The left mouse button (false) or a touchscreen finger (true), phase 0
+    /// down / 1 move / 3 up, at a landscape point.
+    Press(bool, u32, f32, f32),
+    /// The window loses (true) or gets back (false) the focus.
+    Away(bool),
+}
+
+/// Leaving the window or losing the controller may pause the game (main.rs:
+/// off in scripted runs).
+static MAY_PAUSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Scripted runs don't pause when the window has no focus, except the ones
+/// that script it. After `parse_keys`.
+pub fn scripted_run() {
+    let asked = crate::window::unplug_frame().is_some() || KEY_SCRIPT.lock().unwrap().iter().any(|e| matches!(e.1, Scripted::Away(_)));
+    MAY_PAUSE.store(asked, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn may_pause() -> bool {
+    MAY_PAUSE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// Scripted input (`--key=F1-F2:NAME`), in frame order.
@@ -319,6 +462,25 @@ pub fn parse_keys(args: &[String]) {
             match d.split_once(',').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) {
                 Some((Ok(x), Ok(y))) => v.extend((f1..f2).map(|f| (f, Scripted::MouseMove(x, y)))),
                 _ => println!("--key: bad mouse move {d:?}"),
+            }
+        } else if name == "Away" {
+            v.push((f1, Scripted::Away(true)));
+            v.push((f2, Scripted::Away(false)));
+        } else if let Some((touch, at)) = name.strip_prefix("Click:").map(|p| (false, p)).or_else(|| name.strip_prefix("Touch:").map(|p| (true, p))) {
+            let point = |p: &str| p.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)));
+            let (from, to) = at.split_once('>').unwrap_or((at, at));
+            match (point(from), point(to)) {
+                (Some((x, y)), Some((x2, y2))) => {
+                    v.push((f1, Scripted::Press(touch, 0, x, y)));
+                    if from != to {
+                        v.extend((f1 + 1..f2).map(|f| {
+                            let t = (f - f1) as f32 / (f2 - f1) as f32;
+                            (f, Scripted::Press(touch, 1, x + (x2 - x) * t, y + (y2 - y) * t))
+                        }));
+                    }
+                    v.push((f2, Scripted::Press(touch, 3, x2, y2)));
+                }
+                _ => println!("--key: bad point {at:?}"),
             }
         } else if let Some(b) = name.strip_prefix("Pad:") {
             match Button::from_string(b) {
@@ -349,6 +511,30 @@ pub fn parse_keys(args: &[String]) {
     }
     v.sort_by_key(|e| e.0);
     *KEY_SCRIPT.lock().unwrap() = v;
+}
+
+/// Keys the title's "Press any key" doesn't take: the modifiers and the
+/// system's own (screenshots, sound, media, power). A key pressed with Alt or
+/// the Windows / Cmd key down is the system's too (Alt+Tab, Cmd+Shift+3).
+fn title_key(k: K, held: &HashSet<K>) -> bool {
+    if [K::LAlt, K::RAlt, K::LGui, K::RGui].iter().any(|m| held.contains(m)) {
+        return false;
+    }
+    !matches!(
+        k,
+        K::LShift | K::RShift | K::LCtrl | K::RCtrl | K::LAlt | K::RAlt | K::LGui | K::RGui | K::Mode
+            | K::PrintScreen | K::SysReq | K::Power | K::Sleep | K::Wake
+            | K::Mute | K::VolumeUp | K::VolumeDown
+            | K::MediaPlay | K::MediaPause | K::MediaRecord | K::MediaFastForward | K::MediaRewind | K::MediaNextTrack
+            | K::MediaPreviousTrack | K::MediaStop | K::MediaEject | K::MediaPlayPause | K::MediaSelect
+    )
+}
+
+/// Controller buttons the title takes: all but the system's (Guide; `Misc1`
+/// is Share / Capture / the microphone, and on a Steam Deck a thumb resting on
+/// a stick).
+fn title_button(b: Button) -> bool {
+    !matches!(b, Button::Guide | Button::Misc1)
 }
 
 fn axis(s: &mut State, a: Axis, v: i16) {
@@ -509,10 +695,22 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         (0.0, 0.0)
     };
     // In gameplay the mouse is always captured (hidden, kept in the
-    // window); it aims only while aiming.
+    // window), but only while the window has the focus; it aims only while
+    // aiming.
     if let Some(g) = h.gfx.as_mut() {
-        g.window.set_relative(active);
+        g.window.set_relative(active && !s.away && g.window.focused());
+        if active {
+            g.window.set_cursor(s.away);
+        }
     }
+    // The window was left, or the controller unplugged: the game's menu is
+    // asked for at each step until it is open (the game refuses it at
+    // moments) or gameplay ends some other way.
+    if s.pause_ask && !active {
+        s.pause_ask = false;
+        log_input(|| format!("gameplay: paused (or over), frame {frame}"));
+    }
+    player::ask_menu(s.pause_ask);
     let (dx, dy) = if active { direction(s, aiming) } else { (0.0, 0.0) };
     let moving = dx != 0.0 || dy != 0.0;
     let at = (STICK_CENTRE.0 + dx * STICK_RADIUS, STICK_CENTRE.1 + dy * STICK_RADIUS);
@@ -868,8 +1066,228 @@ fn play_taps(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
 /// pressed by A / Enter / Space, B / Esc / Backspace presses the back button.
 fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     let now = h.ui.now();
-    let btns = lyt::buttons();
-    let list = focusable(&btns);
+    let mut btns = lyt::buttons();
+    let main = main_menu(&btns);
+    // The port's round button, above the game's wrench and as much there as it
+    // (it comes when the planks have slid in). It is one more button of the
+    // screen to the focus box and the mouse.
+    let wrench = btns.iter().find(|b| b.name == "BtnOption").map(|b| b.enabled);
+    s.button_on = main && wrench == Some(true);
+    if s.button_on {
+        let rect = achievements_ui::BUTTON_RECT;
+        btns.push(lyt::Btn { name: achievements_ui::BUTTON.into(), root: "port".into(), kind: lyt::Kind::Button, enabled: true, rect });
+    }
+    // (Under a dialog of the game's it stays, disabled, as the wrench does.)
+    let under_dialog = wrench.is_some() && btns.iter().any(|b| b.name == "BtnNo") && btns.iter().any(|b| b.name == "BtnCoinShoot");
+    s.button_fade.go(now, s.button_on || under_dialog);
+    if s.over_open && !main {
+        close_over(s, now, frame);
+    }
+    // (Looked at once, before the input changes what it compares with.)
+    let waits = settling(s, &focusable(&btns), now);
+    if s.over_open {
+        over_input(h, c, s, frame, now);
+    } else {
+        menu_input(h, c, s, frame, &btns, waits);
+        // (A window opened just now: the finger or mouse that ended on it is spent.)
+        s.released = None;
+    }
+    if c.halt != 0 {
+        return;
+    }
+    menu_draw(h, s, frame, &btns, main, waits);
+}
+
+/// Opens one of the port's windows: what is held, or touching the game, is
+/// spent, so the press that opened it can't answer it.
+fn open_over(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, which: Over) {
+    log_input(|| format!("menu: {which:?} opened, frame {frame}"));
+    s.over = Some(which);
+    s.over_open = true;
+    s.quit_yes = false;
+    s.list = Default::default();
+    s.nav_dir = menu_dir(s);
+    s.nav_next = h.ui.now() + NAV_DELAY;
+    s.stale_keys = s.keys.clone();
+    s.stale_pad = s.pad.clone();
+    (s.press, s.released, s.hover) = (None, None, None);
+    s.wheel = 0;
+    s.taps.clear();
+    s.mouse_blocked = true;
+    touch::cancel_all(h, c);
+    if s.scheme == Scheme::Controller {
+        s.pointer_on = false;
+    }
+}
+
+/// Closes it (it fades out); the press that did is spent too.
+fn close_over(s: &mut State, now: f64, frame: u64) {
+    log_input(|| format!("menu: {:?} closed, frame {frame}", s.over));
+    s.over_open = false;
+    s.stale_keys = s.keys.clone();
+    s.stale_pad = s.pad.clone();
+    (s.press, s.released, s.hover) = (None, None, None);
+    s.nav_dir = menu_dir(s);
+    s.nav_next = now + NAV_DELAY;
+    if s.scheme == Scheme::Controller {
+        s.pointer_on = false;
+    }
+}
+
+/// A held direction that moves now: at its press, then repeated.
+fn nav(s: &mut State, now: f64) -> Option<(i32, i32)> {
+    let dir = menu_dir(s);
+    if dir == (0, 0) {
+        s.nav_dir = dir;
+        return None;
+    }
+    if dir == s.nav_dir && now < s.nav_next {
+        return None;
+    }
+    s.nav_next = now + if dir != s.nav_dir { NAV_DELAY } else { NAV_REPEAT };
+    s.nav_dir = dir;
+    Some(dir)
+}
+
+/// The right stick moves the pointer (shown from its first move), the first
+/// time from `from`, the focused button. Like the mouse, it only takes the
+/// box while it moves: the D-pad's choice stands until then.
+fn stick_pointer(s: &mut State, now: f64, from: Option<(f32, f32)>) {
+    let dt = (now - s.menu_t).clamp(0.0, 0.1) as f32;
+    s.menu_t = now;
+    let (rx, ry) = dead_zone(s.rstick);
+    if (rx, ry) != (0.0, 0.0) {
+        let from = if s.pointer_on { s.mouse_at } else { None }.or(from).unwrap_or(POINTER_START);
+        // Kept on screen (its tip is its spot; the arrow is drawn below
+        // and right of it).
+        let at = ((from.0 + rx * POINTER_SPEED * dt).clamp(0.0, 470.0), (from.1 + ry * POINTER_SPEED * dt).clamp(0.0, 310.0));
+        s.mouse_at = Some(at);
+        s.hover = Some(at);
+        s.pointer_on = true;
+    }
+}
+
+/// The input of the port's window that is open.
+fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
+    let Some(which) = s.over else { return };
+    s.any_press = false;
+    let box_at = match which {
+        Over::Quit => (if s.quit_yes { 285.0 } else { 195.0 }, 176.0),
+        Over::Achievements => {
+            let r = s.list.rect();
+            (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)
+        }
+    };
+    stick_pointer(s, now, Some(box_at));
+    let hover = s.hover.take();
+    let dir = nav(s, now);
+    let confirm = down(s, &[K::Return, K::KpEnter, K::Space], &[Button::A]);
+    let confirm = pressed(s, "over_confirm", confirm);
+    let back = down(s, &[K::Escape, K::Backspace], &[Button::B]);
+    let back = pressed(s, "over_back", back) | std::mem::take(&mut s.right_back);
+    let prev = down(s, &[K::Q, K::PageUp], &[Button::LeftShoulder]);
+    let next = down(s, &[K::E, K::PageDown], &[Button::RightShoulder]);
+    let page = pressed(s, "over_next", next) as i32 - pressed(s, "over_prev", prev) as i32;
+    let wheel = std::mem::take(&mut s.wheel);
+    let released = s.released.take();
+    match which {
+        Over::Quit => {
+            if let Some(yes) = hover.and_then(quit::button_at) {
+                s.quit_yes = yes;
+            }
+            if let Some((x, _)) = dir.filter(|d| d.0 != 0) {
+                if s.quit_yes != (x > 0) {
+                    s.quit_yes = x > 0;
+                    s.sounds.push((frame, SOUND_MOVE));
+                }
+            }
+            // A click or a tap: let go on the button it began on.
+            let clicked = released.and_then(|p| quit::button_at(p.at).filter(|&b| quit::button_at(p.from) == Some(b)));
+            let answer = if back { Some(false) } else { clicked.or(confirm.then_some(s.quit_yes)) };
+            if let Some(yes) = answer {
+                press_sound(s, frame);
+                if yes {
+                    log_input(|| format!("menu: quit (Yes), frame {frame}"));
+                    if let Some(g) = h.gfx.as_mut() {
+                        g.window.quit = true;
+                    }
+                } else {
+                    close_over(s, now, frame);
+                }
+            }
+        }
+        Over::Achievements => {
+            let rows = achievements::LIST.len();
+            if let Some(r) = hover.and_then(|p| s.list.row_at(p, rows)) {
+                s.list.sel = r;
+            }
+            let mut moved = false;
+            if let Some((_, y)) = dir.filter(|d| d.1 != 0) {
+                moved |= s.list.step(y, rows);
+            }
+            if page != 0 {
+                moved |= s.list.page(page, rows);
+            }
+            if wheel != 0 {
+                moved |= s.list.scroll(-wheel, rows);
+                // The box stays under the mouse.
+                if let Some(r) = s.mouse_at.and_then(|p| s.list.row_at(p, rows)) {
+                    s.list.sel = r;
+                }
+            }
+            // A finger drags the list, a row at a time.
+            if let Some(p) = s.press.filter(|p| p.touch && inside(achievements_ui::PANEL, p.from)) {
+                let top = p.top as i32 + ((p.from.1 - p.at.1) / achievements_ui::ROW_STEP).round() as i32;
+                moved |= s.list.scroll(top - s.list.top as i32, rows);
+            }
+            if moved {
+                s.sounds.push((frame, SOUND_MOVE));
+            }
+            let outside = released.is_some_and(|p| !inside(achievements_ui::PANEL, p.from) && !inside(achievements_ui::PANEL, p.at));
+            if back || outside {
+                press_sound(s, frame);
+                close_over(s, now, frame);
+            }
+        }
+    }
+    // Scripted or left-over touches of the game's go on.
+    play_taps(h, c, s, frame);
+}
+
+/// How long the help icon must be the only button before it gets the box, and
+/// how long the box stays away when its button goes and no new one comes.
+const HELP_ALONE: f64 = 0.4;
+const SETTLE: f64 = 0.2;
+
+/// A button's name in `signature`: a list's rows are one thing.
+fn part(b: &lyt::Btn) -> &str {
+    if b.kind == lyt::Kind::Item { "#list" } else { &b.name }
+}
+
+/// The screen is between two: the box waits, hidden, instead of jumping to
+/// whatever is still there. The inventory's item menu enables the help icon
+/// two steps before its own options; the main menu's wrench goes a step
+/// before the other buttons.
+fn settling(s: &mut State, list: &[&lyt::Btn], now: f64) -> bool {
+    let help = !list.is_empty() && list.iter().all(|b| b.name == "BtnHelp");
+    let left = |on: &str| {
+        let before: Vec<&str> = s.signature.split(',').collect();
+        !list.is_empty() && list.iter().all(|b| part(b) != on && before.contains(&part(b)))
+    };
+    if !help && !s.box_on.as_deref().is_some_and(left) {
+        s.settle_since = None;
+        return false;
+    }
+    now - *s.settle_since.get_or_insert(now) < if help { HELP_ALONE } else { SETTLE }
+}
+
+/// The menu's own input: the game's buttons, and the port's round one.
+fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt::Btn], waits: bool) {
+    let now = h.ui.now();
+    let mut list = focusable(btns);
+    if waits {
+        list.clear();
+    }
     // The screen's buttons, a list counted once: its rows are recycled cells
     // that grow and shrink while it scrolls (that isn't a new screen or a
     // popup).
@@ -929,11 +1347,11 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         };
         // A window's own button (Next, the checkmark) first: the message
         // window's Skip, beside Next, was a popup's first new button.
-        let primary = list.iter().find(|b| is_primary(&btns, b)).copied();
+        let primary = list.iter().find(|b| is_primary(btns, b)).copied();
         let chosen = primary.or(popup).or(back_to_row).or(keep).or(first);
         s.focus = chosen.map(|b| b.centre());
         s.focus_name = chosen.filter(|b| b.kind != lyt::Kind::Item).map(|b| b.name.clone());
-        s.box_hidden = chosen.is_some_and(|b| is_primary(&btns, b));
+        s.box_hidden = chosen.is_some_and(|b| is_primary(btns, b));
         // Controller: the pointer is hidden on each new screen until the
         // right stick moves it (the user's controller rules).
         if s.scheme == Scheme::Controller {
@@ -943,21 +1361,7 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     if let Some(b) = s.focus_name.as_ref().and_then(|n| list.iter().find(|b| &b.name == n)) {
         s.focus = Some(b.centre());
     }
-    // The right stick moves the pointer (shown from its first move), from
-    // the focused button the first time. Like the mouse, it only takes the
-    // box while it moves: the D-pad's choice stands until then.
-    let dt = (now - s.menu_t).clamp(0.0, 0.1) as f32;
-    s.menu_t = now;
-    let (rx, ry) = dead_zone(s.rstick);
-    if (rx, ry) != (0.0, 0.0) {
-        let from = if s.pointer_on { s.mouse_at } else { None }.or(s.focus).unwrap_or(POINTER_START);
-        // Kept on screen (its tip is its spot; the arrow is drawn below
-        // and right of it).
-        let at = ((from.0 + rx * POINTER_SPEED * dt).clamp(0.0, 470.0), (from.1 + ry * POINTER_SPEED * dt).clamp(0.0, 310.0));
-        s.mouse_at = Some(at);
-        s.hover = Some(at);
-        s.pointer_on = true;
-    }
+    stick_pointer(s, now, s.focus);
     // The pointer moved over a button: the box goes there.
     if let Some(p) = s.hover.take() {
         if let Some(b) = list.iter().find(|b| inside(b.rect, p)) {
@@ -968,12 +1372,7 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     let cur = s.focus.and_then(|f| resolve(&list, f));
     // Direction: a press moves once, holding repeats.
-    let dir = menu_dir(s);
-    if dir == (0, 0) {
-        s.nav_dir = dir;
-    } else if dir != s.nav_dir || now >= s.nav_next {
-        s.nav_next = now + if dir != s.nav_dir { NAV_DELAY } else { NAV_REPEAT };
-        s.nav_dir = dir;
+    if let Some(dir) = nav(s, now) {
         s.focus_name = None;
         // With the box hidden the first press only shows it where it is.
         let reveal = std::mem::take(&mut s.box_hidden);
@@ -1024,15 +1423,44 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         }
     }
     let cur = s.focus.and_then(|f| resolve(&list, f));
+    // The title: "Press any key" does what it says. The press is spent: held,
+    // it does nothing on the menu that follows.
+    let any = std::mem::take(&mut s.any_press);
+    if list.is_empty() && lyt::title_tap(frame).is_some() {
+        s.stale_keys = s.keys.clone();
+        s.stale_pad = s.pad.clone();
+        if any && !s.title_go {
+            log_input(|| format!("menu: title, any key, frame {frame}"));
+            s.title_go = true;
+        }
+        // Tapped again until the game takes it: while the title fades in it
+        // ignores touches.
+        if s.title_go && s.taps.is_empty() {
+            s.taps.push((frame, 0, 240.0, 200.0));
+            s.taps.push((frame + 3, 3, 240.0, 200.0));
+        }
+    } else {
+        s.title_go = false;
+    }
     let confirm = down(s, &[K::Return, K::KpEnter, K::Space], &[Button::A]);
-    if pressed(s, "confirm", confirm) {
+    let clicked = s.released.take().is_some_and(|p| inside(achievements_ui::BUTTON_RECT, p.from) && inside(achievements_ui::BUTTON_RECT, p.at));
+    let confirm = pressed(s, "confirm", confirm);
+    if s.button_on && (clicked || confirm && cur.is_some_and(|b| b.name == achievements_ui::BUTTON)) {
+        press_sound(s, frame);
+        // The box is on the button when the list closes.
+        s.focus = list.iter().find(|b| b.name == achievements_ui::BUTTON).map(|b| b.centre());
+        s.focus_name = None;
+        open_over(h, c, s, frame, Over::Achievements);
+        return;
+    }
+    if confirm {
         match cur {
             Some(b) => {
                 log_input(|| format!("menu: press {} ({}), frame {frame}", b.name, b.root));
                 let b = b.clone();
                 queue_press(s, frame, &b);
             }
-            // No buttons (the title screen: touch anywhere).
+            // No buttons: touch anywhere.
             None => {
                 log_input(|| format!("menu: tap the screen, frame {frame}"));
                 s.taps.push((frame, 0, 240.0, 200.0));
@@ -1044,21 +1472,26 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     // checkmark / arrow, as A and Enter do.
     let action = down(s, &[K::E], &[]);
     if pressed(s, "window_action", action) {
-        if let Some(b) = btns.iter().find(|b| is_primary(&btns, b)) {
+        if let Some(b) = btns.iter().find(|b| is_primary(btns, b)) {
             log_input(|| format!("menu: action {} ({}), frame {frame}", b.name, b.root));
             let b = b.clone();
             queue_press(s, frame, &b);
         }
     }
     let back = down(s, &[K::Escape, K::Backspace], &[Button::B]);
-    let quit = main_menu(&btns);
-    if pressed(s, "back", back) {
-        if quit {
-            log_input(|| format!("menu: quit (main menu), frame {frame}"));
-            if let Some(g) = h.gfx.as_mut() {
-                g.window.quit = true;
+    let back = pressed(s, "back", back);
+    // A right click does the same, but nothing on the main menu, and never skips a
+    // cutscene or message: the button is often still held, or pressed again,
+    // from aiming when one starts.
+    let right = std::mem::take(&mut s.right_back);
+    if back || right {
+        if main_menu(btns) {
+            if back {
+                press_sound(s, frame);
+                open_over(h, c, s, frame, Over::Quit);
+                return;
             }
-        } else if let Some(b) = back_button(&btns) {
+        } else if let Some(b) = back_button(btns).filter(|b| back || b.name != lyt::MESSAGE_SKIP) {
             // With what could block it: presses still queued, fingers down.
             let held: Vec<usize> = h.touch.fingers.iter().enumerate().filter(|(_, f)| f.down).map(|(i, _)| i).collect();
             let game = if b.name == lyt::MESSAGE_SKIP { format!(", {}", player::skip_state(h)) } else { String::new() };
@@ -1112,6 +1545,20 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         }
     }
     play_taps(h, c, s, frame);
+}
+
+/// The menu's drawing: the actions bar, the keys of the message windows, the
+/// title's line, the port's round button and window, the pointer.
+fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: bool, waits: bool) {
+    let now = h.ui.now();
+    let mut list = focusable(btns);
+    if waits {
+        list.clear();
+    }
+    let cur = s.focus.and_then(|f| resolve(&list, f));
+    if !waits {
+        s.box_on = cur.map(|b| part(b).to_string());
+    }
     // The actions bar: what this screen really has.
     let has = |n: &str| btns.iter().any(|b| b.name == n && b.enabled);
     let mut acts = Vec::new();
@@ -1120,7 +1567,7 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     if quit {
         acts.push(Act::Quit);
-    } else if let Some(b) = back_button(&btns) {
+    } else if let Some(b) = back_button(btns) {
         acts.push(if b.name == "BtnSkip" { Act::Skip } else { Act::Back });
     }
     if has("BtnHelp") {
@@ -1151,9 +1598,15 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         acts.clear();
     }
     lyt::keep_clear(actions::rect(s.scheme, &acts));
-    let mut ui = actions::frame(s.scheme, &acts);
+    // The port's window: the menu's own bar and box give way to its.
+    let over = s.over_fade.go(now, s.over_open);
+    if over <= 0.0 && !s.over_open {
+        s.over = None;
+    }
+    let under = 1.0 - over;
+    let mut ui: Vec<crate::gfx::Ui> = actions::frame(s.scheme, &acts).into_iter().map(|u| u.faded(under)).collect();
     for b in take {
-        let (key, face) = if is_primary(&btns, b) { ("E", "A") } else { ("Esc", "B") };
+        let (key, face) = if is_primary(btns, b) { ("E", "A") } else { ("Esc", "B") };
         let (cx, cy) = b.centre();
         ui.extend(actions::prompt(s.scheme, key, face, (cx, cy + b.rect[3] / 2.0 + TAKE_KEY_GAP), TAKE_KEY));
     }
@@ -1167,17 +1620,36 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         }
         ui.push(crate::gfx::Ui::SysText(CREDIT_AT, CREDIT.into(), CREDIT_CAP, false, 0.5, [0.97, 0.97, 0.97, 1.0]));
     }
+    if s.button_fade.a > 0.0 {
+        let a = s.button_fade.a;
+        ui.extend(achievements_ui::button().into_iter().map(|u| u.faded(a)));
+        if cur.is_some_and(|b| b.name == achievements_ui::BUTTON) {
+            ui.extend(achievements_ui::button_name().into_iter().map(|u| u.faded(a * under)));
+        }
+    }
+    let mut focus = cur.filter(|_| !s.box_hidden).map(|b| b.rect);
+    if let Some(which) = s.over.filter(|_| over > 0.0) {
+        use crate::gfx::Ui;
+        ui.extend(focus.take().map(|r| Ui::Select(r, under)));
+        ui.push(Ui::Rect([0.0, 0.0, 480.0, 320.0], crate::palette::rgba(crate::palette::INK, 0.6 * over)));
+        let (window, acts): (_, &[Act]) = match which {
+            Over::Quit => (quit::ui(s.quit_yes), &[Act::Select, Act::Back]),
+            Over::Achievements => (achievements_ui::list(&achievements::rows(), s.list), &[Act::Move, Act::Page, Act::Back]),
+        };
+        ui.extend(window.into_iter().chain(actions::frame(s.scheme, acts)).map(|u| u.faded(over)));
+    }
     ui.extend(header(h));
     if let Some(g) = h.gfx.as_mut() {
         s.last_row = cur.filter(|b| b.kind == lyt::Kind::Item).map(|b| b.centre());
-        g.focus = cur.filter(|_| !s.box_hidden).map(|b| b.rect);
+        g.focus = focus;
         g.ui = ui;
         // The port's pointer where the mouse (or the right stick) last put it
         // (the system cursor is hidden: one pointer on screen). Keyboard and
         // mouse: always; controller: once the right stick has moved it.
-        let shown = s.pointer_on || s.scheme != Scheme::Controller;
+        // Without the focus the system's own cursor shows instead.
+        let shown = !s.away && (s.pointer_on || s.scheme != Scheme::Controller);
         g.pointer = shown.then(|| s.mouse_at.unwrap_or(POINTER_START));
-        g.window.set_cursor(false);
+        g.window.set_cursor(s.away);
     }
 }
 
@@ -1204,7 +1676,7 @@ fn header(h: &Host) -> Vec<crate::gfx::Ui> {
 /// Gameplay's own drawing: the interact prompt (the key next to the game's
 /// action icon under its message window, lyt.rs `event_prompt`), the
 /// controls picture (F1 / View) and the scheme notice.
-fn gameplay_ui(h: &mut Host, s: &State) {
+fn gameplay_ui(h: &mut Host, s: &mut State) {
     lyt::keep_clear(None);
     if let Some(g) = h.gfx.as_mut() {
         g.pointer = None;
@@ -1221,6 +1693,11 @@ fn gameplay_ui(h: &mut Host, s: &State) {
     let (c, r) = (HELP_AT, HELP_SIZE / 2.0);
     ui.push(crate::gfx::Ui::Icon([c.0 - r, c.1 - r, HELP_SIZE, HELP_SIZE], crate::textures::ICON_HELP, HELP_TINT));
     ui.extend(actions::prompt_pad(s.scheme, "F1", actions::Pad::View, (c.0, c.1 + r + HELP_KEY_GAP), HELP_KEY));
+    // Looking through a scope: it zooms (the controls are on the picture).
+    let zoom = s.zoom_bar.go(h.ui.now(), player::scoped());
+    if zoom > 0.0 {
+        ui.extend(actions::frame(s.scheme, &[Act::Zoom]).into_iter().map(|u| u.faded(zoom)));
+    }
     ui.extend(controls::frame(h.ui.now(), s.scheme));
     ui.extend(header(h));
     if let Some(g) = h.gfx.as_mut() {
@@ -1231,7 +1708,8 @@ fn gameplay_ui(h: &mut Host, s: &State) {
 /// Scripted keys / buttons / axes (`--key`) due at presented frame `frame`, as
 /// window events (the run loop adds them to the real ones, so a scripted press
 /// does exactly what a real one does, a movie skip included).
-pub fn due_script(frame: u64) -> Vec<Input> {
+pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
+    crate::window::unplug_test_pad(frame);
     let mut ks = KEY_SCRIPT.lock().unwrap();
     let mut out = Vec::new();
     while let Some(&(f, e)) = ks.first() {
@@ -1247,9 +1725,112 @@ pub fn due_script(frame: u64) -> Vec<Input> {
             Scripted::RightMouse(d) => Input::RightMouse(d),
             Scripted::MouseMove(x, y) => Input::MouseDelta(x, y),
             Scripted::Wheel(n) => Input::Wheel(n),
+            // These go through SDL's queue: the window reads them at the
+            // next pass, as real ones.
+            Scripted::Press(touch, phase, x, y) => {
+                let (px, py, w, h) = window.picture();
+                crate::window::fake::press(touch, phase, px + x / 480.0 * w, py + y / 320.0 * h);
+                continue;
+            }
+            Scripted::Away(away) => {
+                crate::window::fake::focus(!away);
+                continue;
+            }
         });
     }
     out
+}
+
+/// The hidden back and store buttons can't be clicked by accident: a press on
+/// one is dropped, with its moves and its release.
+fn blocked(s: &mut State, phase: u32, at: Option<(f32, f32)>, frame: u64) -> bool {
+    if phase == 0 && !player::in_gameplay(frame) {
+        let on_back = |b: &lyt::Btn| (b.name == lyt::BACK || b.name == lyt::STORE) && b.enabled && at.is_some_and(|q| inside(b.rect, q));
+        s.mouse_blocked = lyt::buttons().iter().any(on_back);
+    }
+    let b = s.mouse_blocked;
+    if phase == 3 {
+        s.mouse_blocked = false;
+    }
+    b
+}
+
+/// A press that is the port's own: on its round button, or anywhere while one
+/// of its windows is open. The game doesn't get it (nor its moves and release).
+fn own_press(s: &mut State, touch: bool, phase: u32, at: Option<(f32, f32)>) -> bool {
+    let at = at.unwrap_or((-1.0, -1.0));
+    if phase == 0 {
+        s.press = (s.over_open || s.button_on && inside(achievements_ui::BUTTON_RECT, at)).then_some(Press { touch, from: at, at, top: s.list.top });
+        return s.press.is_some();
+    }
+    let Some(p) = s.press.as_mut() else { return false };
+    p.at = at;
+    if phase == 3 {
+        s.released = s.press.take();
+    }
+    true
+}
+
+/// What the screen allows the achievement notice now.
+fn notice_screen(h: &Host, s: &mut State, frame: u64) -> Screen {
+    let btns = lyt::buttons();
+    let has = |n: &str| btns.iter().any(|b| b.name == n && b.enabled);
+    // A cutscene or a message of the game's: its Next / Skip.
+    let said = btns.iter().any(|b| b.enabled && (b.root == lyt::TAKE_WINDOW || b.root == lyt::MESSAGE_WINDOW || b.root == lyt::EVENT || b.name == lyt::MESSAGE_SKIP));
+    let gameplay = player::in_gameplay(frame);
+    let main_menu = main_menu(&btns);
+    // The menus during a mission are the pause menu's, until its results (a
+    // page with Next, or Retry) or another menu.
+    if gameplay {
+        s.in_mission = true;
+    } else if main_menu || !said && has("BtnNext") || has("BtnRetry") || has("BtnStart") || has(lyt::MODE) {
+        s.in_mission = false;
+    }
+    if h.ui.movie.is_some() || s.over.is_some() || said || s.pause_ask {
+        return Screen::Busy;
+    }
+    if gameplay {
+        if controls::shown() {
+            return Screen::Busy;
+        }
+        if !s.away && (s.knife_up || player::weapon_up()) {
+            return Screen::Aiming;
+        }
+    } else if s.in_mission || !btns.iter().any(|b| b.enabled) || main_menu && !s.button_on {
+        return Screen::Busy;
+    }
+    // (After the others: leaving the window in gameplay opens the pause menu,
+    // and a notice must not stay over it.)
+    if s.away {
+        return Screen::Away;
+    }
+    Screen::Free { main_menu, gameplay, taken: lyt::taken() }
+}
+
+/// The achievement notice, over everything but the pointer.
+fn achievement_notice(h: &mut Host, s: &mut State, frame: u64) {
+    let screen = notice_screen(h, s, frame);
+    let did = s.note.frame(h.ui.now(), achievements::take_new(), &screen);
+    if did.shown {
+        s.sounds.push((frame, SOUND_TAKEN));
+        log_input(|| format!("achievement notice up, frame {frame}"));
+    }
+    if !did.finished.is_empty() {
+        achievements::notified(&did.finished);
+    }
+    if let Some(g) = h.gfx.as_mut() {
+        g.ui.extend(s.note.ui());
+    }
+}
+
+/// Nothing is held on the controller any more (the focus was lost, or it was
+/// unplugged: its releases won't come).
+fn let_go_pad(s: &mut State) {
+    s.pad.clear();
+    s.stick = (0.0, 0.0);
+    s.rstick = (0.0, 0.0);
+    s.lt = 0.0;
+    s.rt = 0.0;
 }
 
 /// Window events and scripted input: called by the run loop on every pass.
@@ -1263,6 +1844,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Key(k, true, _) => {
                 INPUT_LOG.lock().unwrap().keys += 1;
                 log_input(|| format!("key {} down, frame {frame}", k.name()));
+                s.any_press |= title_key(k, &s.keys);
                 s.keys.insert(k);
                 notice::used(Scheme::Keyboard, now);
             }
@@ -1272,6 +1854,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Pad(b, true, d) => {
                 INPUT_LOG.lock().unwrap().buttons += 1;
                 log_input(|| format!("controller {b:?} down, frame {frame}"));
+                s.any_press |= title_button(b);
                 s.pad.insert(b);
                 s.pad_kind.insert(b, d);
                 notice::used(Scheme::Controller, now);
@@ -1285,10 +1868,15 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 if v.unsigned_abs() as f32 > 32767.0 * if trigger { 0.5 } else { DEAD_ZONE } {
                     notice::used(Scheme::Controller, now);
                 }
-                axis(s, a, v)
+                // A trigger is a button to the title's "Press any key".
+                let before = s.lt.max(s.rt);
+                axis(s, a, v);
+                s.any_press |= trigger && before <= 0.5 && s.lt.max(s.rt) > 0.5;
             }
             Input::RightMouse(d) => {
                 s.right_mouse = d;
+                // A new press in a menu: back (one held from gameplay isn't).
+                s.right_back = d && !player::in_gameplay(frame);
                 notice::used(Scheme::Keyboard, now);
             }
             Input::Hover(x, y) => {
@@ -1310,19 +1898,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     let g = player::in_gameplay(frame);
                     log_input(|| format!("click at ({x:.0}, {y:.0}), {}, frame {frame}", if g { "gameplay (not passed on)" } else { "menu" }));
                 }
+                s.any_press |= p == 0;
                 let at = touch::window_to_landscape(h, x, y);
                 s.hover = at;
                 s.mouse_at = at;
                 s.pointer_on = true;
-                // The hidden back and store buttons can't be clicked by accident.
-                if p == 0 && !player::in_gameplay(frame) {
-                    let on_back = |b: &lyt::Btn| (b.name == lyt::BACK || b.name == lyt::STORE) && b.enabled && at.is_some_and(|q| inside(b.rect, q));
-                    s.mouse_blocked = lyt::buttons().iter().any(on_back);
-                }
-                if s.mouse_blocked {
-                    if p == 3 {
-                        s.mouse_blocked = false;
-                    }
+                if own_press(s, false, p, at) || blocked(s, p, at, frame) {
                     continue;
                 }
                 // Left click while aiming with the right button (or with the
@@ -1333,24 +1914,46 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     if p == 3 {
                         s.mouse_fire = false;
                     }
-                } else if player::in_gameplay(frame) {
-                    // Captured (no cursor): a click doesn't touch the HUD.
+                } else if p != 3 && player::in_gameplay(frame) {
+                    // Captured (no cursor): a click doesn't touch the HUD. (A
+                    // release always goes on: its press may have been in the
+                    // menu before; the finger would stay down.)
                 } else {
                     touch::mouse(h, c, p, x, y);
                 }
             }
+            // A touchscreen tap: presses what it touches in menus; the
+            // prompts, the scheme and the pointer stay as they are. In
+            // gameplay nothing (but a finger down from a menu is lifted).
+            Input::Tap(p, x, y) => {
+                let in_game = player::in_gameplay(frame);
+                if p == 0 {
+                    log_input(|| format!("touchscreen tap at ({x:.0}, {y:.0}), {}, frame {frame}", if in_game { "gameplay (not passed on)" } else { "menu" }));
+                }
+                let at = touch::window_to_landscape(h, x, y);
+                if own_press(s, true, p, at) || blocked(s, p, at, frame) || (in_game && p != 3) {
+                    continue;
+                }
+                s.any_press |= p == 0;
+                if p != 3 {
+                    s.hover = at;
+                }
+                touch::mouse(h, c, p, x, y);
+            }
             Input::Focus(on) => {
                 log_input(|| format!("window {} the keyboard focus, frame {frame}", if on { "got" } else { "lost" }));
+                s.away = !on;
+                s.pause_ask = !on && may_pause() && player::in_gameplay(frame);
                 if !on {
                     // Nothing stays held while another window has the keys.
                     s.keys.clear();
                     s.right_mouse = false;
                     s.mouse_fire = false;
                     s.mouse_blocked = false;
-                    s.pad.clear();
-                    s.stick = (0.0, 0.0);
-                    s.lt = 0.0;
-                    s.rt = 0.0;
+                    s.right_back = false;
+                    s.any_press = false;
+                    (s.press, s.released) = (None, None);
+                    let_go_pad(s);
                     s.wheel = 0;
                     // A touch down now (a mouse button, a queued menu tap)
                     // would never be lifted: the game would ignore every
@@ -1363,11 +1966,13 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 }
             }
             Input::PadPlugged(false) => {
+                // The last one, and the player was using it: pause.
+                if pads(h) == 0 && notice::scheme(1) == Scheme::Controller && may_pause() && player::in_gameplay(frame) {
+                    log_input(|| format!("gameplay: controller unplugged, frame {frame}"));
+                    s.pause_ask = true;
+                }
                 notice::disconnected(pads(h), now);
-                s.pad.clear();
-                s.stick = (0.0, 0.0);
-                s.lt = 0.0;
-                s.rt = 0.0;
+                let_go_pad(s);
             }
             _ => {}
         }
@@ -1377,6 +1982,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     }
     s.scheme = notice::scheme(pads(h));
     touch::pump_script(h, c);
+    player::test_clear(h, c, frame);
     crate::font::poll(h);
     if c.halt != 0 || h.gfx.is_none() {
         return;
@@ -1399,6 +2005,13 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         if let Some(g) = h.gfx.as_mut() {
             g.focus = None;
         }
+        if in_game {
+            s.button_on = false;
+            s.over_open = false;
+            s.over = None;
+            (s.over_fade, s.button_fade) = Default::default();
+        }
+        s.zoom_bar = Fade::default();
     }
     gameplay(h, c, s, frame);
     if c.halt != 0 {
@@ -1407,6 +2020,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     if !in_game {
         menu(h, c, s, frame);
     } else {
+        s.any_press = false;
         // The wheel steps a scope's zoom: away from the user in, towards
         // the user out (player.rs `zoom`).
         if s.wheel != 0 && player::scoped() {
@@ -1418,5 +2032,68 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             play_taps(h, c, s, frame);
         }
         gameplay_ui(h, s);
+    }
+    if c.halt == 0 {
+        achievement_notice(h, s, frame);
+        play_sounds(h, c, s, frame);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_takes_any_key() {
+        let none = HashSet::new();
+        for k in [K::E, K::Escape, K::F1, K::Return, K::Space, K::Up, K::Tab, K::_5, K::Kp0] {
+            assert!(title_key(k, &none), "{k:?}");
+        }
+        for k in [K::LShift, K::RCtrl, K::RAlt, K::LGui, K::PrintScreen, K::VolumeUp, K::Mute, K::MediaPlayPause] {
+            assert!(!title_key(k, &none), "{k:?}");
+        }
+        // Alt+Tab, Cmd+Shift+3: the system's. Shift + a key counts.
+        assert!(!title_key(K::Tab, &HashSet::from([K::LAlt])));
+        assert!(!title_key(K::_3, &HashSet::from([K::LGui, K::LShift])));
+        assert!(title_key(K::A, &HashSet::from([K::LShift])));
+        for b in [Button::Start, Button::B, Button::Back, Button::DPadUp, Button::LeftShoulder] {
+            assert!(title_button(b), "{b:?}");
+        }
+        assert!(!title_button(Button::Guide) && !title_button(Button::Misc1));
+    }
+
+    #[test]
+    fn box_waits_between_two_screens() {
+        let btn = |name: &str| lyt::Btn { name: name.into(), root: String::new(), kind: lyt::Kind::Button, enabled: true, rect: [10.0, 10.0, 40.0, 40.0] };
+        let (help, equip, start, wrench) = (btn("BtnHelp"), btn("BtnEquip"), btn("BtnStart"), btn("BtnOption"));
+        let mut s = State::default();
+        // An item's menu: nothing, the help icon, then the options.
+        assert!(!settling(&mut s, &[], 1.0));
+        assert!(settling(&mut s, &[&help], 1.1));
+        assert!(!settling(&mut s, &[&equip], 1.2));
+        // A page with nothing else: after a moment it can be chosen.
+        assert!(settling(&mut s, &[&help], 2.0));
+        assert!(!settling(&mut s, &[&help], 2.5));
+        // The wrench (with the box) goes first; a new button doesn't wait.
+        s.signature = "BtnStart,BtnOption".into();
+        s.box_on = Some("BtnOption".into());
+        assert!(!settling(&mut s, &[&start, &wrench], 3.0));
+        assert!(settling(&mut s, &[&start], 3.1));
+        assert!(!settling(&mut s, &[&start, &equip], 3.15));
+        assert!(settling(&mut s, &[&start], 3.2));
+        assert!(!settling(&mut s, &[&start], 3.45));
+        // The box on another button: that one stays.
+        s.box_on = Some("BtnStart".into());
+        assert!(!settling(&mut s, &[&start], 4.0));
+    }
+
+    #[test]
+    fn hidden_button_press_is_dropped_to_its_release() {
+        let mut s = State { mouse_blocked: true, ..Default::default() };
+        // The moves and the release of a blocked press, then the next one.
+        assert!(blocked(&mut s, 1, None, 0));
+        assert!(blocked(&mut s, 3, None, 0));
+        assert!(!blocked(&mut s, 0, None, 0));
+        assert!(!blocked(&mut s, 3, None, 0));
     }
 }

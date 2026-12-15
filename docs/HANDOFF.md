@@ -1,5 +1,9 @@
 # Handoff: RE4 iOS recomp, end of session 1 (2026-12-02)
 
+> **History only.** This is how the project stood after its first session. The changes it calls uncommitted are long
+> committed, and the keys have changed since. For the current state read `README.md`, `docs/DESIGN-CONTROLS.md` and the end of
+> `docs/DEVELOPMENT.md`.
+
 Read with `docs/DEVELOPMENT.md` (full log of what was found) and `docs/HANDOFF-FROM-REVS.md` (engine knowledge from
 the RE: Mercenaries VS. port, which this repo is built from).
 

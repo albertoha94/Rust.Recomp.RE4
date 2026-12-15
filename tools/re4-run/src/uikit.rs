@@ -324,7 +324,7 @@ fn pass(h: &mut Host, c: &mut Cpu, poll: bool) -> Option<(f64, f64, bool)> {
             }
         }
         if let Some(g) = h.gfx.as_ref() {
-            events.extend(crate::input::due_script(g.frames));
+            events.extend(crate::input::due_script(g.frames, &g.window));
         }
         // A movie on screen takes the input: any press skips it.
         if h.ui.movie.is_some() {
@@ -338,7 +338,7 @@ fn pass(h: &mut Host, c: &mut Cpu, poll: bool) -> Option<(f64, f64, bool)> {
             // Presses go to the movie; releases still reach the game (a key
             // held from before the movie mustn't stay down).
             use crate::window::Input as I;
-            events.retain(|e| !matches!(e, I::Key(_, true, _) | I::Pad(_, true, _) | I::Mouse(0 | 1, ..)));
+            events.retain(|e| !matches!(e, I::Key(_, true, _) | I::Pad(_, true, _) | I::Mouse(0 | 1, ..) | I::Tap(0 | 1, ..)));
         }
         crate::input::pump(h, c, events);
         movie_frame(h);
@@ -609,7 +609,7 @@ fn skips_movie(e: &crate::window::Input) -> bool {
             matches!(k, S::Return | S::KpEnter | S::Space | S::Escape | S::E | S::Backspace)
         }
         Input::Pad(_, true, _) => true,
-        Input::Mouse(0, ..) => true,
+        Input::Mouse(0, ..) | Input::Tap(0, ..) => true,
         _ => false,
     }
 }

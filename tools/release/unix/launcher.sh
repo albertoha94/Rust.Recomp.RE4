@@ -11,12 +11,15 @@
 #   Linux: ${XDG_DATA_HOME:-~/.local/share}/Rust.Recomp.RE4/
 #     game/   re4-prepare --out (the recompiled game, upscaled images, prepare.log)
 #     home/   re4-run --home (saves, settings)
+#     options.txt   the player's options for re4-run (made at the first start,
+#             never overwritten): see read_options
 # Environment:
 #   RE4_DATA=<folder>  use this data folder instead
 #   RE4_IPA=<file>     the .ipa to set up from (no file picker)
 #   RE4_HIDDEN=1       no dialogs at all (progress and errors go to stderr); re4-run
 #                      also keeps its window hidden (scripted test runs)
-# Arguments are passed on to re4-run (--windowed, --scale=N, --mute, ...).
+# Arguments are passed on to re4-run (--windowed, --scale=N, --mute, ...), after
+# the ones in options.txt: the same option given here wins.
 
 HERE=$(cd "$(dirname "$0")" && pwd)
 if [ -n "$APPDIR" ] && [ -x "$APPDIR/re4/re4-run" ]; then
@@ -196,9 +199,48 @@ else
     }
 fi
 
+# --- options.txt ---------------------------------------------------------------
+
+# The file as it is first made: every option switched off.
+options_template() {
+    cat <<'EOF'
+# Options of Resident Evil 4 Mobile Edition (Rust.Recomp.RE4).
+# To switch one on, delete the # in front of its line, save, and start the game.
+# One option per line, nothing after it. Delete this file to get a new one.
+
+# Volume of music, effects and movies: 0 (silent) to 100 (the game's own level).
+#--volume=50
+
+# Color of the laser sight: blue, green or yellow (red without this line).
+#--laser=blue
+
+# The game's own images instead of the AI-upscaled ones.
+#--textures=original
+
+# Frames drawn per second: 60 (without this line), 40, or 20 as on the iPhone.
+#--fps=40
+
+# Sharpness: 1 (as on the iPhone) to 8. Without this line it fits your screen; lower it if the game is slow.
+#--scale=3
+
+# Start in a window instead of full screen.
+#--windowed
+EOF
+}
+
+# Prints the options switched on in options.txt, one per line: the lines that
+# start with --, without the spaces around them. Any line endings (Windows'
+# and old Mac ones too); everything else in the file is ignored. Nothing in it
+# is ever run as shell.
+read_options() {
+    [ -f "$DATA/options.txt" ] || return 0
+    LC_ALL=C tr '\r' '\n' < "$DATA/options.txt" | LC_ALL=C sed -n -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^--./p'
+}
+
 # --- setup -------------------------------------------------------------------
 
 mkdir -p "$GAME" "$STATE" "$DATA/home" || { say_error "Can't create $DATA"; exit 1; }
+[ -e "$DATA/options.txt" ] || options_template > "$DATA/options.txt" || echo "$TITLE: can't write $DATA/options.txt" >&2
 VERSION=$(cat "$BIN/VERSION" 2>/dev/null)
 
 # Setup runs unless this package already finished it.
@@ -251,4 +293,18 @@ $GAME/prepare.log"
 fi
 
 cd "$DATA" || exit 1
+# The file's options, each as one argument, then the command line's: re4-run
+# takes the last one of a kind.
+n=$#
+while IFS= read -r line; do
+    [ -n "$line" ] && set -- "$@" "$line"
+done <<EOF
+$(read_options)
+EOF
+while [ "$n" -gt 0 ]; do
+    arg=$1
+    shift
+    set -- "$@" "$arg"
+    n=$((n - 1))
+done
 exec "$BIN/re4-run" "$GAME" "--home=$DATA/home" "$@"

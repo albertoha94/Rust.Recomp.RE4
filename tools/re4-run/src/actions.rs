@@ -145,6 +145,10 @@ pub enum Act {
     Use,
     Combine,
     Discard,
+    /// The achievements list: up and down a row.
+    Move,
+    /// Looking through a scope: zoom in and out.
+    Zoom,
 }
 
 impl Act {
@@ -163,6 +167,8 @@ impl Act {
             Act::Use => "Use",
             Act::Combine => "Combine",
             Act::Discard => "Discard",
+            Act::Move => "Move",
+            Act::Zoom => "Zoom",
         }
     }
 
@@ -177,6 +183,8 @@ impl Act {
             Act::Equip | Act::Use => Pad::Pill("RT"),
             Act::Combine => Pad::Face("X"),
             Act::Discard => Pad::Pill("LB"),
+            Act::Move => Pad::Dpad,
+            Act::Zoom => Pad::RightStick,
         }
     }
 
@@ -194,6 +202,9 @@ impl Act {
             Act::Equip | Act::Use => &["1"],
             Act::Combine => &["2"],
             Act::Discard => &["3"],
+            Act::Move => &["W", "S"],
+            // The mouse wheel: `WHEEL`, not a key.
+            Act::Zoom => &[WHEEL],
         }
     }
 }
@@ -210,7 +221,18 @@ pub(crate) enum Pad {
     Bumpers,
     /// One bumper or trigger, a small pill.
     Pill(&'static str),
+    /// The D-pad, up and down lit.
+    Dpad,
+    /// The right stick, with an up and a down arrow.
+    RightStick,
 }
+
+/// In `Act::keys`: the mouse, its wheel lit, with an up and a down arrow.
+const WHEEL: &str = "\u{1}wheel";
+const WHEEL_W: f32 = 16.0;
+const STICK_W: f32 = 19.4;
+/// The unlit parts of the D-pad.
+const GREY: [f32; 3] = [0.40, 0.31, 0.24];
 
 /// Bumper pill width (points) and the space between the two.
 const PILL_W: f32 = 17.0;
@@ -220,6 +242,7 @@ fn pad_w(p: Pad) -> f32 {
     match p {
         Pad::Bumpers => 2.0 * PILL_W + PILL_GAP,
         Pad::Pill(_) => PILL_W,
+        Pad::RightStick => STICK_W,
         _ => PROMPT,
     }
 }
@@ -254,6 +277,9 @@ fn key_text(k: &str) -> f32 {
 }
 
 fn key_w(k: &str) -> f32 {
+    if k == WHEEL {
+        return WHEEL_W;
+    }
     (label_width(k, key_text(k)) + 6.0).max(PROMPT)
 }
 
@@ -291,6 +317,7 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
                     }
                 }
                 Pad::Pill(name) => keycap(&mut ui, device().pill(name), [x, cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]),
+                Pad::RightStick => right_stick(&mut ui, x, cy),
                 p => pad_prompt(&mut ui, p, (x + PROMPT / 2.0, cy)),
             },
             Scheme::Keyboard => {
@@ -301,7 +328,11 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
                         kx += 8.0;
                     }
                     let w = key_w(k);
-                    keycap(&mut ui, k, [kx, cy - PROMPT / 2.0, w, PROMPT]);
+                    if *k == WHEEL {
+                        wheel(&mut ui, kx, cy);
+                    } else {
+                        keycap(&mut ui, k, [kx, cy - PROMPT / 2.0, w, PROMPT]);
+                    }
                     kx += w;
                 }
             }
@@ -313,10 +344,53 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
     ui
 }
 
+/// The up and down arrows beside a symbol, centred on `cy`.
+fn up_down(ui: &mut Vec<Ui>, x: f32, cy: f32) {
+    crate::achievements_ui::arrow(ui, x, cy - 5.0, 4.6, 3.6, true);
+    crate::achievements_ui::arrow(ui, x, cy + 1.4, 4.6, 3.6, false);
+}
+
+/// The mouse with its wheel lit, from `x`.
+fn wheel(ui: &mut Vec<Ui>, x: f32, cy: f32) {
+    let (y, hi, ink) = (cy - 7.0, rgba(ACCENT_HI, 1.0), rgba(INK, 1.0));
+    ui.push(Ui::RoundRect([x, y, 10.0, 14.0], 4.5, hi, rgba(ACCENT, 1.0)));
+    ui.push(Ui::RoundRect([x + 1.0, y + 1.0, 8.0, 12.0], 3.6, [0.17, 0.11, 0.06, 1.0], ink));
+    ui.push(Ui::Rect([x + 1.0, y + 6.6, 8.0, 0.7], rgba(ACCENT_HI, 0.8)));
+    ui.push(Ui::RoundRect([x + 3.6, y + 1.6, 2.8, 5.6], 1.4, ink, ink));
+    ui.push(Ui::RoundRect([x + 4.0, y + 2.0, 2.0, 4.8], 1.0, hi, hi));
+    up_down(ui, x + 11.4, cy);
+}
+
+/// The right stick's cap, as on the controls picture, from `x`.
+fn right_stick(ui: &mut Vec<Ui>, x: f32, cy: f32) {
+    let (c, k) = ((x + 6.7, cy), 6.7 / 7.0);
+    for (r, col) in [(7.0, ACCENT_HI), (5.8, INK), (4.6, ACCENT), (3.8, INK)] {
+        ui.push(Ui::Circle(c, r * k, rgba(col, 1.0)));
+    }
+    ui.push(Ui::Label((c.0 - label_width("R", 9.0) / 2.0, cy), "R".into(), 9.0, rgba(ACCENT_HI, 1.0)));
+    up_down(ui, x + 14.8, cy);
+}
+
+/// The D-pad with up and down lit, centred on `c`.
+fn dpad(ui: &mut Vec<Ui>, c: (f32, f32)) {
+    let k = PROMPT / 14.0;
+    let (q, e, half) = (4.62 * k, 4.99 * k, PROMPT / 2.0);
+    let (grey, hi) = (rgba(GREY, 1.0), rgba(ACCENT_HI, 1.0));
+    ui.push(Ui::RoundRect([c.0 - half, c.1 - q / 2.0, PROMPT, q], 1.2, grey, grey));
+    ui.push(Ui::RoundRect([c.0 - q / 2.0, c.1 - half, q, PROMPT], 1.2, grey, grey));
+    ui.push(Ui::RoundRect([c.0 - q / 2.0, c.1 - half, q, e], 1.0, hi, hi));
+    ui.push(Ui::RoundRect([c.0 - q / 2.0, c.1 + half - e, q, e], 1.0, hi, hi));
+    ui.push(Ui::Rect([c.0 - q / 2.0, c.1 - q / 2.0, q, q], grey));
+}
+
 /// A controller button: an orange disc with a dark centre and its symbol
 /// (the controller in use's: PS5 shapes, Create / Options, Minus / Plus).
 pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
     use crate::controls_art as art;
+    if matches!(p, Pad::Dpad) {
+        dpad(ui, c);
+        return;
+    }
     let own = match (device(), p) {
         (Device::Ps5, Pad::Face("A")) => Some(art::GLYPH_PS5_A),
         (Device::Ps5, Pad::Face("B")) => Some(art::GLYPH_PS5_B),
@@ -354,7 +428,7 @@ pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
                 ui.push(Ui::Rect([c.0 - 2.4, c.1 + dy - 0.4, 4.8, 0.8], hi));
             }
         }
-        Pad::Bumpers | Pad::Pill(_) => {}
+        Pad::Bumpers | Pad::Pill(_) | Pad::Dpad | Pad::RightStick => {}
     }
 }
 

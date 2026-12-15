@@ -19,6 +19,8 @@ impl GLContext {
 pub enum Input {
     /// Left mouse button: (phase 0 down / 1 move / 3 up, window x, y).
     Mouse(u32, f32, f32),
+    /// A finger on a touchscreen (the Steam Deck's), as `Mouse`.
+    Tap(u32, f32, f32),
     /// Right mouse button down / up.
     RightMouse(bool),
     /// The mouse wheel turned: notches, positive away from the user.
@@ -41,13 +43,26 @@ pub enum Input {
     Focus(bool),
 }
 
-/// Local Match player number of this window (`--player=N`, default 1).
+/// Player number of this window (`--player=N`, default 1): its own save folder.
 pub static PLAYER: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 /// The only controller (index in connection order) that drives this window.
 pub static ONLY_PAD: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
-/// Start in a window instead of full screen (`--windowed`, test runs, Local
-/// Match). Alt+Enter switches between the two at any time.
+/// Start in a window instead of full screen (`--windowed`, test runs,
+/// `--player=N`). Alt+Enter switches between the two at any time.
 pub static WINDOWED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// SDL's id for the mouse it makes from touchscreen fingers
+/// (`SDL_TOUCH_MOUSEID`).
+const TOUCH_MOUSE: u32 = u32::MAX;
+
+/// A display mode's size in real pixels (`density` of them per unit: 2 on a
+/// Retina Mac), the longer side as the width: the game is always landscape,
+/// and a Steam Deck's panel can report itself as portrait.
+fn real_pixels(w: i32, h: i32, density: f32) -> (u32, u32) {
+    let d = if density > 0.0 { density } else { 1.0 };
+    let px = |v: i32| (v.max(1) as f32 * d).round() as u32;
+    (px(w.max(h)), px(w.min(h)))
+}
 
 /// The picture's aspect ratio (landscape 480 x 320).
 const ASPECT: f32 = 480.0 / 320.0;
@@ -77,7 +92,8 @@ pub struct Window {
     /// The system cursor is shown (`set_cursor`).
     cursor: bool,
     /// Full screen: the window's place and size before (restored by
-    /// Alt+Enter).
+    /// Alt+Enter; elsewhere SDL remembers them).
+    #[cfg(windows)]
     windowed_rect: Option<(i32, i32, u32, u32)>,
     /// Event polls so far (RE4_PLUG_PAD counts them).
     polls: u64,
@@ -96,10 +112,9 @@ impl Window {
     }
 
     pub fn new(title: &str, w: u32, h: u32) -> Result<Window, String> {
-        // Controllers keep working while the window is in the background: with
-        // two windows on one computer (Local Match), each player's pad drives
-        // its own window whichever one has focus.
-        sdl3::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+        // Without the keyboard focus SDL drops the controllers' presses (its
+        // default; releases still come). RE:VS let them through, for two
+        // windows of its Local Match on one computer: RE4 has no multiplayer.
         let sdl = sdl3::init().map_err(|e| e.to_string())?;
         let video_ctx = sdl.video().map_err(|e| e.to_string())?;
         let player = PLAYER.get().copied().unwrap_or(1);
@@ -129,7 +144,7 @@ impl Window {
         let window = builder.build().map_err(|e| e.to_string())?;
         let events = sdl.event_pump().map_err(|e| e.to_string())?;
         let controllers = if child { None } else { sdl.gamepad().ok() };
-        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), opened: std::time::Instant::now() };
+        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), opened: std::time::Instant::now() };
         if !child && !WINDOWED.get().copied().unwrap_or(false) {
             w.toggle_fullscreen();
         }
@@ -234,6 +249,20 @@ impl Window {
         for e in events {
             match e {
                 Event::Quit { .. } => self.quit = true,
+                // Touchscreen taps, which SDL also sends as a mouse of their
+                // own: before Steam's clicks are looked for (it makes none
+                // of these).
+                Event::MouseButtonDown { which: TOUCH_MOUSE, mouse_btn, x, y, .. } => {
+                    if mouse_btn == MouseButton::Left {
+                        out.push(Input::Tap(0, x, y));
+                    }
+                }
+                Event::MouseButtonUp { which: TOUCH_MOUSE, mouse_btn, x, y, .. } => {
+                    if mouse_btn == MouseButton::Left {
+                        out.push(Input::Tap(3, x, y));
+                    }
+                }
+                Event::MouseMotion { which: TOUCH_MOUSE, x, y, .. } => out.push(Input::Tap(1, x, y)),
                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, .. } if steam.button(0, true) => {}
                 Event::MouseButtonUp { mouse_btn: MouseButton::Left, .. } if steam.button(0, false) => {}
                 Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } if steam.button(1, true) => {}
@@ -341,8 +370,9 @@ impl Window {
             self.relative = on;
             self._sdl.mouse().set_relative_mouse_mode(&self.window, on);
             // Let go: the cursor comes back at the centre (else wherever it
-            // was when captured, maybe off the picture).
-            if !on {
+            // was when captured, maybe off the picture). Not once another
+            // window has the focus: the pointer is the player's again.
+            if !on && self.window.has_input_focus() {
                 let (w, h) = self.window.size();
                 self._sdl.mouse().warp_mouse_in_window(&self.window, w as f32 / 2.0, h as f32 / 2.0);
             }
@@ -375,9 +405,14 @@ impl Window {
         self.window.size()
     }
 
-    /// Size of the desktop the window is on (in pixels).
+    /// The window has the keyboard focus (a hidden one never has).
+    pub fn focused(&self) -> bool {
+        self.window.has_input_focus()
+    }
+
+    /// Size of the desktop the window is on, in real pixels.
     pub fn desktop_size(&self) -> (u32, u32) {
-        self.window.get_display().and_then(|d| d.get_mode()).map_or((960, 640), |m| (m.w as u32, m.h as u32))
+        self.window.get_display().and_then(|d| d.get_mode()).map_or((960, 640), |m| real_pixels(m.w, m.h, m.pixel_density))
     }
 
     /// Where the picture is, in the units mouse events use (see `fit`).
@@ -389,29 +424,33 @@ impl Window {
 
     /// Full screen (borderless, desktop resolution) <-> a window.
     ///
-    /// Full screen is a borderless window one pixel taller than the screen,
-    /// not SDL's "desktop" full screen: a GL window that covers the screen
+    /// Windows: a borderless window one pixel taller than the screen, not
+    /// SDL's "desktop" full screen: a GL window that covers the screen
     /// exactly is shown by the driver directly, past Windows' compositor, so
     /// screen recorders (Game Bar, Snipping Tool, OBS's display capture) got
     /// about one frame a second (checked: 40 screen grabs in 6 s were all the
     /// same picture during the Capcom logo's fade).
-    #[cfg_attr(target_os = "macos", allow(unreachable_code))]
+    ///
+    /// Elsewhere SDL's own (`SDL_SetWindowFullscreen`), which also puts the
+    /// window back where it was. Linux: the desktop (KDE) doesn't take the
+    /// borderless window for a full screen one and drew its panel over it.
+    #[cfg(not(windows))]
     pub fn toggle_fullscreen(&mut self) {
-        // macOS: the system's own full screen instead (a Space of its own,
+        // macOS: the system's own full screen (a Space of its own,
         // menu bar and Dock hidden), the one the green button and the Window
         // menu use, so the three share one state: Option+Return undoes the
         // green button and the other way round. The borderless window stayed
         // under the menu bar, and after the green button took it to full
         // screen and back, Option+Return made a "maximized" window instead of
         // the one before.
-        #[cfg(target_os = "macos")]
-        {
-            let on = self.window.fullscreen_state() != sdl3::video::FullscreenType::Off;
-            if let Err(e) = self.window.set_fullscreen(!on) {
-                println!("window: full screen switch failed: {e}");
-            }
-            return;
+        let on = self.window.fullscreen_state() != sdl3::video::FullscreenType::Off;
+        if let Err(e) = self.window.set_fullscreen(!on) {
+            println!("window: full screen switch failed: {e}");
         }
+    }
+
+    #[cfg(windows)]
+    pub fn toggle_fullscreen(&mut self) {
         if let Some((x, y, w, h)) = self.windowed_rect.take() {
             self.window.set_bordered(true);
             let _ = self.window.set_size(w, h);
@@ -451,6 +490,21 @@ mod tests {
         assert_eq!(auto_scale(2560, 1440), 5);
         assert_eq!(auto_scale(3840, 2160), 7);
         assert_eq!(auto_scale(1280, 720), 3);
+        assert_eq!(auto_scale(1280, 800), 3);
+        assert_eq!(auto_scale(2880, 1800), 6);
+    }
+
+    #[test]
+    fn desktop_in_real_pixels() {
+        use super::real_pixels;
+        assert_eq!(real_pixels(1920, 1080, 1.0), (1920, 1080));
+        // A Retina screen: the mode is in points.
+        assert_eq!(real_pixels(1440, 900, 2.0), (2880, 1800));
+        // The Steam Deck's panel, as it is built (portrait) and scaled.
+        assert_eq!(real_pixels(800, 1280, 1.0), (1280, 800));
+        assert_eq!(real_pixels(1024, 640, 1.25), (1280, 800));
+        // No density given.
+        assert_eq!(real_pixels(1280, 800, 0.0), (1280, 800));
     }
 }
 
@@ -460,9 +514,53 @@ fn label(pads: &[(u32, sdl3::gamepad::Gamepad)], which: u32, b: sdl3::gamepad::B
     pads.iter().find(|p| p.0 == which).map_or(Button::from_place(b), |p| Button::of(&p.1, b))
 }
 
+/// Puts a mouse button press / release, a touchscreen tap or a focus change in
+/// SDL's own queue (scripted input, input.rs): it takes the way a real one
+/// does, `poll_events` included.
+pub mod fake {
+    use sdl3::sys::events as e;
+
+    /// `phase` 0 down, 1 move, 3 up.
+    pub fn press(touch: bool, phase: u32, x: f32, y: f32) {
+        let which = sdl3::sys::mouse::SDL_MouseID(if touch { super::TOUCH_MOUSE } else { 1 });
+        let down = phase == 0;
+        unsafe {
+            if phase == 1 {
+                let mut ev: e::SDL_Event = std::mem::zeroed();
+                ev.motion.r#type = e::SDL_EVENT_MOUSE_MOTION;
+                ev.motion.which = which;
+                ev.motion.state = sdl3::sys::mouse::SDL_BUTTON_LMASK;
+                ev.motion.x = x;
+                ev.motion.y = y;
+                e::SDL_PushEvent(&mut ev);
+                return;
+            }
+            let mut ev: e::SDL_Event = std::mem::zeroed();
+            ev.button.r#type = if down { e::SDL_EVENT_MOUSE_BUTTON_DOWN } else { e::SDL_EVENT_MOUSE_BUTTON_UP };
+            ev.button.which = which;
+            ev.button.button = 1;
+            ev.button.down = down;
+            ev.button.clicks = 1;
+            ev.button.x = x;
+            ev.button.y = y;
+            e::SDL_PushEvent(&mut ev);
+        }
+    }
+
+    pub fn focus(on: bool) {
+        unsafe {
+            let mut ev: e::SDL_Event = std::mem::zeroed();
+            ev.window.r#type = if on { e::SDL_EVENT_WINDOW_FOCUS_GAINED } else { e::SDL_EVENT_WINDOW_FOCUS_LOST };
+            e::SDL_PushEvent(&mut ev);
+        }
+    }
+}
+
 /// RE4_PLUG_PAD=N: a virtual Nintendo Switch Pro Controller (USB ids 057e
 /// 2009) is plugged in at event poll N (about frame N), as a controller
 /// connected mid-run (test runs without hands on a real one).
+/// RE4_UNPLUG_PAD=F: it is unplugged again at presented frame F (input.rs
+/// `due_script` calls `unplug_test_pad`).
 fn plug_test_pad(poll: u64) {
     static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
     let at = *AT.get_or_init(|| std::env::var("RE4_PLUG_PAD").ok()?.parse().ok());
@@ -481,6 +579,28 @@ fn plug_test_pad(poll: u64) {
     d.name = c"Nintendo Switch Pro Controller".as_ptr();
     let id = unsafe { j::SDL_AttachVirtualJoystick(&d) };
     println!("test: virtual Switch Pro Controller plugged in (joystick {}), poll {poll}", id.0);
+    TEST_PAD.store(id.0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The virtual controller's joystick id (0: none).
+static TEST_PAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// RE4_UNPLUG_PAD: the frame the virtual controller is unplugged at.
+pub fn unplug_frame() -> Option<u64> {
+    static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    *AT.get_or_init(|| std::env::var("RE4_UNPLUG_PAD").ok()?.parse().ok())
+}
+
+pub fn unplug_test_pad(frame: u64) {
+    if unplug_frame().is_none_or(|f| frame < f) {
+        return;
+    }
+    let id = TEST_PAD.swap(0, std::sync::atomic::Ordering::Relaxed);
+    if id != 0 {
+        use sdl3::sys::joystick as j;
+        let ok = unsafe { j::SDL_DetachVirtualJoystick(j::SDL_JoystickID(id)) };
+        println!("test: virtual controller unplugged ({ok}), frame {frame}");
+    }
 }
 
 /// RE4_PAD_TRACE=1: prints every controller button press / release and each

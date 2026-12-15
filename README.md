@@ -41,13 +41,16 @@ it yet, please report what you find.
 | Feature | Status |
 |---|---|
 | Native recompiled game: all 9,740 game functions translated, from the title through the chapters | ✅ Tested |
-| Sound effects, music and the game's movies (with sound, skippable) | ✅ Tested |
+| Sound effects and music | ✅ Tested |
+| The game's movies, with sound, skippable: Windows only for now (macOS and Linux skip them) | ✅ Tested |
 | Saves kept across restarts (`--import-save=<folder>` brings a touchHLE / device save over) | ✅ Tested |
-| 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it | ⚠️ Checked on test saves, not yet earned in play |
-| Full screen by default; **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested |
+| 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it. A notice shows when one unlocks, and the medal button on the main menu lists them all with your progress. RecompLauncher doesn't show them yet | ⚠️ Checked on test saves, not yet earned in play |
+| Full screen by default; **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested on Windows. ⚠️ Linux / Steam Deck: now the system's own full screen (no desktop panel over it), not tested yet |
+| Leaving the window in gameplay (Alt+Tab, a notification) frees the mouse and opens the game's menu, which pauses it; so does unplugging the last controller while you play with it. Controllers do nothing while another window is in front | ⚠️ Checked with simulated focus changes on Windows, not yet by hand |
 | macOS: the system's own full screen (green button, or **Option+Return**); the game keeps running while the green button's menu is open | ✅ Tested |
 | 60 fps (camera, models and animation blended between the game's steps); `--fps=60/40/20` | ✅ Tested |
-| Sharper picture: renders several times the game's 480 x 320, picked from your screen (1080p: 4x); `--scale=1..8` | ✅ Tested |
+| Sharper picture: renders several times the game's 480 x 320, picked from your screen's real pixels (1080p: 4x, Steam Deck: 3x, M1 MacBook Air: 6x); `--scale=1..8` | ✅ Tested on Windows. ⚠️ Speed on the Mac and the Deck not measured yet |
+| macOS and Steam Deck / Linux packages: an `options.txt` for volume, laser color, graphics, frame rate, scale and window (see "Options") | ⚠️ The start script is checked with a test program, not yet in the real packages |
 | **AI-upscaled graphics by default:** setup upscales every image of the game 4x on your own PC (stages, characters, items, menus, HUD) with Real-ESRGAN (bundled). The launcher's **Graphics** setting (or `--textures=original`) shows the game's own images instead | ✅ Tested |
 | Without a Vulkan graphics card: setup still finishes, and the port enlarges the menus, fonts and HUD itself | ✅ Tested |
 | Desktop and Start menu shortcut with the game's HD icon, from your `.ipa` (first start) | ✅ Tested |
@@ -73,13 +76,15 @@ it yet, please report what you find.
 
 | Feature | Status |
 |---|---|
-| Selection box on every menu (arrows / W A S D / D-pad), Enter or A presses it, Esc or B goes back | ✅ Tested |
+| Selection box on every menu (arrows / W A S D / D-pad), Enter or A presses it, Esc, B or a right click goes back (a right click never skips a cutscene or quits) | ✅ Tested |
+| Quitting from the main menu (Esc / B) asks first, with No selected; the window's own close button closes at once | ✅ Tested on Windows |
+| Touchscreen (Steam Deck): taps press what they touch in menus, the prompts stay on the device you play with; in gameplay they do nothing | ⚠️ Checked with simulated taps on Windows, not on a Deck yet |
 | Actions bar (bottom left): what each key or button does on the screen | ✅ Tested |
 | Lists scroll with the keys past the edge, and with the **mouse wheel** (with momentum, like a drag) | ✅ Tested |
 | Inventory: Q / E (LB / RB) change page; item menu on 1 / 2 / 3 (Equip or Use, Combine, Discard) | ✅ Tested |
 | "Take ...?" and message windows: buttons side by side under the window, **E** takes / goes on, **Esc** cancels / skips | ✅ Tested |
 | Cutscene messages: **E** Next, **Esc** Skip | ✅ Tested |
-| Title screen: "Press any key" | ✅ Tested |
+| Title screen: "Press any key" takes any key or controller button | ✅ Tested |
 
 ## Playing it
 
@@ -88,8 +93,9 @@ it yet, please report what you find.
 Releases (a Windows zip, a macOS `.dmg` and a Linux / Steam Deck `.AppImage`) have **no game files in them**. A
 setup step recompiles the game on your computer from your own
 `Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa` (unedited, from your own purchase), then upscales all its images
-4x with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). It takes several minutes and needs nothing else
-installed: the zip brings a small C compiler (clang from llvm-mingw) and Real-ESRGAN. Upscaling uses your graphics
+4x with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). On a Windows PC it takes several minutes and needs nothing else
+installed: the zip brings a small C compiler (clang from llvm-mingw) and Real-ESRGAN. A Steam Deck needs about 30
+minutes and an M1 MacBook Air about 45, once. Upscaling uses your graphics
 card through Vulkan; without it, setup still finishes and the port enlarges the 2D images itself.
 
 Only version **1.04.10** works for now. Setup checks the game's code first and says so if your copy is another
@@ -113,13 +119,14 @@ version or isn't the unedited game.
   run `xcode-select --install` in Terminal first (the app tells you so too). The app is signed ad hoc, not by an
   Apple developer account: the first time macOS blocks it, so open it once, then click **Open Anyway** in System
   Settings > Privacy & Security. Your game and setup log go in `~/Library/Application Support/Rust.Recomp.RE4/game`,
-  saves and settings in `.../Rust.Recomp.RE4/home`. Options go after the app's launcher, e.g.
-  `"/Applications/RE4 Mobile Edition.app/Contents/MacOS/re4-launcher" --windowed`.
+  saves and settings in `.../Rust.Recomp.RE4/home`. Options: `.../Rust.Recomp.RE4/options.txt` (see "Options"), or
+  after the app's launcher, e.g. `"/Applications/RE4 Mobile Edition.app/Contents/MacOS/re4-launcher" --windowed`.
 - **Steam Deck / Linux (x86_64):** in Desktop Mode, download `Rust.Recomp.RE4-v<version>-linux-x86_64.AppImage`,
   make it executable (Properties > Permissions, or `chmod +x`) and open it. Same steps as on macOS, with nothing to
   install: the AppImage brings its own C compiler (Zig) and Real-ESRGAN. Data goes in
   `~/.local/share/Rust.Recomp.RE4/` (`game/`, `home/`). To play from Gaming Mode, add the AppImage to Steam
-  (Add a Non-Steam Game) after the first start. Options go after it, e.g. `./Rust.Recomp.RE4-...AppImage --windowed`.
+  (Add a Non-Steam Game) after the first start. Options: `~/.local/share/Rust.Recomp.RE4/options.txt` (see
+  "Options"), or after it, e.g. `./Rust.Recomp.RE4-...AppImage --windowed`.
 
 ### Building it from your own copy
 
@@ -145,19 +152,38 @@ target\release\re4-run.exe build --prepare-textures --realesrgan=<Real-ESRGAN fo
 On macOS or Linux: `tools/build-unix.sh <your RE4 1.04.10 .ipa>` (Rust, CMake and a C compiler: on macOS the
 Xcode Command Line Tools). On macOS it also builds libusb from its official source release (into `build/libusb-mac`,
 no Homebrew needed) and copies `libusb-1.0.dylib` next to `target/release/re4-run`: keep the two together. It builds
-SDL from a copy of its source with the fixes in `tools/sdl3-patches` applied (`build/sdl3-src-mac`). On Linux,
-install your system's libusb development package (`libusb-1.0-0-dev`) for Switch 2 controllers.
+SDL from a copy of its source with the fixes in `tools/sdl3-patches` applied (`build/sdl3-src-mac`).
+
+On Linux, SDL3 is built from source and needs the development packages of the sound, window and controller systems it
+uses. Debian / Ubuntu 22.04 or newer (SDL's own list, `libusb` for Switch 2 controllers included; not tried on a clean
+system yet):
+
+```sh
+sudo apt-get install build-essential pkg-config cmake libasound2-dev libpulse-dev libpipewire-0.3-dev \
+  libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev libxtst-dev \
+  libxkbcommon-dev libwayland-dev libdecor-0-dev libdrm-dev libgbm-dev libgl1-mesa-dev libgles2-mesa-dev \
+  libegl1-mesa-dev libdbus-1-dev libibus-1.0-dev libudev-dev libusb-1.0-0-dev
+```
+
+For Fedora, Arch and openSUSE, see "Build Dependencies" in SDL's
+[README-linux.md](https://github.com/libsdl-org/SDL/blob/main/docs/README-linux.md).
 
 **Never share what you build.** `build\` and a built `re4-run` contain the recompiled game: they are yours only.
 The same goes for anything made from your `.ipa`: textures, dumps, saves, screenshots.
 
 ### Options
 
+On Windows, RecompLauncher's settings cover most of these; by hand they go after `re4-run.exe game`. The macOS app and
+the AppImage read them from `options.txt`, a text file they make at the first start in
+`~/Library/Application Support/Rust.Recomp.RE4/` (macOS) or `~/.local/share/Rust.Recomp.RE4/` (Linux): delete the `#` in
+front of a line to switch it on, save, and start the game again. Updates never change it, and an option given on the command
+line wins over the same one in the file.
+
 | Option | |
 |---|---|
 | `--windowed` | start in a window (Alt+Enter switches at any time) |
 | `--fps=60` / `40` / `20` | frames drawn per second (20 = the original) |
-| `--scale=N` | render scale 1-8 (default: from your screen; 1 = the original look) |
+| `--scale=N` | render scale 1-8 (default: from your screen's real pixels; 1 = the original look) |
 | `--textures=original` | the game's own images (no AI-upscaled files, no built-in enlargement) |
 | `--upscale=off` | no built-in enlargement of the 2D images (AI-upscaled files are still used) |
 | `--volume=N` | master volume 0-100 (default 100): sound effects, music and movies |
@@ -181,12 +207,14 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 | Slash (knife out) | left mouse, Space | RT |
 | Put the knife away | F again | LB again |
 | Reload | R | X (Switch: Y) |
-| Scope zoom in / out | mouse wheel up / down | right stick up / down |
+| Scope zoom in / out (shown at the bottom left while scoped) | mouse wheel up / down | right stick up / down |
 | Menu (map, inventory) | Tab, Esc | Y (Switch: X), Start |
 | Call / wait for Ashley | Q | RB |
 | Turn around | Shift + S | D-pad down |
 | Dodge left / right while aiming | Shift + A / D | D-pad left / right |
 | Step forward / back while aiming | Shift + W / S | D-pad up / down |
+| Back in menus | Esc, Backspace, right click | B |
+| Skip a cutscene or message | Esc, Backspace | B |
 | Controls picture (Esc / B close it too) | F1 | View |
 | Full screen / window | Alt + Enter | |
 

@@ -47,7 +47,10 @@ const FLICKS: u32 = FLICK_FORWARD | FLICK_BACK | FLICK_LEFT | FLICK_RIGHT;
 /// 3 lowering it, 6 firing, 0x10 raising the knife (then 2 with the knife).
 const AIM_START: u32 = 1;
 const AIM: u32 = 2;
+const AIM_END: u32 = 3;
 const FIRE: u32 = 6;
+const RELOAD: u32 = 7;
+const KNIFE_START: u32 = 0x10;
 /// Looking through a scope (the rifles: `_State_AtkAimScope` 0x8eecc, case 4
 /// of `Main_Mission`'s state switch). It turns with the virtual stick and
 /// takes the same bits as aiming (`_Main_AimDefProc`: Post lowers, the gun
@@ -84,6 +87,9 @@ fn log() -> bool {
 static PENDING: AtomicU32 = AtomicU32::new(0);
 /// Bits held at every player step.
 static HELD: AtomicU32 = AtomicU32::new(0);
+/// The game's menu is asked for at every player step (the window lost the
+/// focus, the controller was unplugged) until it opens: input.rs.
+static MENU_ASKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The player's state (u32::MAX: none seen).
 static STATE: AtomicU32 = AtomicU32::new(u32::MAX);
 /// Presented frame of the last player step (+1; 0 = never).
@@ -113,7 +119,10 @@ pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
             if held != 0 {
                 h.wr32(INPUT_HELD, h.rd32(INPUT_HELD) | held);
             }
-            let bits = PENDING.swap(0, Ordering::Relaxed);
+            let mut bits = PENDING.swap(0, Ordering::Relaxed);
+            if MENU_ASKED.load(Ordering::Relaxed) {
+                bits |= MENU;
+            }
             // The game's own double flicks are dropped: W A S D tapped
             // quickly move the virtual stick out and back, which the game
             // took as a flick (a dodge while aiming, a turn). Only the port's
@@ -179,6 +188,24 @@ fn zoom_step(h: &Host, frame: u64, p: u32, dir: i32) {
     }
 }
 
+/// RE4_TEST_CLEAR=F (tests): from presented frame F the mission counts as
+/// cleared, once: `GM_MisConduct::Set_ClrFlgOn(1)` on its one object, the
+/// flag `_Check_MisEnd` (0x9d2b0) looks at each step. The results screen
+/// follows as after a real clear, and the game saves them: test homes only.
+pub fn test_clear(h: &Host, c: &mut crate::Cpu, frame: u64) {
+    const MIS_CONDUCT: u32 = 0x539c4;
+    const SET_CLEAR: u32 = 0x9cda8;
+    static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let Some(at) = *AT.get_or_init(|| std::env::var("RE4_TEST_CLEAR").ok()?.parse().ok()) else { return };
+    if frame < at || !in_gameplay(frame) || DONE.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let mis = crate::guest_call(c, MIS_CONDUCT, &[]);
+    crate::guest_call(c, SET_CLEAR, &[mis, 1]);
+    println!("test: mission cleared at frame {frame} (flags {:#x})", h.rd32(mis + 8));
+}
+
 /// Whether `addr` is one of hooks().
 pub fn is_hook(addr: u32) -> bool {
     hooks().contains(&addr)
@@ -192,6 +219,11 @@ pub fn press(bits: u32) {
 /// Holds these bits from the player's next step on (0: none).
 pub fn hold(bits: u32) {
     HELD.store(bits, Ordering::Relaxed);
+}
+
+/// Asks for the game's menu at every player step from now on, or stops.
+pub fn ask_menu(on: bool) {
+    MENU_ASKED.store(on, Ordering::Relaxed);
 }
 
 /// The player is in control: its step ran in the last few presented frames
@@ -208,6 +240,12 @@ pub fn in_gameplay(frame: u64) -> bool {
 /// or firing.
 pub fn aiming() -> bool {
     matches!(STATE.load(Ordering::Relaxed), AIM_START | AIM | SCOPE | FIRE)
+}
+
+/// The gun or knife is in hand, or on its way up or down: `aiming`, lowering
+/// it, reloading, raising the knife.
+pub fn weapon_up() -> bool {
+    aiming() || matches!(STATE.load(Ordering::Relaxed), AIM_END | RELOAD | KNIFE_START)
 }
 
 /// A weapon is equipped (the HUD's gun button is enabled).

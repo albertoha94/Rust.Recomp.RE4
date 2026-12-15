@@ -28,7 +28,8 @@
 //! HUD's touch controls and the action button's red ring aren't drawn
 //! (`hide_hud`).
 //!
-//! RE4_LYT=1 prints the buttons on screen every 30 frames; RE4_LYT=2 also the
+//! RE4_LYT=1 prints the buttons on screen every 30 frames (RE4_LYT_EVERY=N:
+//! every N); RE4_LYT=2 also the
 //! visible trees; RE4_LYT=3 also each root walked, every frame.
 
 use crate::Host;
@@ -90,6 +91,9 @@ struct Lists {
     /// Parts seen this frame (their own Draw calls are skipped).
     seen: HashSet<u32>,
     kinds: HashMap<u32, Option<Kind>>,
+    /// What is drawn where the achievement notice goes (`top_parts`).
+    current_top: Vec<[f32; 4]>,
+    last_top: Vec<[f32; 4]>,
 }
 
 static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
@@ -271,6 +275,12 @@ fn lyt_log() -> u8 {
     *L.get_or_init(|| std::env::var("RE4_LYT").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
+/// RE4_LYT_EVERY=N: RE4_LYT's 1 and 2 print every N frames instead of 30.
+fn lyt_every() -> u64 {
+    static N: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *N.get_or_init(|| std::env::var("RE4_LYT_EVERY").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(30))
+}
+
 /// Called at the entry of `LYT_CmpProduct::Draw(this)`.
 pub fn on_draw(h: &Host, this: u32) {
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
@@ -279,10 +289,11 @@ pub fn on_draw(h: &Host, this: u32) {
     if frame != l.frame {
         l.last = std::mem::take(&mut l.current);
         l.last_roots = std::mem::take(&mut l.current_roots);
+        l.last_top = std::mem::take(&mut l.current_top);
         l.seen.clear();
         l.frame = frame;
-        if lyt_log() > 0 && frame % 30 == 0 {
-            println!("lyt f{frame}: roots {:?}, {} buttons", l.last_roots, l.last.len());
+        if lyt_log() > 0 && frame % lyt_every() == 0 {
+            println!("lyt f{frame}: roots {:?}, {} buttons, at the top {:?}", l.last_roots, l.last.len(), l.last_top);
             for b in &l.last {
                 println!("  {:<16} {:<16} {:?} enabled={} {:?}", b.name, b.root, b.kind, b.enabled, b.rect);
             }
@@ -300,7 +311,7 @@ pub fn on_draw(h: &Host, this: u32) {
     if let Some(board) = find(h, this, BAG_BOARD, 0) {
         clear_board(h, board);
     }
-    if lyt_log() > 1 && frame % 30 == 0 {
+    if lyt_log() > 1 && frame % lyt_every() == 0 {
         println!("lyt f{frame} root {this:#x} {root:?}");
         dump(h, this, 0);
     }
@@ -310,9 +321,41 @@ pub fn on_draw(h: &Host, this: u32) {
     l.current_roots.push(root.clone());
     let before = l.current.len();
     walk(h, l, this, &root, 0, true);
+    top_parts(h, this, &mut l.current_top, 0);
     if lyt_log() > 2 {
         println!("lyt f{frame} walk {this:#x} {root:?}: +{} buttons, {} now", l.current.len() - before, l.current.len());
     }
+}
+
+/// `LYT_Cmp_Panel`'s vtable: a group or a touch area, nothing drawn.
+const PANEL_VT: u32 = 0x1c2550;
+/// The strip the notice (achievements_ui.rs) can be in: x from, to; y to.
+const TOP: (f32, f32, f32) = (150.0, 330.0, 80.0);
+/// A picture at least this big is the screen's background.
+const BACKGROUND: (f32, f32) = (300.0, 100.0);
+
+/// The texts and pictures drawn in that strip: health, titles, scores. A
+/// text counts with its whole box.
+fn top_parts(h: &Host, o: u32, out: &mut Vec<[f32; 4]>, depth: u32) {
+    if o == 0 || depth > 16 || h.rd8(o + 0x51) == 0 || h.rd32(o + 0x4c) == 0 {
+        return;
+    }
+    let kids = children(h, o);
+    if kids.is_empty() && h.rd32(o) != PANEL_VT {
+        let r = rect_of(h, o);
+        let there = r[0] < TOP.1 && r[0] + r[2] > TOP.0 && r[1] < TOP.2 && r[1] + r[3] > 0.0 && r[2] > 0.0 && r[3] > 0.0;
+        if there && !(r[2] >= BACKGROUND.0 && r[3] >= BACKGROUND.1) {
+            out.push(r);
+        }
+    }
+    for k in kids {
+        top_parts(h, k, out, depth + 1);
+    }
+}
+
+/// What the last presented frame has where the notice goes.
+pub fn taken() -> Vec<[f32; 4]> {
+    LISTS.lock().unwrap().as_ref().map_or(Vec::new(), |l| l.last_top.clone())
 }
 
 /// The buttons on screen in the last presented frame.
@@ -381,6 +424,8 @@ const TAKE_GET_AT: (f32, f32) = (285.0, 232.0);
 /// The plain message window ("900PTAS taken", "It's locked"...): the same
 /// size and place as the take window.
 pub const MESSAGE_WINDOW: &str = "MesWinNor";
+/// The cutscenes' window (picture, text, Next and Skip).
+pub const EVENT: &str = "Sub_GmEvent";
 /// Its "next" button (the arrow) and its skip button (the double arrow),
 /// laid out like the take window (the user's request): side by side under
 /// the window's right half, Next where the checkmark is (E under it), Skip

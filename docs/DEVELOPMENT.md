@@ -865,7 +865,9 @@ RE4 iOS has none of its own, so all of them come from the game's own save.
   matching the save. `--import-save` into that copy kept the unlock with its first time. The original save was not
   touched.
 - **RecompLauncher:** its manifest format has no achievements section (checked against the launcher 0.95.0-beta.1's
-  manifest checks), so `recomplauncher.json` is unchanged and the launcher doesn't show these yet.
+  manifest checks), so `recomplauncher.json` is unchanged and the launcher doesn't show these yet. The
+  way in is the launcher's Recomp Achievements library (events sent by the game, the list made on its site), not the
+  file: `DESIGN-BACKLOG.md` item 11.
 
 ### Next
 
@@ -873,7 +875,7 @@ RE4 iOS has none of its own, so all of them come from the game's own save.
   weapon at the next mission start) and check the log line and the file.
 - Optional instant unlocks: the shop's `_Set_CustParam` 0x4dbd0 (weapon levels reach the disk only at the next
   mission start) and `_calcResult_CS` 0x5cc20.
-- Hook the launcher in once it has a format for port achievements.
+- Hook the launcher in through its Recomp Achievements library, once the list exists on its site.
 
 ## 2026-12-11: master volume (`--volume=N`)
 
@@ -1253,3 +1255,139 @@ The user's PowerA "Xbox Series X Controller PAC-MAN Wireless" (USB 20d6:4036, on
 - **Not checked:** a real download (quarantine / Gatekeeper "Open Anyway" flow), the macOS progress window and
   dialogs on screen, the missing-CLT message, kdialog, Gaming Mode, other distros (glibc older than 2.39 won't run
   it; Real-ESRGAN needs libgomp).
+
+## 2026-12-15: leaving the window, right click, any key, touch taps, full screen and options.txt
+
+Items 3, 4, 5, 6, 8, 9 and 10 of `DESIGN-BACKLOG.md` (approved 2026-12-15). Built and run on Windows; what is only
+compiled or reviewed is listed at the end.
+
+- **Leaving the window (item 4).** `Input::Focus(false)` in gameplay sets `pause_ask`: `player.rs` (`ask_menu`) then
+  adds the `MENU` bit at every player step until gameplay stops (`player::in_gameplay`), so the game's own menu opens.
+  The game refuses the menu during a reload (state 7): asked from frame 1700, it opened at 1739, when the rifle's
+  reload ended. Getting the focus back first cancels it. Bits are added in the step's hook, not queued, so none is left
+  over to open the menu again. Unplugging the last controller does the same when it was the device in use. Focus loss and
+  unplugging now reset both sticks (`let_go_pad`); the right stick used to stay.
+  - The mouse is captured only with the focus (`Window::focused`); without it the system's cursor shows and the port's
+    pointer isn't drawn. `set_relative(false)` no longer moves the pointer to the window's centre once the focus is gone.
+  - **Controllers in the background:** `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS` came with the runner from RE:VS, for two
+    windows of its Local Match. RE4 imports no GameKit and has no multiplayer, `gamekit.rs` and `split.rs` were removed in
+    the first session, and `--player=N` only picks another save folder, title and controller. The hint is gone: SDL's default drops
+    presses without the focus. `--gk-peer=` is gone too (nothing read it).
+  - Hidden and `--frames` runs never pause from this, unless the script has `Away` or `RE4_UNPLUG_PAD` (below).
+- **Right click (item 5)** presses what Esc presses (`back_button`), except `BtnSkip` (cutscenes, message windows) and
+  Quit on the main menu. Only a press that comes in a menu counts (`right_back`), so one held from gameplay does nothing.
+- **"Press any key" (item 6):** `title_key` / `title_button` say what doesn't count. `Misc1` is left out with Guide: it
+  is Share / Capture / the microphone, and on a Steam Deck SDL sends it for a thumb resting on a stick. Everything held
+  while the line shows is marked stale, so it does nothing on the main menu. The title ignores touches while it fades in
+  (found here: a key at frame 250 did nothing in some runs), so the tap is repeated until the title goes.
+- **Touchscreen (item 8):** SDL's mouse id for fingers (`SDL_TOUCH_MOUSEID`, 0xFFFFFFFF) becomes `Input::Tap`, before
+  the Steam filter. It never calls `notice::used` or moves the pointer. In gameplay only a release goes on.
+  The same fix for the mouse: a release in gameplay is always passed on; before, a click that closed a menu could leave
+  finger 0 down.
+- **Full screen (item 3):** Linux uses SDL's full screen, as macOS does. Windows is unchanged.
+- **Auto scale (item 3):** `desktop_size` is in real pixels (mode x pixel density), the longer side as the width.
+  1920 x 1080 gives 4, the Deck's 1280 x 800 (or 800 x 1280) 3, the M1's 2880 x 1800 6. Its speed there isn't
+  measured yet, so there is no cap.
+- **options.txt (item 9):** `launcher.sh` writes it in the data folder when there is none, reads the lines starting with
+  `--` (spaces trimmed, CR / CRLF / LF, never run as shell) and puts them before the command line's. `re4-run` takes the last
+  `--scale`, `--fps`, `--textures` and `--upscale` given, as it did for `--volume` and `--laser`. Switches without a value
+  (`--windowed`) can't be undone from the command line.
+- **Docs (item 10):** setup times, the Linux packages (SDL's own list), movies on Windows only, achievements in a file,
+  and the stale docs of the backlog.
+
+**New test switches** (`--key=F1-F2:NAME`): `Click:x,y` / `Touch:x,y` (left button / touchscreen finger at a landscape
+point, `>x2,y2` drags) and `Away` (no focus from F1 to F2). They go through SDL's event queue, so `window.rs` reads
+them like real ones. `RE4_UNPLUG_PAD=F` unplugs the `RE4_PLUG_PAD` controller at frame F.
+
+**Checked on Windows** (hidden, muted, Beginner, scratch or copied homes):
+
+- Pause: walking, aiming, after firing, knife out, scoped, during a reload; unplugged while aiming with the stick held;
+  not when the keyboard was in use, not in the opening cutscene. Nothing stuck after closing the menu.
+- Right click: difficulty, the slider dialog, chapter detail and list, pause menu, inventory, item menu, map. Nothing on
+  the main menu, the title, the opening cutscene and the locked door's message; nothing when held from gameplay.
+- Title: E, Esc, F1, Start, B, View, D-pad, a trigger, a click and a tap go on, Esc held for 150 frames doesn't quit;
+  Shift, volume, Guide, Misc1 and a right click do nothing.
+- Taps: main menu, difficulty, list row, a list dragged by finger, a cutscene's Next; prompts stayed on the controller;
+  nothing in gameplay.
+- Full screen on a second, invisible desktop: 1920 x 1081 at 0,0, scale 4, as before.
+- `launcher.sh` with a stub `re4-run` in dash and bash: first start, kept file, CRLF, CR, spaces, unknown line, shell
+  text, no file, empty file, every option on.
+- Regressions: Esc skips the cutscene, E presses Next and opens the door's message, F1 / Esc, Tab, keyboard and B.
+
+**Not checked:** the real mouse capture and a real Alt+Tab (scripted focus events only); macOS: full screen, focus loss, scale and speed at 6, `options.txt` in the `.dmg`; on the Deck: full
+screen, scale and speed at 3, real taps, `options.txt` from the AppImage; the Linux package list on a clean system.
+
+## 2026-12-15: achievements on screen, "Quit game?" and the scope's zoom hint
+
+`DESIGN-ACHIEVEMENTS-UI.md` and items 2 and 7 of `DESIGN-BACKLOG.md`, from the mocks the user approved (a1b, a2, a3, a4,
+a5, b1, b2, c1-c3). New files: `achievements_ui.rs` (medal, notice, round button, list) and `quit.rs` (the dialog's drawing).
+`gfx.rs` has `Ui::Select`, the selection box with an opacity; `actions.rs` has `Act::Move` and `Act::Zoom`, the D-pad, the
+right stick and the mouse wheel as symbols.
+
+- **The port's windows over the main menu** (`input.rs`, `Over`). `menu()` now runs the game's menu input or, while one is
+  open, only the window's (`over_input`), then draws (`menu_draw`). They fade in 0.2 s; the menu's own box and bar fade
+  the other way. A mouse or touch press on the round button or anywhere under an open window is the port's (`own_press`):
+  the game never sees it, its moves or its release. Opening and closing spends what is held (`stale_keys`, `stale_pad`),
+  so a held B opens the dialog once and answers nothing.
+- **"Quit game?"** starts on No. No: Esc, Backspace, B, a right click. A click or tap counts when it ends on the button it
+  began on. The window's close button closes at once, as before. A right click on the main menu does nothing.
+- **The round button** is one more `lyt::Btn` of the screen, so the focus box, the arrows and the mouse need nothing
+  special. It is there when the game's wrench is (the wrench comes once the planks have slid in), and the box is on it
+  when the list closes.
+- **The list**: `achievements::rows()`. Progress: chapters, weapon levels, missions; "Locked" where nothing can be counted;
+  Coin Shoot "Best" = the best score in its table that isn't one of the game's starting five.
+- **The notice** (`Notice::frame`): `notice_screen` says each pass what the screen allows: Away (its time stands still),
+  Busy (cutscene, movie, message, loading, pause menu, controls picture, a window of the port's), Aiming (none starts; one
+  that is up stays) or Free with what is drawn at the top (`lyt::taken`, from the game's own layout: no list of screens to
+  keep). Cut off, it fades in 0.2 s and comes again in full.
+  The place is [166, 4, 148, 34]. Leon's health is at [320, 5, 156, 32] and Ashley's at [370, 39, 107, 34], clear of it.
+  Bosses have no health bar (El Gigante, chapter 4; the only gauge in the game's code is the player board's). "MISSION
+  CLEARED!" is at [128, 20, 224, 16] and Coin Shoot's "RESULT" in the same place, so on a results page it waits for the
+  next one ("Continued in", the Coin Shoot menu). Basic Training's tutorial bar [108, 10, 344, 40] makes it wait too.
+- **`achievements.json`** has the new optional `notified` (see `ACHIEVEMENTS.md`). A v1.0.0 file: its unlocks stay and no
+  notice shows.
+- **Sounds**: the game's, `Bio4_Sound::PlaySE` 0x21018: 0x2d and 0x2b (press and release of every button), 0x30 (a list
+  moving), 0 (an item taken) for the notice. The game has none of its own for "back" or for moving between buttons.
+- **Zoom**: "Zoom" on the actions bar while `player::scoped()`, with a 0.2 s fade.
+
+**New test switches:** `RE4_ACH_TEST=F:id,id` (notices as if unlocked at frame F; nothing is written) and
+`RE4_ACH_TEST=start:id,id` (as if found at start); `RE4_TEST_CLEAR=F` clears the running mission from frame F on (results
+pages without playing it); `RE4_LYT_EVERY=N` prints `RE4_LYT` every N frames.
+
+**Checked on Windows** (hidden, muted, copied or made-up saves):
+
+- Notices: one, three in a row, five at once; found at start, one and five; a save with a Coin Shoot score over 30,000 and
+  no unlock file (the real path); cut off by the pause menu and shown again; knife out, controls picture, leaving the
+  window (the menu opens, the notice goes and comes back);
+  mission results and the page after, Coin Shoot's result and menu; game closed during one: it came at the next start, and
+  not at the one after; `--fps=20`, `40` and `60`.
+- List: none, 3, 4 and all 15 unlocked; first and last row; all the pads' prompts; wheel, hover, click outside, finger drag.
+- Dialog: each pad and the keyboard, No, Yes, back, B held 5 s (opens once), right click, press and release on different places, tap,
+  focus lost (it stays). `--scale=1`: everything is readable.
+- Zoom: rifle with the mouse and the four pads; gone when the gun is lowered.
+
+## 2026-12-15: striped windows, the laser's length, the box on the help icon
+
+Three reports by the user on v1.0.0, fixed the same day.
+
+- **Stripes on far walls** (the church's windows in chapter 5, its painting). The game asks for a 16-bit depth buffer
+  (`GL_DEPTH_COMPONENT16`) with its planes 1 and 2000 apart: far away a window and the wall just behind it get the same
+  depth, and win by turns. `gfx.rs` `depth_format` now gives 24 bits. One thing changed at a time, from the same spot:
+  24 bits alone cures it; the render scale (1, 2, 4), and a polygon offset 4 times larger (the game's is factor -2, units
+  0) don't change it. It doesn't come from this port's 60 fps or scale, so every platform that gives a real 16-bit buffer
+  has it.
+- **The laser was only long with the dot on.** `laser_full_length` (2026-12-08) looked at the first byte of
+  `GM_CtrlSub_LaserSite`, taken for "hit"; it means "the dot shows" (the surface's material bit 8). Without the dot the
+  beam stayed 20000 long, both on a far surface that shows none (39437 away in the Gigante's arena) and at the sky. Now a
+  hit always sets the length, and with nothing hit (distance = the range) it is 100000.
+- **The box jumped to the help icon** for two steps when an item's menu opened: the game enables that icon before the
+  menu's own options, so it was the only button. `input.rs` `settling`: while the help icon is alone (0.4 s), or the box's
+  button has gone and nothing new has come (0.2 s), there is no box and Enter / A presses nothing. The same jump was
+  there when the wrench opened the options (one step, on "Start game").
+
+### Next
+
+- The full test on the three machines. On macOS and Linux look at one thing first: switching full screen in gameplay must not
+  open the menu. If the system takes the focus away for a moment during the switch, it will.
+- If the M1 or the Deck drop under 95 % at the automatic scale, cap it in `gfx.rs` `auto_scale`.
+- Item 1 (mouse aim) goes on its own branch.

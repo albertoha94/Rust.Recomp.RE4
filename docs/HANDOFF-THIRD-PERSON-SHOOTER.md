@@ -15,8 +15,9 @@ Addresses and states are RE4 1.04.10. Coordinates are the game's landscape point
 | Move | W A S D, arrows | left stick |
 | Aim (hold) | right mouse; **the mouse aims** while held | LT; left stick aims |
 | Fire | left mouse while aiming, Space | RT |
-| Knife | F: **held**, out until released; **tapped**, stays out | B (same) |
-| Slash (knife out) | left mouse, Space, F again | RT, B again |
+| Knife | F: **held**, out until released; **tapped**, stays out; F again puts it away | LB (same) |
+| Slash (knife out) | left mouse, Space | RT |
+| Scope zoom in / out | wheel up / down | right stick up / down |
 | Turn around / dodge back | Shift + S | D-pad down |
 | Dodge left / right, step forward (aiming) | Shift + A / D, Shift + W | D-pad left / right / up |
 
@@ -59,7 +60,8 @@ switch). `player::aiming()` = 1, 2, 4, 6; `ready_to_lower()` = 2, 4; `can_fire()
   no hover / drag positions. Left button down / up still arrive.
 - A left click in gameplay that isn't fire or slash does **nothing**: the cursor is hidden, so it must not tap the
   HUD at a position the player can't see (`Input::Mouse` handler: `else if player::in_gameplay(frame) {}`).
-- Losing the window focus clears held keys and buttons and lets the mouse go (`Input::Focus(false)`).
+- Losing the window focus clears held keys, buttons and sticks and lets the mouse go (`Input::Focus(false)`), and
+  opens the game's menu to pause it (`pause_ask`). The mouse is only taken while the window has the focus.
 - In menus the system cursor is hidden (`Window::set_cursor(false)`) and the port draws its pointer.
 
 ## 4. Mouse aim
@@ -117,17 +119,18 @@ The scope is its own state (4), handled by `_State_AtkAimScope` (0x8eecc), which
 stick (`Get_InputRateX / Y`). The scope's zoom button (0x200, `_HdlInput_ScopeBtn`) steps the zoom. The port first
 counted only states 1, 2, 6 as aiming, so in the scope a right-click release never lowered, a left click never
 fired and the mouse didn't turn the view (W A S D did: the keys always drive the stick). State 4 is now aiming, ready
-to lower and able to fire, and the **mouse wheel** presses the zoom button while scoped.
+to lower and able to fire. Since 2026-12-10 the zoom goes **by direction**: the wheel or right stick up zooms in, down
+zooms out (`player::zoom` writes the step before the wanted one, then presses the zoom button).
 
 ## 6. The knife
 
-- **F / B press:** `KNIFE` once. Not out yet: the knife comes out (states 0x10, 0x15, then 2), `knife_up` is set and
-  the time noted. Already out: the press is a slash.
+- **F / LB press** (LB since 2026-12-10, B before). Not out yet: `KNIFE` once, the knife comes out (states 0x10,
+  0x15, then 2), `knife_up` is set and the time noted. Already out: it is put away (`lower`), never a slash.
 - **Held** (0.3 s or more, `KNIFE_HOLD`): on release `lower` is set, the knife is put away like the gun (`POST` in
   state 2: 0x14, 0x11, 0). **Tapped** (shorter): it stays out (the game's own way), until aim is released or the
   game puts it away.
 - **Slash:** with the knife out (and no gun aim held: `knife_out`), left mouse / Space / RT press **and hold**
-  `KNIFE`; F again (`knife_slash`) holds it while F is down. The game slashes only while the bit is down: a press
+  `KNIFE`. The game slashes only while the bit is down: a press
   alone did nothing (state stayed 2). Each slash is state 6 for about 18 frames.
 - Before this, holding F held `KNIFE` the whole time, which slashed over and over instead of keeping the knife
   ready.
@@ -135,7 +138,8 @@ to lower and able to fire, and the **mouse wheel** presses the zoom button while
   away: a hit, a cutscene), or when `POST` lowers it.
 - While the knife is out the mouse aims (section 4) and the left click slashes (`mouse_aiming` covers the knife).
 
-Checked with `RE4_PLAYERLOG=1`: hold 0x10 → 2 → release → 0x14, 0x11, 0; tap → 2 and stays; Space and F → 6 → 2.
+Checked with `RE4_PLAYERLOG=1`: hold 0x10 → 2 → release → 0x14, 0x11, 0; tap → 2 and stays; Space → 6 → 2; F / LB
+with it out → `POST`, 0x14, 0x11, 0.
 
 ## 7. Testing aids
 

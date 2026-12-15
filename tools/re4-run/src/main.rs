@@ -22,6 +22,7 @@
 //!                      through a pointer lands in rc_miss, which dispatches)
 
 mod achievements;
+mod achievements_ui;
 mod audio;
 mod esrgan;
 mod font;
@@ -49,6 +50,7 @@ mod textures;
 mod net;
 mod os;
 mod player;
+mod quit;
 mod shortcut;
 mod steam_kbm;
 mod touch;
@@ -403,24 +405,24 @@ fn main() {
     // touchHLE, or its Documents folder) into that home first (import.rs).
     let import_from: Option<PathBuf> = args.iter().find_map(|a| a.strip_prefix("--import-save=").map(PathBuf::from));
     args.retain(|a| !a.starts_with("--import-save="));
-    // --player=N (Local Match, one window per player): player N's own save
+    // --player=N: player N's own save
     // folder (build/home_pN, first filled with a copy of player 1's save),
     // "PLAYER N" in the window title, and controller N only.
     // --controller=N: only controller N (1 = the first connected) drives this
-    // window; 0 = all of them. --gk-peer=HOST: also look for Local Match
-    // players at HOST (gamekit.rs).
+    // window; 0 = all of them.
     let player: u32 = args.iter().find_map(|a| a.strip_prefix("--player=")?.parse().ok()).unwrap_or(1).max(1);
     let player_given = args.iter().any(|a| a.starts_with("--player="));
     let controller: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--controller=")?.parse().ok());
-    args.retain(|a| !a.starts_with("--player=") && !a.starts_with("--controller=") && !a.starts_with("--gk-peer="));
+    args.retain(|a| !a.starts_with("--player=") && !a.starts_with("--controller="));
     let _ = window::PLAYER.set(player);
     // --windowed: start in a window (default: full screen). Test runs
-    // (--frames) and Local Match windows always start windowed.
+    // (--frames) and --player windows always start windowed.
     let _ = window::WINDOWED.set(args.iter().any(|a| a == "--windowed") || frames.is_some() || player_given);
     args.retain(|a| a != "--windowed");
     // --scale=N: the game draws N times its 480 x 320 (sharper picture);
     // default: picked from the desktop size (1080p: 4). --scale=1 = original.
-    if let Some(n) = args.iter().find_map(|a| a.strip_prefix("--scale=")?.parse::<i32>().ok()) {
+    // Given twice (options.txt, then the command line): the last one wins.
+    if let Some(n) = args.iter().filter_map(|a| a.strip_prefix("--scale=")?.parse::<i32>().ok()).last() {
         let _ = gfx::RENDER_SCALE.set(n.clamp(1, 8));
     }
     args.retain(|a| !a.starts_with("--scale="));
@@ -438,6 +440,10 @@ fn main() {
     // --key=F1-F2:NAME: hold a key (SDL name) from frame F1 to F2.
     input::parse_keys(&args);
     args.retain(|a| !a.starts_with("--key="));
+    // Scripted and hidden runs never pause because their window has no focus.
+    if frames.is_some() || std::env::var_os("RE4_HIDDEN").is_some_and(|v| v == "1") {
+        input::scripted_run();
+    }
     // --shots=F1,F2,...: also save these frames, as <screenshot stem>_F.bmp.
     let shots: Vec<u64> = args
         .iter()
@@ -462,7 +468,7 @@ fn main() {
     // --fps=60 (default), 40 or 20: frames drawn per second. The game runs
     // at 20 steps a second; above 20, in-between frames are drawn with the
     // camera, models and animation blended between steps (interp.rs).
-    let fps: u32 = args.iter().find_map(|a| a.strip_prefix("--fps=")?.parse().ok()).unwrap_or(60);
+    let fps: u32 = args.iter().filter_map(|a| a.strip_prefix("--fps=")?.parse().ok()).last().unwrap_or(60);
     let _ = FPS.set(fps.clamp(20, 60) / 20 * 20);
     args.retain(|a| !a.starts_with("--fps="));
     // --mute: sound runs but the output is silent (for test runs).
@@ -498,11 +504,11 @@ fn main() {
     args.retain(|a| !a.starts_with("--realesrgan="));
     // --upscale=off: no built-in enlargement of the 2D images (files in
     // textures/load are still used).
-    let upscale = !args.iter().any(|a| a == "--upscale=off");
+    let upscale = args.iter().filter_map(|a| a.strip_prefix("--upscale=")).last() != Some("off");
     args.retain(|a| !a.starts_with("--upscale="));
     // --textures=original: the game's own images only (no files from
     // textures/load, no enlargement): the launcher's "Graphics: Original".
-    let original = args.iter().any(|a| a == "--textures=original");
+    let original = args.iter().filter_map(|a| a.strip_prefix("--textures=")).last() == Some("original");
     args.retain(|a| !a.starts_with("--textures="));
     let build = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("build"));
     // A relative build folder that isn't in the current folder: look next to
@@ -1118,34 +1124,49 @@ const LASER_BEAM_ON: u32 = 0x12c;
 /// lock-on targets): right after `L` is computed, at its first call of
 /// `ERP_CalcMtx::Set_MoveVecZ` (0x150f0, return address 0x967c4), `L` is in
 /// s17 and the far end's half-width `L * 10240 / range` in s18 (both
-/// callee-saved, used for the far vertices); on a hit past the range both are
-/// set from the hit distance. RE4_LASERLOG=1 logs each change.
+/// callee-saved, used for the far vertices), and both are set from the length
+/// wanted. The distance is exactly the range when the ray (2,000,000 long) hit
+/// nothing: the beam then goes on to LASER_NO_HIT. The first byte is not "hit"
+/// but "the dot shows": the surface's material has bit 8. Without it (a
+/// surface that shows no dot) the distance is still the real one, so it must
+/// not be looked at here: before 2026-12-15 it was, and the beam was only long
+/// with the dot on. RE4_LASERLOG=1 logs each change.
 const LASER_MOVE_Z: u32 = 0x150f0;
 const LASER_MOVE_Z_LR: u32 = 0x967c4;
-const LASER_HIT: u32 = 0x0;
+const LASER_DOT: u32 = 0x0;
 const LASER_HIT_DIST: u32 = 0x124;
 const LASER_RANGE: u32 = 0x128;
 /// The beam's far half-width per unit of length over range (0x96784).
 const LASER_FAR_WIDTH: f32 = 10240.0;
+/// The beam's length when it hits nothing (the player's range is 20000).
+const LASER_NO_HIT: f32 = 100000.0;
+
+/// The beam's length for a hit distance (the range itself: no hit).
+fn laser_length(hit: f32, range: f32) -> f32 {
+    if hit == range {
+        LASER_NO_HIT.max(range)
+    } else {
+        hit
+    }
+}
 
 unsafe fn laser_full_length(c: &mut Cpu) {
     let h = host();
     let this = c.r[5];
-    if h.rd8(this + LASER_HIT) == 0 {
-        return;
-    }
     let hit = f32::from_bits(h.rd32(this + LASER_HIT_DIST));
     let range = f32::from_bits(h.rd32(this + LASER_RANGE));
     let len = f32::from_bits(c.ext[17]);
-    if !(hit > len && range > 0.0 && hit.is_finite()) {
+    let want = laser_length(hit, range);
+    if !(want > len && range > 0.0 && want.is_finite()) {
         return;
     }
-    c.ext[17] = hit.to_bits();
-    c.ext[18] = (hit * LASER_FAR_WIDTH / range).to_bits();
+    c.ext[17] = want.to_bits();
+    c.ext[18] = (want * LASER_FAR_WIDTH / range).to_bits();
     static LOG: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *LOG.get_or_init(|| std::env::var_os("RE4_LASERLOG").is_some()) {
         let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
-        println!("laser {frame}: hit {hit} past range {range} (beam was {len})");
+        let dot = h.rd8(this + LASER_DOT) != 0;
+        println!("laser {frame}: length {want}, hit {hit}, range {range}, dot {dot} (beam was {len})");
     }
 }
 /// Default aim speeds. `Bio4_UserData::_clearOption()` (0x24a10, the options
@@ -1246,5 +1267,22 @@ fn coverage_write() {
 ")) {
         Ok(()) => println!("coverage: {} game functions ran, written to {}", list.len(), p.display()),
         Err(e) => println!("coverage: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn laser_lengths() {
+        // Near and far hits: to the hit. The range itself is "nothing hit".
+        assert_eq!(super::laser_length(5000.0, 20000.0), 5000.0);
+        assert_eq!(super::laser_length(39437.0, 20000.0), 39437.0);
+        assert_eq!(super::laser_length(20000.0, 20000.0), 100000.0);
+    }
+
+    #[test]
+    fn depth_is_24_bits() {
+        assert_eq!(crate::gfx::depth_format(0x81a5), 0x81a6);
+        assert_eq!(crate::gfx::depth_format(0x8058), 0x8058);
     }
 }

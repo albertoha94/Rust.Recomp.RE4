@@ -30,7 +30,7 @@ here with its date. Anything visual needs a designer-ui-ux mock the user approve
     crossfade when the device changes. Before any input: the controller if one is connected.
 11. **No touch buttons left on PC (2026-12-10):** every original iOS on-screen button that a PC control replaces is
     hidden (picture hidden, touch area kept if the port taps it). None may remain; Ashley's button (`ActBtn_Ash`)
-    was still showing and must join the hidden list. When adding a PC control for a touch button, hide that
+    has been hidden since that day (`lyt.rs` `HUD_HIDDEN`). When adding a PC control for a touch button, hide that
     button in the same change.
 12. **Hot-plug (2026-12-10):** connecting a controller at any time, title screen included, works at once, and its
     first input switches prompts, icon and controls picture to it. Unplugging shows "Control disconnected" and
@@ -71,9 +71,9 @@ whichever side it sits (Nintendo's A is the right-hand button).
   again puts the knife away and never slashes (the user, 2026-12-10). Keyboard the same: left click / Space
   slash, F again puts the knife away (2026-12-10).
 - **Scope zoom on the controller:** while scoped, right stick up zooms in, down zooms out: one step per push
-  past the dead zone, repeating while held (about 0.25 s). The left stick keeps turning the scope. If the game's
-  zoom button only cycles, find its zoom level so up / down go one way each, and make the wheel match (up in,
-  down out; today any wheel turn steps). Show the zoom on the actions bar while scoped.
+  past the dead zone, repeating while held (every 0.35 s). The left stick keeps turning the scope. The wheel matches:
+  up in, down out (built 2026-12-10, `player::zoom`). While scoped the
+  actions bar shows "Zoom" with the wheel or the right stick (mock approved and built 2026-12-15).
 - **Help screen rows (2026-12-10), on every device's controls picture:**
   - "Aiming - Step fwd / back" (this exact wording on every picture, pads and keyboard): D-pad up / down,
     Shift + W / S.
@@ -88,7 +88,7 @@ whichever side it sits (Nintendo's A is the right-hand button).
 - **Switch 2 Pro Controller: tested over USB 2026-12-10** (user), all buttons right. Needs SDL3 with libusb
   (`libusb-1.0.dll` next to the exe), **USB only** (SDL has no Bluetooth support for it yet), and **Steam fully
   closed** (Steam holds the controller and SDL's libusb open fails). Say all three in the README.
-- PS5: labels and picture done, not tested on the controller.
+- PS5: tested on the controller 2026-12-10 (user), all buttons.
 - **Steam Deck: its own picture, icon and labels (2026-12-13, user)**, see below.
 - **macOS, wired Xbox One / Series pads over USB (e.g. PowerA) (2026-12-14, user):** work like any other Xbox pad,
   sticks included, with the same labels, layout and controls picture.
@@ -101,7 +101,19 @@ whichever side it sits (Nintendo's A is the right-hand button).
   L2 / R2, menu pages L1 / R1); the face buttons keep the Xbox labels.
 - **Desktop Mode:** Steam's desktop layout sends fake keys / mouse alongside the pad. Those are ignored while the
   pad is in use, so prompts stay on the Deck and "Control scheme changed." no longer flips on every press.
-- **Open (not decided):** whether a touchscreen tap should switch the scheme.
+- **Touchscreen (2026-12-15, user):** a tap presses what it touches in menus, but never switches the scheme or the
+  prompts and draws no pointer. In gameplay taps do nothing.
+
+## Leaving the game, the title and right click (2026-12-15, user)
+
+- **Focus loss in gameplay** frees and shows the pointer and opens the game's own menu, which pauses it. Coming back
+  leaves the menu open. Unplugging the last controller, when it was the device in use, pauses too. Controllers do
+  nothing while another window has the focus. Cutscenes, movies and menus carry on.
+- **Right click goes back in menus**, as Esc does (back, a dialog's No, cancel in "Take ...?"). It never skips a
+  cutscene or message, and does nothing on the main menu. A right button held from gameplay doesn't count.
+- **"Press any key"** takes any key or controller button (triggers too), except the modifiers, Print Screen, the volume and
+  media keys, anything pressed with Alt or the Windows / Cmd key, and Guide / Share. Sticks don't count. The press is
+  spent: held, it does nothing on the main menu.
 
 ## macOS (2026-12-13, user)
 
@@ -122,7 +134,15 @@ whichever side it sits (Nintendo's A is the right-hand button).
 
 - **Laser Sight Color**: Red (original, default), Blue, Green, Yellow. Only the color changes (beam and dot); range,
   length and behaviour stay the game's. Runner flag `--laser=blue|green|yellow`.
+  The beam is always drawn to what it hits, or far into the distance, dot or no dot (the user, 2026-12-15).
 - **Volume**: a 0-100 slider for the whole game (music, effects, movies), replacing Sound On/Off. Runner flag
   `--volume=N`; no flag = 100 = the game's own level.
 - **Graphics** (AI-upscaled / Original) already covers using the game's original textures.
-- No on-screen achievement popup: RecompLauncher shows achievements.
+- ~~No on-screen achievement popup: RecompLauncher shows achievements.~~ Replaced 2026-12-15: the launcher can't show
+  them, so the port does (a notice at the top centre, a round button on the main menu, a list: `ACHIEVEMENTS.md`
+  "On screen").
+
+## Quitting (2026-12-15, user)
+
+- B / Circle / Esc on the main menu opens "Quit game?", with the box on No. B / Esc / a right click there is No. The
+  window's own close button closes at once, as before. A right click on the main menu itself does nothing.

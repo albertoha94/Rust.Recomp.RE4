@@ -27,6 +27,21 @@ pub fn render_scale() -> i32 {
     RENDER_SCALE.get().copied().unwrap_or(1)
 }
 
+/// The format of a renderbuffer the game asks for: 24 bits for its 16-bit depth
+/// buffer. Its planes are 1 and 2000 apart, so far away 16 bits can't tell a
+/// wall from what lies just in front of it (the church's windows, a painting):
+/// the two showed in stripes. The PowerVR GPUs it was made for work out depth
+/// more finely than the buffer it asks for.
+pub fn depth_format(asked: u32) -> u32 {
+    const DEPTH_COMPONENT16: u32 = 0x81a5;
+    const DEPTH_COMPONENT24: u32 = 0x81a6;
+    if asked == DEPTH_COMPONENT16 {
+        DEPTH_COMPONENT24
+    } else {
+        asked
+    }
+}
+
 /// Enough scale for a full-screen picture on a `w` x `h` desktop: its 3:2
 /// picture height over the game's 320, rounded up (1080p: 4, 1440p: 5,
 /// 4K: 7), at most 8.
@@ -107,6 +122,8 @@ pub enum Ui {
     /// nothing if it isn't uploaded): where (x, y, w, h), the sheet's part
     /// (texels: x, y, w, h), tint RGBA.
     Icon([f32; 4], [f32; 4], [f32; 4]),
+    /// The selection box around a rectangle, with an opacity.
+    Select([f32; 4], f32),
     /// A line in a system font (systext.rs, Arial; the game's font
     /// elsewhere): x is its left end (align 0) or centre (align 0.5), the
     /// capitals' middle at y, capital height in points, bold, align, RGBA.
@@ -131,6 +148,7 @@ impl Ui {
             Ui::Label(o, t, h, c) => Ui::Label(o, t, h, f(c)),
             Ui::Poly(v, top, bottom) => Ui::Poly(v, f(top), f(bottom)),
             Ui::Icon(r, src, c) => Ui::Icon(r, src, f(c)),
+            Ui::Select(r, o) => Ui::Select(r, o * a),
             Ui::SysText(o, t, s, bold, al, c) => Ui::SysText(o, t, s, bold, al, f(c)),
         }
     }
@@ -151,6 +169,7 @@ impl Ui {
             Ui::Label(o, t, hgt, c) => Ui::Label(p(o), t, hgt * k, c),
             Ui::Poly(v, a, b) => Ui::Poly(v.into_iter().map(p).collect(), a, b),
             Ui::Icon(q, src, o) => Ui::Icon(r(q), src, o),
+            Ui::Select(q, o) => Ui::Select(r(q), o),
             Ui::SysText(o, t, s, bold, al, c) => Ui::SysText(p(o), t, s * k, bold, al, c),
         }
     }
@@ -315,6 +334,7 @@ unsafe fn draw_ui(items: &[Ui]) {
                 gl::End();
                 gl::Disable(gl::BLEND);
             }
+            Ui::Select(r, a) => draw_selection(*r, *a),
             Ui::Frame([x, y, w, h], c, t) => {
                 gl::Color3f(c[0], c[1], c[2]);
                 gl::Begin(gl::QUADS);
@@ -581,20 +601,20 @@ unsafe fn frame_quads([x, y, w, h]: [f32; 4], t: f32, c: [f32; 4]) {
 
 /// The selection box: the orange of the game's HUD buttons, with a soft
 /// glow outside it and brighter corners.
-unsafe fn draw_selection([x, y, w, h]: [f32; 4]) {
+unsafe fn draw_selection([x, y, w, h]: [f32; 4], opacity: f32) {
     use gl21 as gl;
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);
     // A dark line keeps it readable on light pictures, then the glow.
-    frame_quads([x - 2.5, y - 2.5, w + 5.0, h + 5.0], 1.0, [PLATE[0], PLATE[1], PLATE[2], 0.55]);
+    frame_quads([x - 2.5, y - 2.5, w + 5.0, h + 5.0], 1.0, [PLATE[0], PLATE[1], PLATE[2], 0.55 * opacity]);
     for (grow, a) in [(4.5, 0.10), (3.5, 0.18), (2.5, 0.30)] {
-        frame_quads([x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow], 1.0, [ACCENT[0], ACCENT[1], ACCENT[2], a]);
+        frame_quads([x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow], 1.0, [ACCENT[0], ACCENT[1], ACCENT[2], a * opacity]);
     }
-    frame_quads([x - 1.5, y - 1.5, w + 3.0, h + 3.0], 1.2, [ACCENT_HI[0], ACCENT_HI[1], ACCENT_HI[2], 0.95]);
+    frame_quads([x - 1.5, y - 1.5, w + 3.0, h + 3.0], 1.2, [ACCENT_HI[0], ACCENT_HI[1], ACCENT_HI[2], 0.95 * opacity]);
     // Corners: short brackets, a little thicker.
     let (l, t) = (7.0_f32.min(w / 3.0), 2.0);
     let (x0, y0, x1, y1) = (x - 2.3, y - 2.3, x + w + 2.3, y + h + 2.3);
-    gl::Color4f(CORNER[0], CORNER[1], CORNER[2], 1.0);
+    gl::Color4f(CORNER[0], CORNER[1], CORNER[2], opacity);
     gl::Begin(gl::QUADS);
     for [qx, qy, qw, qh] in [
         [x0, y0, l, t], [x0, y0, t, l],
@@ -663,7 +683,7 @@ unsafe fn draw_pointer(at: (f32, f32), px: f32) {
 unsafe fn draw_overlay(focus: Option<[f32; 4]>, badges: &[Badge]) {
     use gl21 as gl;
     if let Some(r) = focus {
-        draw_selection(r);
+        draw_selection(r, 1.0);
     }
     for bd in badges {
         let (cx, cy) = bd.at;
@@ -1761,7 +1781,7 @@ pub fn call(h: &mut Host, c: &mut Cpu, name: &str) -> bool {
                 0
             }
             "glRenderbufferStorageOES" => {
-                g.RenderbufferStorageOES(a[0], a[1], int(2) * render_scale(), int(3) * render_scale());
+                g.RenderbufferStorageOES(a[0], depth_format(a[1]), int(2) * render_scale(), int(3) * render_scale());
                 0
             }
             "glFramebufferRenderbufferOES" => {

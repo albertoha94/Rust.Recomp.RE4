@@ -9,8 +9,10 @@
 //! start (covers imported saves and progress made before this feature).
 //!
 //! Unlocks go to `Documents/achievements.json`, next to the save:
-//! `{"format": 1, "unlocked": {"id": unix time}, "progress": {...}}`. The file
-//! is written atomically (temp file + rename) and unlocks are only ever
+//! `{"format": 1, "unlocked": {"id": unix time}, "progress": {...},
+//! "notified": ["id"]}`. "notified" (optional) is what the notice on screen
+//! (achievements_ui.rs) has shown; without it, as v1.0.0 wrote the file,
+//! everything unlocked counts as shown. The file is written atomically (temp file + rename) and unlocks are only ever
 //! added: an older save, a sold weapon or the game's "delete data" removes
 //! nothing. `--import-save` carries it over (import.rs).
 //!
@@ -32,9 +34,13 @@
 //! Beginner counts for nothing.
 //!
 //! RE4_ACHLOG=1 prints every read of the save (start, after each Save).
+//! RE4_ACH_TEST=F:id[,id...] (tests): at presented frame F the notices of these
+//! ids are asked for as if just unlocked; `start:id,...` as if found at start.
+//! The unlock file isn't touched.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 /// `Bio4_UserData::Save(long mask)`.
 pub const SAVE: u32 = 0x24340;
@@ -83,8 +89,9 @@ const CASE_XL: u16 = 64;
 /// Chapters 1-22, Leon missions 1-44.
 const CHAPTERS: usize = 22;
 const MISSIONS: usize = 44;
-/// The Coin Shoot table's starting top score (`_clearCS` 0x230a0).
-const COIN_SHOOT_START_TOP: u32 = 30000;
+/// The Coin Shoot table's starting scores (`_clearCS` 0x230a0), best first.
+const COIN_SHOOT_START: [u32; 5] = [30000, 20000, 10000, 5000, 3000];
+const COIN_SHOOT_START_TOP: u32 = COIN_SHOOT_START[0];
 
 const OFF_COIN_SHOOT: usize = 0x7f;
 const OFF_CHAPTERS: usize = 0xf4;
@@ -101,6 +108,9 @@ fn is_weapon(id: u16) -> bool {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Save {
     pub coin_shoot_top: u32,
+    /// The player's best Coin Shoot score in the table: its highest that isn't
+    /// one of the scores it starts with.
+    pub coin_shoot_own: Option<u32>,
     /// Chapters 1-22 ranked on difficulty d or higher (the game's counter).
     pub rank_num: [u8; 5],
     /// rank[ch][d] for chapters 0-22 (0xff: none).
@@ -127,6 +137,11 @@ pub fn parse(b: &[u8]) -> Result<Save, String> {
         return Err(format!("save version {version}, expected 8"));
     }
     let coin_shoot_top = u32_at(b, OFF_COIN_SHOOT).ok_or_else(short)?;
+    let mut table = Vec::new();
+    for i in 0..COIN_SHOOT_START.len() {
+        table.push(u32_at(b, OFF_COIN_SHOOT + 4 * i).ok_or_else(short)?);
+    }
+    let coin_shoot_own = table.into_iter().filter(|s| *s > 0 && !COIN_SHOOT_START.contains(s)).max();
     let rank_num: [u8; 5] = b.get(OFF_RANK_NUM..OFF_RANK_NUM + 5).ok_or_else(short)?.try_into().unwrap();
     let mut ranks = Vec::new();
     for ch in 0..=CHAPTERS {
@@ -157,7 +172,7 @@ pub fn parse(b: &[u8]) -> Result<Save, String> {
         }
         case.push((id, atb));
     }
-    Ok(Save { coin_shoot_top, rank_num, ranks, missions, case })
+    Ok(Save { coin_shoot_top, coin_shoot_own, rank_num, ranks, missions, case })
 }
 
 impl Save {
@@ -168,9 +183,23 @@ impl Save {
         })
     }
 
+    /// Upgrade levels bought for the weapon `item` (each up to its max): the
+    /// best one in the story case, 0 without one.
+    fn weapon_levels(&self, item: u16, max: &[i16; 13]) -> u32 {
+        let levels = |atb: &Vec<i16>| -> u32 {
+            max.iter().enumerate().map(|(k, &m)| atb.get(k + 1).map_or(0, |&l| l.clamp(0, m)) as u32).sum()
+        };
+        self.case.iter().filter(|(id, _)| *id == item).map(|(_, atb)| levels(atb)).max().unwrap_or(0)
+    }
+
+    /// Chapters 1-22 with a rank on difficulty d itself.
+    fn story_count(&self, d: usize) -> usize {
+        self.ranks[1..=CHAPTERS].iter().filter(|r| r[d] != 0xff).count()
+    }
+
     /// All chapters 1-22 have a rank on difficulty d.
     fn story_on(&self, d: usize) -> bool {
-        self.ranks[1..=CHAPTERS].iter().all(|r| r[d] != 0xff)
+        self.story_count(d) == CHAPTERS
     }
 
     /// Leon mission m counts: cleared, with a high score on Normal or higher
@@ -220,35 +249,97 @@ impl Save {
     }
 }
 
+/// How far an achievement is, for the list on the main menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Progress {
+    /// This many of that many.
+    Count(u32, u32),
+    /// The player's best score.
+    Best(u32),
+    /// Yes or no only.
+    Locked,
+}
+
+/// The progress of achievement `id` in this save (None: no readable one).
+pub fn progress_of(save: Option<&Save>, id: &str) -> Progress {
+    let chapters = |d: usize| Progress::Count(save.map_or(0, |s| (s.rank_num[d] as u32).min(CHAPTERS as u32)), CHAPTERS as u32);
+    match id {
+        "difficulty_normal" => chapters(1),
+        "difficulty_professional" => chapters(2),
+        "difficulty_hell" => chapters(3),
+        "difficulty_extreme" => chapters(4),
+        "story_complete" => Progress::Count(save.map_or(0, |s| (1..=4).map(|d| s.story_count(d)).max().unwrap_or(0) as u32), CHAPTERS as u32),
+        "mercenary_for_hire" => Progress::Count(save.map_or(0, |s| (1..=MISSIONS).filter(|&m| s.mission_done(m)).count() as u32), MISSIONS as u32),
+        "coin_shoot_complete" => save.and_then(|s| s.coin_shoot_own).map_or(Progress::Locked, Progress::Best),
+        _ => match WEAPONS.iter().find(|w| w.0 == id) {
+            Some((_, item, max)) => Progress::Count(save.map_or(0, |s| s.weapon_levels(*item, max)), max.iter().map(|&m| m as u32).sum()),
+            None => Progress::Locked,
+        },
+    }
+}
+
 /// The unlock file: unlocks (id -> unix time) and progress. Ids this version
 /// doesn't know are kept as they are.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unlocks {
+    /// What the notice has shown (None: the file doesn't say, v1.0.0's;
+    /// everything in it counts as shown).
+    pub notified: Option<Vec<String>>,
     pub unlocked: serde_json::Map<String, serde_json::Value>,
     pub progress: serde_json::Map<String, serde_json::Value>,
 }
 
 impl Unlocks {
     pub fn empty() -> Unlocks {
-        Unlocks { unlocked: serde_json::Map::new(), progress: serde_json::Map::new() }
+        Unlocks { notified: None, unlocked: serde_json::Map::new(), progress: serde_json::Map::new() }
     }
 
     pub fn from_json(text: &str) -> Result<Unlocks, String> {
         let v: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
         let o = v.as_object().ok_or("not a JSON object")?;
         let map = |k: &str| o.get(k).and_then(|v| v.as_object()).cloned().unwrap_or_default();
-        Ok(Unlocks { unlocked: map("unlocked"), progress: map("progress") })
+        let notified = o.get("notified").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|i| Some(i.as_str()?.to_string())).collect());
+        Ok(Unlocks { notified, unlocked: map("unlocked"), progress: map("progress") })
     }
 
     pub fn to_json(&self) -> String {
-        let v = serde_json::json!({ "format": 1, "unlocked": self.unlocked, "progress": self.progress });
+        let mut v = serde_json::json!({ "format": 1, "unlocked": self.unlocked, "progress": self.progress });
+        if let Some(n) = &self.notified {
+            v["notified"] = n.as_slice().into();
+        }
         serde_json::to_string_pretty(&v).unwrap() + "\n"
+    }
+
+    /// The ids the notice has shown.
+    fn shown(&self) -> Vec<String> {
+        self.notified.clone().unwrap_or_else(|| self.unlocked.keys().cloned().collect())
+    }
+
+    /// The notice of these ids was shown.
+    pub fn notify(&mut self, ids: &[&'static str]) {
+        let mut shown = self.shown();
+        for id in ids {
+            if !shown.iter().any(|s| s == id) {
+                shown.push(id.to_string());
+            }
+        }
+        self.notified = Some(shown);
+    }
+
+    /// Unlocked and not shown yet, in LIST's order.
+    pub fn to_notify(&self) -> Vec<&'static str> {
+        let shown = self.shown();
+        LIST.iter().map(|a| a.0).filter(|id| self.unlocked.contains_key(*id) && !shown.iter().any(|s| s == id)).collect()
     }
 
     /// Adds these unlocks (never removes, never changes an unlock's time).
     /// Returns the ones that are new.
     pub fn add(&mut self, ids: &[&'static str], now: u64) -> Vec<&'static str> {
         let mut new = Vec::new();
+        // A file that didn't say what was shown: what it has now was.
+        if ids.iter().any(|id| !self.unlocked.contains_key(*id)) {
+            self.notified = Some(self.shown());
+        }
         for &id in ids {
             if !self.unlocked.contains_key(id) {
                 self.unlocked.insert(id.into(), now.into());
@@ -259,8 +350,17 @@ impl Unlocks {
     }
 
     /// Merges `other` in: every unlock of either, the earlier time when both
-    /// have one. Progress stays this one's.
+    /// have one, and what either has shown. Progress stays this one's.
     pub fn merge(&mut self, other: &Unlocks) {
+        if self.notified.is_some() || other.notified.is_some() {
+            let mut shown = self.shown();
+            for id in other.shown() {
+                if !shown.contains(&id) {
+                    shown.push(id);
+                }
+            }
+            self.notified = Some(shown);
+        }
         for (id, t) in &other.unlocked {
             match (self.unlocked.get(id).and_then(|v| v.as_u64()), t.as_u64()) {
                 (Some(mine), Some(theirs)) if theirs < mine => {
@@ -312,7 +412,7 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-fn name_of(id: &str) -> &'static str {
+pub fn name_of(id: &str) -> &'static str {
     LIST.iter().find(|a| a.0 == id).map_or("?", |a| a.1)
 }
 
@@ -359,11 +459,106 @@ static DOCS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// Presented frame of the last Save call + 1 (0: none waiting).
 static PENDING: AtomicU64 = AtomicU64::new(0);
 
+/// An unlock the screen doesn't know of yet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct New {
+    pub id: &'static str,
+    /// Found at start (an imported save, progress from before, a notice missed
+    /// by closing the game), not just now.
+    pub at_start: bool,
+    /// From RE4_ACH_TEST: not written down as shown.
+    pub test: bool,
+}
+
+/// Unlocks for the notice, taken by `take_new`.
+static NEW: Mutex<Vec<New>> = Mutex::new(Vec::new());
+
+/// The new unlocks since the last call.
+pub fn take_new() -> Vec<New> {
+    std::mem::take(&mut *NEW.lock().unwrap())
+}
+
+/// One row of the list.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub name: &'static str,
+    pub text: &'static str,
+    /// The day it was unlocked ("15 Dec 2026", the player's time zone).
+    pub date: Option<String>,
+    pub progress: Progress,
+}
+
+/// The list's rows, in LIST's order: made after each check, not on each frame.
+static ROWS: Mutex<Vec<Row>> = Mutex::new(Vec::new());
+
+/// The list's rows.
+pub fn rows() -> Vec<Row> {
+    ROWS.lock().unwrap().clone()
+}
+
+fn make_rows(save: Option<&Save>, u: &Unlocks) -> Vec<Row> {
+    LIST.iter()
+        .map(|&(id, name, text)| Row {
+            name,
+            text,
+            date: u.unlocked.get(id).map(|t| local_date(t.as_u64().unwrap_or(0))),
+            progress: progress_of(save, id),
+        })
+        .collect()
+}
+
+/// A unix time as a day in the player's time zone (SDL knows it everywhere).
+fn local_date(unix: u64) -> String {
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    use sdl3::sys::time::{SDL_DateTime, SDL_TimeToDateTime};
+    let mut d: SDL_DateTime = unsafe { std::mem::zeroed() };
+    let ns = (unix as i64).saturating_mul(1_000_000_000);
+    if !unsafe { SDL_TimeToDateTime(ns as _, &mut d, true) } {
+        return String::new();
+    }
+    format!("{} {} {}", d.day, MONTHS[(d.month - 1).clamp(0, 11) as usize], d.year)
+}
+
+/// Reads the save and the unlock file for the list.
+fn refresh(docs: &Path) {
+    let save = std::fs::read(docs.join(SAVE_FILE)).ok().and_then(|b| parse(&b).ok());
+    *ROWS.lock().unwrap() = make_rows(save.as_ref(), &load(docs));
+}
+
+/// The notice of these unlocks was shown to its end: written down, so it isn't
+/// shown again.
+pub fn notified(ids: &[&'static str]) {
+    let Some(docs) = DOCS.get() else { return };
+    let mut u = load(docs);
+    u.notify(ids);
+    if let Err(e) = store(docs, &u) {
+        println!("achievements: {}: {e}", docs.join(UNLOCK_FILE).display());
+    }
+}
+
+/// RE4_ACH_TEST: when (None: at start) and which.
+fn test_unlocks() -> Option<(Option<u64>, Vec<&'static str>)> {
+    let v = std::env::var("RE4_ACH_TEST").ok()?;
+    let (when, ids) = v.split_once(':')?;
+    let ids = ids.split(',').filter_map(|i| LIST.iter().map(|a| a.0).find(|id| *id == i.trim())).collect();
+    Some((when.parse().ok(), ids))
+}
+
+fn ask_test(at: Option<u64>) {
+    if let Some((when, ids)) = test_unlocks().filter(|t| t.0 == at) {
+        println!("achievements: test notices {ids:?}");
+        NEW.lock().unwrap().extend(ids.into_iter().map(|id| New { id, at_start: when.is_none(), test: true }));
+    }
+}
+
 /// Checks the save once at start (the home's Documents folder).
 pub fn start(home: &Path) {
     let docs = home.join("Documents");
     let _ = DOCS.set(docs.clone());
     check_and_log(&docs, "start");
+    // What the notice still has to show: found now, or missed last time.
+    NEW.lock().unwrap().extend(load(&docs).to_notify().into_iter().map(|id| New { id, at_start: true, test: false }));
+    ask_test(None);
 }
 
 /// RE4_ACHLOG=1: print every read of the save (when, what it meets).
@@ -384,10 +579,14 @@ fn check_and_log(docs: &Path, why: &str) {
         Ok(new) => {
             for id in new {
                 println!("achievement unlocked: {} ({id})", name_of(id));
+                if why != "start" {
+                    NEW.lock().unwrap().push(New { id, at_start: false, test: false });
+                }
             }
         }
         Err(e) => println!("achievements: {e}"),
     }
+    refresh(docs);
 }
 
 /// At the entry of `Bio4_UserData::Save`: read the save at the next frame.
@@ -397,6 +596,7 @@ pub fn on_save(frame: u64) {
 
 /// After each presented frame: reads the save if the game saved before it.
 pub fn frame(frames: u64) {
+    ask_test(Some(frames));
     let p = PENDING.load(Ordering::Relaxed);
     if p != 0 && frames >= p {
         PENDING.store(0, Ordering::Relaxed);
@@ -664,6 +864,87 @@ mod tests {
         assert_eq!(a.unlocked["difficulty_normal"], 500);
         assert_eq!(a.unlocked["max_tmp"], 100);
         assert_eq!(a.unlocked["coin_shoot_complete"], 900);
+    }
+
+    /// v1.0.0's file (no "notified"): nothing in it is shown again; what comes
+    /// after it is.
+    #[test]
+    fn a_v1_0_0_file_shows_nothing_old() {
+        let old = r#"{"format": 1, "unlocked": {"max_tmp": 100, "difficulty_normal": 200}, "progress": {}}"#;
+        let mut u = Unlocks::from_json(old).unwrap();
+        assert!(u.to_notify().is_empty());
+        assert!(!u.to_json().contains("notified"));
+        u.add(&["max_tmp"], 300);
+        assert!(u.notified.is_none() && u.to_notify().is_empty());
+        u.add(&["max_tmp", "coin_shoot_complete", "max_magnum"], 400);
+        assert_eq!(u.to_notify(), vec!["max_magnum", "coin_shoot_complete"]);
+        // Closed before they were shown: still waiting after a round trip.
+        let mut u = Unlocks::from_json(&u.to_json()).unwrap();
+        u.notify(&["max_magnum"]);
+        assert_eq!(u.to_notify(), vec!["coin_shoot_complete"]);
+        assert_eq!(u.unlocked["max_tmp"], 100);
+    }
+
+    #[test]
+    fn merge_keeps_what_was_shown() {
+        // This PC's file (both shown) into an import without one, and with
+        // one that still has something to show.
+        let mut old = Unlocks::empty();
+        old.add(&["max_tmp", "max_magnum"], 1);
+        old.notify(&["max_tmp", "max_magnum"]);
+        let mut new = Unlocks::empty();
+        new.merge(&old);
+        assert!(new.to_notify().is_empty() && new.unlocked.len() == 2);
+        let mut new = Unlocks::empty();
+        new.add(&["max_rifle"], 1);
+        new.merge(&old);
+        assert_eq!(new.to_notify(), vec!["max_rifle"]);
+        // Two v1.0.0 files: all shown.
+        let v1 = |id: &str| Unlocks::from_json(&format!(r#"{{"unlocked": {{"{id}": 1}}}}"#)).unwrap();
+        let mut a = v1("max_tmp");
+        a.merge(&v1("max_rifle"));
+        assert!(a.notified.is_none() && a.to_notify().is_empty() && a.unlocked.len() == 2);
+    }
+
+    #[test]
+    fn progress_rows() {
+        let of = |b: &[u8], id: &str| progress_of(Some(&parse(b).unwrap()), id);
+        let mut b = blank();
+        for (id, _, _) in &LIST {
+            let want = match *id {
+                "attache_case_xl" | "coin_shoot_complete" => Progress::Locked,
+                "mercenary_for_hire" => Progress::Count(0, 44),
+                "max_handgun" => Progress::Count(0, 22),
+                "max_pm_rifle" => Progress::Count(0, 16),
+                i if i.starts_with("max_") => continue,
+                _ => Progress::Count(0, 22),
+            };
+            assert_eq!(of(&b, id), want, "{id}");
+            assert_eq!(progress_of(None, id), want, "{id} without a save");
+        }
+        // Handgun: firepower past its max counts as its max; reload (type 6) 1.
+        let mut atb = vec![0; 15];
+        atb[1] = 9;
+        atb[7] = 1;
+        set_case(&mut b, &[(4, atb)]);
+        assert_eq!(of(&b, "max_handgun"), Progress::Count(6, 22));
+        // Story Complete: the best single difficulty, not Beginner.
+        for ch in 1..=20 {
+            b[OFF_CHAPTERS + 8 * ch + 3 + if ch > 18 { 0 } else if ch % 3 == 0 { 2 } else { 1 }] = 2;
+        }
+        recount(&mut b);
+        assert_eq!(of(&b, "story_complete"), Progress::Count(12, 22));
+        assert_eq!(of(&b, "difficulty_normal"), Progress::Count(18, 22));
+        // Coin Shoot: the player's own score, not the table's first ones.
+        b[OFF_COIN_SHOOT + 8..OFF_COIN_SHOOT + 12].copy_from_slice(&12400u32.to_le_bytes());
+        assert_eq!(of(&b, "coin_shoot_complete"), Progress::Best(12400));
+    }
+
+    #[test]
+    fn dates() {
+        // Noon UTC: the same day in all but the furthest time zones.
+        let d = local_date(1_797_336_000);
+        assert!(d.ends_with(" Dec 2026") && d.len() == 11, "{d}");
     }
 
     fn scratch(name: &str) -> PathBuf {

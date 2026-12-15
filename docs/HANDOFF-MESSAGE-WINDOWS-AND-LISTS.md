@@ -119,9 +119,9 @@ and the popup check treats rows the same way.
 
 Up / Down moves the box row by row (`step`: nearest button that way). Past the first / last visible row, `step`
 finds nothing: `queue_scroll` drags the list by exactly one row on finger 3 (the menu finger, `PRESS`), slowly
-(down at the tallest visible row's centre, 10 moves over 10 frames, held still 4 frames, lifted) so it doesn't
-fling. The box stays on the same spot, which now holds the next row. Holding the direction repeats (0.4 s, then
-every 0.15 s).
+(down at the tallest visible row's centre, 4 moves over 4 frames, held still 3 frames, lifted: `SCROLL_DRAG`,
+`SCROLL_REST`) so it doesn't fling. The box stays on the same spot, which now holds the next row. Holding the direction
+repeats (0.22 s, then every 0.055 s: `NAV_DELAY`, `NAV_REPEAT`).
 
 ### Mouse wheel: a flick with momentum
 
@@ -134,7 +134,7 @@ every 0.15 s).
 - The first version (one slow `queue_scroll` per notch) felt too slow to the user.
 - Measured: one notch moves about one row; two quick notches up glided four rows.
 - Tuning: `WHEEL_ROWS` (distance per notch; momentum grows with speed) and `WHEEL_FLICK_FRAMES` (fewer = faster).
-- In gameplay the wheel is ignored (`wheel` cleared).
+- In gameplay the wheel zooms a scope (up in, down out) and does nothing otherwise.
 
 ### Pages
 
