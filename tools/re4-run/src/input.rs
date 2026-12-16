@@ -360,11 +360,11 @@ const TAP_STEPS: u64 = 2;
 /// NAV_REPEAT s (the user's controller rule: menus move fast when held).
 const NAV_DELAY: f64 = 0.22;
 const NAV_REPEAT: f64 = 0.055;
-/// A held direction past a list's edge scrolls one row in this many frames
-/// (the finger drags, rests SCROLL_REST frames so the list doesn't fling,
-/// then lifts).
-const SCROLL_DRAG: u64 = 4;
-const SCROLL_REST: u64 = 3;
+/// A direction past a list's edge scrolls one row: where the finger is, in
+/// rows, on each frame of the drag. It slows down to a stop: the game lets a
+/// list glide on at the speed of the finger's last move, however long it then
+/// rests (an even drag glided a second row).
+const SCROLL_DRAG: [f32; 4] = [0.55, 0.9, 0.98, 1.0];
 /// The right stick moves the menu pointer this fast at full tilt
 /// (landscape points a second).
 const POINTER_SPEED: f32 = 420.0;
@@ -988,12 +988,10 @@ fn queue_scroll(s: &mut State, frame: u64, b: &lyt::Btn, dir: f32) {
     let (x, y0) = b.centre();
     let dy = -dir * b.rect[3];
     s.taps.push((frame, 0, x, y0));
-    for i in 1..=SCROLL_DRAG {
-        s.taps.push((frame + i, 1, x, y0 + dy * i as f32 / SCROLL_DRAG as f32));
+    for (i, part) in (1..).zip(SCROLL_DRAG) {
+        s.taps.push((frame + i, 1, x, y0 + dy * part));
     }
-    // Held still for a moment before lifting, so the list doesn't fling.
-    s.taps.push((frame + SCROLL_DRAG + SCROLL_REST, 1, x, y0 + dy));
-    s.taps.push((frame + SCROLL_DRAG + SCROLL_REST + 1, 3, x, y0 + dy));
+    s.taps.push((frame + SCROLL_DRAG.len() as u64 + 1, 3, x, y0 + dy));
 }
 
 /// Queues a quick flick on finger PRESS over the list row `b` is in: the

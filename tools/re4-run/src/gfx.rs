@@ -599,9 +599,19 @@ unsafe fn frame_quads([x, y, w, h]: [f32; 4], t: f32, c: [f32; 4]) {
     gl::End();
 }
 
+/// A button's rectangle with room for its box and glow on the screen: some of
+/// the game's buttons (the inventory's Equip) go past its right edge.
+fn on_screen([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    const GLOW: f32 = 4.5;
+    let (x0, y0) = (x.max(GLOW), y.max(GLOW));
+    let (x1, y1) = ((x + w).min(480.0 - GLOW), (y + h).min(320.0 - GLOW));
+    [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+}
+
 /// The selection box: the orange of the game's HUD buttons, with a soft
 /// glow outside it and brighter corners.
-unsafe fn draw_selection([x, y, w, h]: [f32; 4], opacity: f32) {
+unsafe fn draw_selection(r: [f32; 4], opacity: f32) {
+    let [x, y, w, h] = on_screen(r);
     use gl21 as gl;
     gl::Enable(gl::BLEND);
     gl::BlendFunc(gl::SRC_ALPHA, gl::ONE_MINUS_SRC_ALPHA);

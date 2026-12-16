@@ -1429,6 +1429,18 @@ shot's direction.
 - **Knife aim speed default: Fast** (was Very fast; the user found the knife too fast on a controller). New saves only, a save
   keeps its own. Full tilt turns 2.47, 4.94 and 7.42 degrees a step at Normal, Fast and Very fast (50, 100, 150 a second).
 
+**Found by the full test (2026-12-16): the title with `--textures=original`.** "Press any key" was a plain orange block on
+Windows and the Mac, in v1.0.0's code too. The port draws it from the game's font texture before the game has drawn with it,
+so its filter was still GL's default, which needs mipmaps. `textures.rs` now sets a plain filter when the font and icon
+sheets are uploaded. The enlarged images weren't affected: their upload sets one.
+
+**Also from that test:**
+
+- **Lists moved two rows** for a press past the edge (in v1.0.0 too). `SCROLL_DRAG` now slows to a stop, so the game doesn't
+  glide on. Checked on the chapter list: one row down and up, rows stop in place, and held it goes 14 chapters in 3 s.
+- **The Equip popup's box ran off the screen:** those buttons end at 481 of 480 points. `gfx.rs` `on_screen` keeps every
+  box and its glow inside.
+
 ### Next
 
 - macOS: SDL's relative mouse moves there include the system's tracking speed and acceleration; on Windows and Linux they

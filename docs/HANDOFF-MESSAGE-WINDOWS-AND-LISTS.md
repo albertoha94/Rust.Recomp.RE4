@@ -118,9 +118,10 @@ and the popup check treats rows the same way.
 ### Keys and controller: one row past the edge
 
 Up / Down moves the box row by row (`step`: nearest button that way). Past the first / last visible row, `step`
-finds nothing: `queue_scroll` drags the list by exactly one row on finger 3 (the menu finger, `PRESS`), slowly
-(down at the tallest visible row's centre, 4 moves over 4 frames, held still 3 frames, lifted: `SCROLL_DRAG`,
-`SCROLL_REST`) so it doesn't fling. The box stays on the same spot, which now holds the next row. Holding the direction
+finds nothing: `queue_scroll` drags the list by exactly one row on finger 3 (the menu finger, `PRESS`), slowing to a
+stop (down at the tallest visible row's centre, then 0.55, 0.9, 0.98 and 1 row: `SCROLL_DRAG`, then lifted). The game
+glides on at the speed of the last move even after a rest: an even drag, held still 3 frames, moved two rows (until
+2026-12-16). The box stays on the same spot, which now holds the next row. Holding the direction
 repeats (0.22 s, then every 0.055 s: `NAV_DELAY`, `NAV_REPEAT`).
 
 ### Mouse wheel: a flick with momentum

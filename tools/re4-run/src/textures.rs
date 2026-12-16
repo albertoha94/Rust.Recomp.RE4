@@ -182,6 +182,12 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
         upload_big(g, w2, h2, &big);
         st.replaced.insert(tex);
     }
+    // The port draws from these two, maybe before the game does (the title's
+    // "Press any key"). The game sets their filter only when it first draws
+    // them; until then GL expects mipmaps and draws a plain block of colour.
+    if (key == MENU_FONT || key == ICON_SHEET) && !st.replaced.contains(&tex) {
+        gl21::TexParameteri(gl21::TEXTURE_2D, gl21::TEXTURE_MIN_FILTER, gl21::LINEAR as _);
+    }
     if key == MENU_FONT {
         FONT_TEX.store(tex, std::sync::atomic::Ordering::Relaxed);
     }
