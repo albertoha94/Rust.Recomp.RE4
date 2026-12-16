@@ -11,6 +11,9 @@ the README, the handoffs and `DEVELOPMENT.md` with what the code does now.
 - Item 8: Deck taps work in menus and never change the prompts.
 - Item 9: `options.txt` for the Mac and Deck packages.
 - Items 2 and 7: mocks `b1` and `c1` approved the same day. Ready to build; measurements are under each item.
+- Waiting (user, 2026-12-16: "Release without it"): on the Steam Deck the trackpads aim while L2 is held. Now
+  `input.rs` `mouse_aiming` takes the mouse only with its right button held or the knife out. First check with a hand on
+  the Deck that the trackpad's moves reach the game in gameplay (captured mouse); not known yet.
 - Added: an achievements UI in the game, mocks approved the same day, see `DESIGN-ACHIEVEMENTS-UI.md`.
 
 The rest of this page is the review as it was approved. "Rule" means the user had already decided it for every port.

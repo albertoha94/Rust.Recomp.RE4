@@ -1,6 +1,6 @@
 [package]
 name = "re4-analyze"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "Analysis tools for the RE4 iOS source port (reads the user's own .ipa)"
 

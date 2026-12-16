@@ -1441,11 +1441,16 @@ sheets are uploaded. The enlarged images weren't affected: their upload sets one
 - **The Equip popup's box ran off the screen:** those buttons end at 481 of 480 points. `gfx.rs` `on_screen` keeps every
   box and its glow inside.
 
+### Release 1.1.0 (2026-12-16)
+
+Crates and `Cargo.lock` 1.0.0 -> 1.1.0, notes in `tools/release/notes/v1.1.0.md`. Full test on Windows, Mac and Deck, then the
+user played it on the Mac and the Deck: all good, but the Deck's trackpads don't aim (waits, see `DESIGN-BACKLOG.md`).
+
+- macOS: the aim speed feels right with the system's mouse acceleration, and switching full screen doesn't open the menu.
+- Speed at the automatic scale: 97 % on the M1 (6x) and on the Deck (3x).
+- **Testing trap:** `--frames` always opens a window and never pauses when the window is left. To check full screen or the
+  pause, start the game without it (a wrong "starts in a window" report on the Deck came from this).
+
 ### Next
 
-- macOS: SDL's relative mouse moves there include the system's tracking speed and acceleration; on Windows and Linux they
-  don't. Check whether the same constant feels right.
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
-- The full test on the three machines. On macOS and Linux look at one thing first: switching full screen in gameplay must not
-  open the menu. If the system takes the focus away for a moment during the switch, it will.
-- If the M1 or the Deck drop under 95 % at the automatic scale, cap it in `gfx.rs` `auto_scale`.
