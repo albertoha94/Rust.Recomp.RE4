@@ -66,28 +66,39 @@ switch). `player::aiming()` = 1, 2, 4, 6; `ready_to_lower()` = 2, 4; `can_fire()
 
 ## 4. Mouse aim
 
-Mouse aim drives the **same virtual stick** the keys and the controller use, from the mouse's **speed**:
+The mouse turns the game's **aim angles** directly (`aim.rs`, 2026-12-15): the aim goes as far as the mouse moved, at any
+speed. The virtual stick is only for the keys and the controller, which turn the aim exactly as before. Used at the same
+time, both turns count (before, the keys won over the mouse and the mouse
+over the stick).
 
-- `MouseDelta` events add up in `State::mouse_delta` (window units). Each pass, `gameplay()` converts them to points
-  (`scale = 320 / picture height`) and adds them to a decaying sum: `mouse_aim = mouse_aim * exp(-dt / MOUSE_TAU) +
-  delta`. The sum divided by `MOUSE_TAU` is the mouse's speed averaged over about `MOUSE_TAU` (0.06 s).
-- `direction()`: while aiming with the mouse (`mouse_aiming`: right mouse held, or the knife out), the stick is
-  `mouse_aim / (MOUSE_TAU * MOUSE_FULL_SPEED)` per axis, clamped to -1..1; under 0.05 nothing. At
-  `MOUSE_FULL_SPEED` (120 points a second) and faster it is full tilt, the game's fast turn; slower moves tilt it
-  less, the slow turn. Mouse up = aim up (not inverted).
-- Keys win over the mouse, the mouse over the controller stick, when more than one is used at once.
-- The sum is cleared whenever the mouse isn't aiming, so a move made before aiming doesn't jerk the aim.
+- `MouseDelta` events add up in `State::mouse_delta` (the mouse's own counts, not scaled by the window). Each pass,
+  `gameplay()` hands them to `aim::add` while the mouse aims (`mouse_aiming`: right mouse held, or the knife out), else
+  `aim::clear`, so a move made before aiming doesn't jerk the aim.
+- `aim::step`, at the start of each player step (20 a second), uses all of them:
+  `degrees = counts x DEGREES_PER_COUNT x aim speed x scope field of view / 45`. The aim speed is the Firearm option's,
+  for the knife too (the Knife option, Fast by default, is for keys and controllers), from the game's own table: 1/3,
+  1/2, 1, 2, 3. "Reverse" (up / down swapped) counts too.
+- **Gun and knife:** the player object's yaw (+0xa4, set with `GM_ObjBase::Set_TurnY`) and the character handler's pitch
+  (+0x130, 0 to 65536, 3 units for one angle unit; `_Set_AimActBlend` turns it into the pose). The weapon is in the
+  hands of that pose: the laser and the shot leave from it, and the camera is set from the same two numbers.
+- **Scope:** the scope camera's pitch and yaw; the game makes the player's from them.
+- **The camera** goes a third of the way to its place at each step, 0.3 s behind a turn. For the mouse `aim.rs` turns it
+  and its mover (`GM_Hdl_Cam_Behind`) around the player at once, so the laser stays at its place on the screen. The
+  game's own wall check runs after that.
+- **The shot** leaves along the weapon's line as the last frame drew it: one step late, and at 60 fps a bit more. A flick
+  and a click at once would hit where the flick began, so `aim::fire` turns that line too (`_Set_AimAttack` 0x70b60).
+- **Lock-on.** When the laser newly touches something that can be locked on, the game takes the aim over (state 5,
+  `_State_AtkAimMove`) and ignores all input until it is on the target. With the mouse it doesn't start while the mouse
+  moves, nor in the half second after, and moving the mouse ends one under way. Keys and controllers: as before. The
+  ordinary enemies have it switched off in their data (part byte +5 is -1), so it is rarely seen.
+- While a shot goes off the mouse keeps turning the aim (the game lets the stick only with automatics). Raising the
+  weapon, reloading, dodging, hit or grabbed: the aim doesn't turn, and those counts are forgotten.
 
-**Why speed and not distance.** The game's aim is rate-based (stick tilt = turning speed), not a position. Feeding
-the mouse's speed makes a quick flick turn fast and a slow drag turn slowly, which reads as mouse aim.
+**Tuning:** `DEGREES_PER_COUNT` in `aim.rs`: 0.04 degrees, 9000 counts for a full turn at the aim speed Normal (28.6 cm at
+800 DPI, 14.3 cm at 1600). `RE4_AIMLOG=1` prints the angles at every player step.
 
-**A mistake to avoid: decay per pass, not per second.** The first version decayed the sum by a fixed factor each
-input pass (`* 0.6`). Passes run at a varying rate (more at 60 fps with in-between frames, and scripted moves come
-once per presented frame), so the sum never built up: a full-speed move gave a weak tilt and the aim barely turned
-(measured: keys turned about 90 degrees in 40 frames, the mouse a few). The time-based decay fixed it.
-
-**Tuning:** `MOUSE_FULL_SPEED` (lower = more sensitive), `MOUSE_TAU` (longer = smoother, laggier). Both in
-`input.rs`.
+**Why not the stick.** Until 2026-12-15 the mouse's speed tilted the virtual stick. The stick turns at a speed with a top
+speed (9 degrees a step at best), so a quick flick fell short, and slow moves under 5 % tilt did nothing.
 
 ## 5. Aim, fire, lower
 
@@ -144,12 +155,12 @@ with it out → `POST`, 0x14, 0x11, 0.
 ## 7. Testing aids
 
 - Scripted input (`--key=F1-F2:NAME`, by presented frame): SDL key names, `Pad:a`, `Axis:lefttrigger=1`,
-  `MouseRight` (held F1-F2), `MouseMove:dx,dy` (a `MouseDelta` every frame F1-F2, window units), `Wheel:n`.
+  `MouseRight` (held F1-F2), `MouseMove:dx,dy` (a `MouseDelta` of that many counts every step from F1 to before F2), `Wheel:n`.
 - A chapter 1 start (Normal, `build/home_base`) for gameplay tests: see the scratch script pattern in
   `DEVELOPMENT.md` (title, 40 Ups to the top of the chapter list, Down, Returns; gameplay from about frame 1950).
   Example mouse aim test: `--key=2000-2390:MouseRight --key=2100-2140:MouseMove:10,0 --key=2200-2230:MouseMove:0,-8
-  --key=2280-2320:MouseMove:-3,0 --shots=2095,2140,2195,2230,2275,2320`: a right turn about as fast as the D key, the
-  aim going up, a slow left turn.
+  --key=2280-2320:MouseMove:-3,0 --shots=2095,2140,2195,2230,2275,2320`: 400 counts right (16 degrees at
+  Normal), 240 up, 120 left. `RE4_AIMLOG=1` prints the angles.
 - Not checked by script: the capture itself (scripts send no real mouse). Check by hand: the cursor must not show
   or leave the window in gameplay, and must come back at the centre in menus.
 
@@ -159,8 +170,9 @@ with it out → `POST`, 0x14, 0x11, 0.
    and player states; hook the player's step to write the bits (`press` once, `hold` every step).
 2. Capture the mouse for the whole of gameplay (SDL relative mode), not only while aiming; warp it to the centre
    when letting go; drop left clicks that aren't fire.
-3. Mouse aim from the mouse's speed with a **time-based** decay, mapped onto the stick's tilt; full tilt at a
-   moderate speed; keys over mouse over pad.
+3. Mouse aim: find the aim angles the game keeps (follow what the stick's input changes) and add the mouse's counts to
+   them once per game step, with the game's own limits and setters. Not through the stick: it has a top speed. Look for
+   what else uses them: a camera that eases, a lock-on, states in which the game doesn't let the aim turn.
 4. Gate every bit written past the HUD on what the HUD's button would allow (enabled = a weapon is equipped).
 5. Lowering: request it and keep asking until the game is in the one state that accepts it; drop the request only
    when the weapon is really down.
@@ -170,7 +182,8 @@ with it out → `POST`, 0x14, 0x11, 0.
 
 | File | What |
 |---|---|
-| `tools/re4-run/src/input.rs` | `gameplay()` (capture, mouse aim sum, aim / fire / lower / knife), `direction()`, `mouse_aiming()`, `MOUSE_FULL_SPEED`, `MOUSE_TAU`, `KNIFE_HOLD`, the `Input::Mouse` / `MouseDelta` handling, scripted `MouseRight` / `MouseMove` |
+| `tools/re4-run/src/input.rs` | `gameplay()` (capture, the mouse's counts, aim / fire / lower / knife), `direction()`, `mouse_aiming()`, `KNIFE_HOLD`, the `Input::Mouse` / `MouseDelta` handling, scripted `MouseRight` / `MouseMove` |
+| `tools/re4-run/src/aim.rs` | mouse aim: `add` / `clear`, `step`, `DEGREES_PER_COUNT`, the lock-on |
 | `tools/re4-run/src/window.rs` | `Input::MouseDelta`, `set_relative` (with the warp), `set_cursor` |
 | `tools/re4-run/src/player.rs` | the bits, `press` / `hold`, the state hook, `aiming` / `ready_to_lower` / `can_fire` / `idle` / `scoped` / `has_weapon` |
 | `tools/re4-run/src/controls.rs` | the controls picture rows (Shift + S, "While aiming - Aim") |

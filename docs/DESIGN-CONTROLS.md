@@ -10,7 +10,9 @@ here with its date. Anything visual needs a designer-ui-ux mock the user approve
    still needs the right button held. Released and shown at once on focus loss / Alt+Tab, pause, any menu or
    popup, loading / results, the end of a mission and closing; taken again when play resumes.
 2. **Mouse aiming:** hold the right button; aim moves in proportion to the mouse, the same at 30 and 60 fps;
-   the game's own aim speed and invert options apply.
+   the game's own aim speed and invert options apply. In RE4 since 2026-12-15 (`aim.rs`), for the gun, the scope
+   (finer by its zoom) and the knife. The knife turns as far as the gun for the same move (the Firearm speed). On keys
+   and controllers it has its own speed, Fast by default (user, 2026-12-15; Very fast was too fast).
 3. **Menus fade** in and out, never pop; never a blank screen between pages.
 4. **Select / back:** A / Enter / Space / left click select; B / Esc / Backspace / right click go back; on the top
    menu Back becomes Quit through a confirm dialog. Every action plays the game's own sound.

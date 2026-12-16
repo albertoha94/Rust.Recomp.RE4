@@ -23,6 +23,7 @@
 
 mod achievements;
 mod achievements_ui;
+mod aim;
 mod audio;
 mod esrgan;
 mod font;
@@ -988,7 +989,7 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     if addr == OPTION_CLEARED && (*c).r[14] == OPTION_CLEARED_LR {
         // r4 is the Bio4_UserData being cleared (callee-saved in _clearOption).
-        host().wr8((*c).r[4] + AIM_ROT_SPD + AIM_KNIFE, AIM_VERY_FAST);
+        host().wr8((*c).r[4] + AIM_ROT_SPD + AIM_KNIFE, AIM_FAST);
         host().wr8((*c).r[4] + AIM_ROT_SPD + AIM_GUN, AIM_NORMAL);
     }
     if addr == RENDER && !IN_EXTRA.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1015,7 +1016,12 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         let h = host();
         let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
         let r = (*c).r;
-        player::on_enter(h, frame, addr, [r[0], r[1], r[2], r[3]]);
+        player::on_enter(h, &mut *c, frame, addr, [r[0], r[1], r[2], r[3]]);
+    }
+    // The mouse is turning the aim: no lock-on (the function's "no").
+    if addr == aim::LOCK_ON && !aim::takes_lock_on() {
+        (*c).r[0] = 0;
+        return 1;
     }
     if !TRACED.get().is_some_and(|t| t.contains(&addr)) {
         return 0;
@@ -1176,7 +1182,7 @@ unsafe fn laser_full_length(c: &mut Cpu) {
 /// `Bio4_CTTask_ControllerSettingA::_HdlNumSel_Knif/_Gun` set 1/0) to 2,
 /// Normal, of the five steps 0-4 (Very slow, Slow, Normal, Fast, Very fast)
 /// the Controls screen's selector offers. Right after those writes it calls
-/// 0x5d738 (return address 0x24a70); there the knife is set to Very fast and
+/// 0x5d738 (return address 0x24a70); there the knife is set to Fast and
 /// the firearm stays Normal. `_loadOption` reads both bytes from the save
 /// afterwards, so a save with options keeps its own speeds.
 const OPTION_CLEARED: u32 = 0x5d738;
@@ -1185,7 +1191,7 @@ const AIM_ROT_SPD: u32 = 0x5d1;
 const AIM_GUN: u32 = 0;
 const AIM_KNIFE: u32 = 1;
 const AIM_NORMAL: u8 = 2;
-const AIM_VERY_FAST: u8 = 4;
+const AIM_FAST: u8 = 3;
 pub static IN_EXTRA: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Its arguments (this, state, arg), seen the last time the game called it.
 pub static RENDER_ARGS: std::sync::Mutex<[u32; 3]> = std::sync::Mutex::new([0; 3]);

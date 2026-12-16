@@ -59,7 +59,8 @@ it yet, please report what you find.
 
 | Feature | Status |
 |---|---|
-| Third person shooter controls: the mouse is captured in gameplay; hold the right button to aim and the mouse aims, left click fires | ✅ Tested |
+| Third person shooter controls: the mouse is captured in gameplay; hold the right button to aim, left click fires | ✅ Tested |
+| Mouse aim: the aim goes as far as the mouse moved, slow or fast, with the gun, the knife and the scope (finer when zoomed). The game's Firearm aim speed option sets how far, for the knife too; its Knife option is for keys and controllers | ✅ Tested |
 | Sniper scope: the mouse turns it, left click fires, the wheel zooms in (up) and out (down), releasing the right button lowers it; on a controller the right stick zooms (up in, down out) | ✅ Tested |
 | Knife: **F** / LB held keeps it out until released, tapped leaves it out, pressed again puts it away; left click / Space / RT slash | ✅ Tested |
 | Releasing aim lowers the gun, also mid-shot and during a reload; no aim when nothing is equipped | ✅ Tested |

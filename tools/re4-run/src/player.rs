@@ -10,7 +10,7 @@
 //!
 //! RE4_PLAYERLOG=1 prints the player's state changes and the bits sent.
 
-use crate::Host;
+use crate::{Cpu, Host};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 /// `GM_CtrlMain_Player::Main_Mission(this, GM_CtrlMain*)`: the player's step.
@@ -57,8 +57,8 @@ const KNIFE_START: u32 = 0x10;
 /// button fires).
 const SCOPE: u32 = 4;
 
-pub fn hooks() -> [u32; 3] {
-    [MAIN_MISSION, CHANGE_STATE, SCP_MESS]
+pub fn hooks() -> [u32; 5] {
+    [MAIN_MISSION, CHANGE_STATE, SCP_MESS, crate::aim::LOCK_ON, crate::aim::SHOT]
 }
 
 /// `GM_CtrlMain_Event::_Frame_ScpMess(GM_CtrlMain*)`: an event's text pages
@@ -104,7 +104,7 @@ static WEAPON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 const GUN_BUTTON: u32 = LYT_INPUT + 0x14;
 
 /// Called at the entry of a hooked function.
-pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
+pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
     match addr {
         SCP_MESS => EVENT_OBJ.store(r[0], Ordering::Relaxed),
         MAIN_MISSION => {
@@ -136,11 +136,13 @@ pub fn on_enter(h: &Host, frame: u64, addr: u32, r: [u32; 4]) {
                     println!("player f{frame}: press {bits:#x}");
                 }
             }
+            crate::aim::step(h, c, frame, r[0], r[1], STATE.load(Ordering::Relaxed));
             let dir = ZOOM_STEP.swap(0, Ordering::Relaxed);
             if dir != 0 && STATE.load(Ordering::Relaxed) == SCOPE {
                 zoom_step(h, frame, r[0], dir);
             }
         }
+        crate::aim::SHOT => crate::aim::fire(h, frame, r[0]),
         CHANGE_STATE => {
             let st = r[1] as u16 as u32;
             if log() && STATE.load(Ordering::Relaxed) != st {

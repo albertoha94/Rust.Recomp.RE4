@@ -49,7 +49,7 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 - **Proposed:**
   - While aiming (gun, scope, or knife out), add the mouse's counts straight to the player's aim angles at each game
     step, instead of tilting the stick. Keep the game's own up / down limits.
-  - Angle = counts x a base rate x the game's own aim speed (Firearm for the gun and scope, Knife for the knife,
+  - Angle = counts x a base rate x the game's own aim speed (Firearm for the gun and scope, and, since the user's playtest, the knife too,
     five steps each), x the scope's current field of view / the normal one, so a zoomed scope turns finer.
   - Counts not yet used wait for the next step: none dropped, none used twice. Clear them when aiming starts or ends.
   - At 60 and 40 fps the in-between frames blend the new angle as they do the camera today.

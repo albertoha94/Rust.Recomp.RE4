@@ -744,7 +744,8 @@ User reports: "reload by shaking" in Basic Training did nothing with R / X; afte
     background` to 0.13 grey levels on average (the second fix: 0.88, all of it in the hair). Gameplay
     (chapter 4 Gigante, aim and shoot, `RE4_FADELOG=1`): no faded draws. Frames while the Equip menu
     closes are drawn by the game at full opacity under its bars and are unchanged.
-- **Control defaults: Knife aim speed Very fast, Firearm aim speed Normal** (user's request). The Options >
+- **Control defaults: Knife aim speed Very fast, Firearm aim speed Normal** (user's request; the knife is Fast
+  since 2026-12-15). The Options >
   Controls > Control settings values are two bytes of `Bio4_UserData` at +0x5d1 + index (index 0 firearm,
   1 knife: `GM_CtrlMain_Player::_Set_AimMainRot` 0x8d790 reads 1 with the knife out;
   `Bio4_CTTask_ControllerSettingA::_HdlNumSel_Gun` / `_Knif` write 0 / 1), five steps 0 to 4 (Very slow, Slow,
@@ -1385,9 +1386,54 @@ Three reports by the user on v1.0.0, fixed the same day.
   button has gone and nothing new has come (0.2 s), there is no box and Enter / A presses nothing. The same jump was
   there when the wrench opened the options (one step, on "Start game").
 
+## 2026-12-15: the mouse turns the aim directly
+
+Item 1 of `DESIGN-BACKLOG.md`, on its own branch: the aim goes as far as the mouse moved. New file `aim.rs`; how it works is
+in `HANDOFF-THIRD-PERSON-SHOOTER.md` section 4. Before, the mouse's speed tilted the virtual stick, which has a top speed.
+
+**Found in the game:**
+
+- Aim angles: yaw `GM_ObjBase` +0xa4 (65536 a turn, right is less), pitch the character handler's +0x130 (0 to 65536, up
+  is more, 3 units for one of the camera's); in the scope, the scope camera's +0x0 and +0x4. `_Set_AimMainRot` 0x8d790 and
+  `_State_AtkAimScope` 0x8eecc change them from the stick; the option's speeds are 1/3, 1/2, 1, 2 and 3 times Normal.
+- The camera's mover (`GM_Hdl_Cam_Behind`: start +0x4 to +0x18, the way left +0x20 to +0x38, steps +0x3c, +0x40) writes the
+  camera every step. Turning only the camera is undone in any step that doesn't aim, for example the one that fires.
+- `_Set_AimingCam` takes the weapon's place, which swings with a shot or a slash: calling it while firing moved the camera by
+  over 1000 units in a knife slash. So `aim.rs` turns camera and mover by hand instead.
+- A shot is worked out in the step that fires (`_Set_AimAttack` 0x70b60), along the weapon's line (+0x264 direction, +0x270
+  muzzle, +0x27c start), which `Set_MuzzleParam` reads from the model **as last drawn**: one step late, and a blended
+  frame at 40 and 60 fps. A 20 degree flick with the click in the same step missed by 20 degrees, with the click a step
+  later by 7. `aim::fire` adds what is missing.
+- Lock-on (`_Set_AimMoveTrg` 0x8a164, state 5) needs a part whose data has a lock node (+5, a part's number). On the
+  chapter 5 enemies all 20 parts have -1, and the Gigante's check always says no.
+
+**Test switches:** `RE4_AIMLOG=1` prints the angles, laser, camera, scope and mouse counts at each player step, and every
+shot's direction.
+
+**Checked on Windows** (hidden, muted, copied saves):
+
+- 3000 counts over 5, 20 and 60 steps: 120.0 degrees each time, the same at `--fps=20`, 40 and 60 (300 up: 12.0).
+- 100 counts at the five aim speeds: 1.33, 2, 4, 8, 12 degrees. The knife first had its own option's speed (12 degrees
+  at Very fast); with the mouse it now uses the Firearm speed, 4 degrees for both at Normal. 250 counts through the scope at its four
+  zooms: 10.0, 5.33, 3.56, 2.22 degrees.
+- Keys alone and controller alone against the build before: the same state, aim and camera in every step (554 and 555).
+- A flick and a click in one step, and a click after a flick: the shot is within 0.3 degrees of where the aim comes to rest,
+  and the puff on the wall is at the beam's end, at 20, 40 and 60 fps.
+- Camera: a 45 degree flick puts it within 2 units of its resting place at once; 140 turns of 25.7 degrees in a row leave no drift; never in
+  a wall in chapters 5 and 7.
+- Lock-on, with a temporary hook that makes the chapter 5 enemies lockable: keys and controller lock as before; a moving mouse
+  (also 4 counts every other step) over an enemy never starts it; moving the mouse ends it at once. No flicker.
+- Mouse moving all the time through loading, play, a Gigante's hits, death, Retry and the next aim: no jump, no crash. Moves made while raising
+  the gun, dodging, reloading, in the pause menu or out of the window are forgotten.
+
+- **Knife aim speed default: Fast** (was Very fast; the user found the knife too fast on a controller). New saves only, a save
+  keeps its own. Full tilt turns 2.47, 4.94 and 7.42 degrees a step at Normal, Fast and Very fast (50, 100, 150 a second).
+
 ### Next
 
+- macOS: SDL's relative mouse moves there include the system's tracking speed and acceleration; on Windows and Linux they
+  don't. Check whether the same constant feels right.
+- A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
 - The full test on the three machines. On macOS and Linux look at one thing first: switching full screen in gameplay must not
   open the menu. If the system takes the focus away for a moment during the switch, it will.
 - If the M1 or the Deck drop under 95 % at the automatic scale, cap it in `gfx.rs` `auto_scale`.
-- Item 1 (mouse aim) goes on its own branch.

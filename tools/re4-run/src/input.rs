@@ -71,6 +71,7 @@
 use crate::achievements;
 use crate::achievements_ui::{self, Screen};
 use crate::actions::{self, Act, Scheme};
+use crate::aim;
 use crate::controls;
 use crate::lyt;
 use crate::notice;
@@ -135,12 +136,9 @@ struct State {
     /// same time: a hold lowers it on release, a tap leaves it up.
     knife_raised: f64,
     knife_hold: Option<f64>,
-    /// Mouse moves this pass (window units), their decaying sum (landscape
-    /// points; / MOUSE_TAU is the speed) and when it was last updated: the
-    /// speed tilts the virtual stick while aiming with the mouse.
+    /// Mouse moves this pass (the mouse's own counts while it is captured):
+    /// they turn the aim while the mouse aims (aim.rs).
     mouse_delta: (f32, f32),
-    mouse_aim: (f32, f32),
-    mouse_t: f64,
     /// The aim was let go: lower the gun as soon as the game takes it.
     lower: bool,
     /// Keys / buttons held when the mode (gameplay, menu) changed: ignored
@@ -319,11 +317,6 @@ const KNIFE_HOLD: f64 = 0.3;
 /// it steps again every ZOOM_REPEAT s.
 const ZOOM_TILT: f32 = 0.6;
 const ZOOM_REPEAT: f64 = 0.35;
-/// Mouse aim: the mouse's speed (landscape points a second, averaged over
-/// about MOUSE_TAU s) that tilts the virtual stick fully (the game's fast
-/// turn); slower moves tilt it less (its slow turn), under 5 % nothing.
-const MOUSE_FULL_SPEED: f32 = 120.0;
-const MOUSE_TAU: f32 = 0.06;
 
 /// Mouse wheel: each notch flicks the list this many rows' worth (it then
 /// glides further on its own), over this many frames.
@@ -590,8 +583,6 @@ fn stick_shape(raw: (f32, f32), aiming: bool) -> (f32, f32) {
 
 /// The walking / aiming direction: keys first, else the controller stick.
 fn direction(s: &State, aiming: bool) -> (f32, f32) {
-    let k = 1.0 / (MOUSE_TAU * MOUSE_FULL_SPEED);
-    let mouse = (s.mouse_aim.0 * k, s.mouse_aim.1 * k);
     // With Shift down W A S D are the flicks (dodges), not moves.
     let sh = shift(s);
     let on = |a: K, b: K| (!sh && s.keys.contains(&a)) || s.keys.contains(&b);
@@ -602,11 +593,6 @@ fn direction(s: &State, aiming: bool) -> (f32, f32) {
         let l = ((x * x + y * y) as f32).sqrt();
         let k = if aiming { 1.0 } else { 1.0 / l };
         return (x as f32 * k, y as f32 * k);
-    }
-    // Aiming with the mouse: its movement tilts the stick (faster moves turn
-    // faster; full tilt is the game's fast turn).
-    if aiming && mouse_aiming(s) && (mouse.0.abs() > 0.05 || mouse.1.abs() > 0.05) {
-        return (mouse.0.clamp(-1.0, 1.0), mouse.1.clamp(-1.0, 1.0));
     }
     stick_shape(s.stick, aiming)
 }
@@ -683,17 +669,14 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     if s.knife_up && player::idle() && now - s.knife_raised > 0.5 {
         s.knife_up = false;
     }
-    // Mouse aim: while aiming, the mouse's moves (smoothed) tilt the stick.
-    let mouse_aim = active && mouse_aiming(s);
-    let scale = h.gfx.as_ref().map_or(1.0, |g| 320.0 / g.window.picture().3.max(1.0));
+    // Mouse aim: the mouse's moves wait for the next player step, which turns
+    // the aim by them (aim.rs). Not aiming, they are forgotten.
     let (dx, dy) = std::mem::take(&mut s.mouse_delta);
-    let keep = (-((now - s.mouse_t) as f32).max(0.0) / MOUSE_TAU).exp();
-    s.mouse_t = now;
-    s.mouse_aim = if mouse_aim {
-        (s.mouse_aim.0 * keep + dx * scale, s.mouse_aim.1 * keep + dy * scale)
+    if active && mouse_aiming(s) {
+        aim::add(dx, dy);
     } else {
-        (0.0, 0.0)
-    };
+        aim::clear();
+    }
     // In gameplay the mouse is always captured (hidden, kept in the
     // window), but only while the window has the focus; it aims only while
     // aiming.

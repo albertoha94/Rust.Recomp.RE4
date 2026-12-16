@@ -117,6 +117,8 @@ struct State {
     step_frame: bool,
     /// Where the frame being drawn sits: 0 = prev, 1 = cur, more = predicted.
     alpha: f32,
+    /// The same for the last frame drawn before this step.
+    seen: f32,
     /// The step's setCamera call: (g3d, camera), if this step made one.
     cam_call: Option<(u32, u32)>,
     /// Guest memory: the camera matrix, then SLOTS model matrices.
@@ -227,6 +229,7 @@ pub fn setup(h: &mut Host) -> Vec<u32> {
         anim_cur: HashMap::new(),
         step_frame: false,
         alpha: 1.0,
+        seen: 1.0,
         cam_call: None,
         scratch,
         slot: 0,
@@ -378,6 +381,7 @@ pub fn begin_step() {
         s.figs_prev = std::mem::take(&mut s.figs_cur);
         s.anim_prev = std::mem::take(&mut s.anim_cur);
     }
+    s.seen = s.alpha;
     s.alpha = if s.mode == 1 { 0.0 } else { 1.0 };
     s.step_frame = true;
     s.cam_call = None;
@@ -410,6 +414,16 @@ pub fn set_between(k: u32, n: u32) {
     let Some(s) = g.as_mut() else { return };
     let f = k as f32 / (n + 1) as f32;
     s.alpha = if s.mode == 1 { f } else { 1.0 + f };
+}
+
+/// How much of a model's turn in the last step (`degrees`) the last frame
+/// drawn didn't show: none without blending, or for a turn too big to blend.
+pub fn unseen(degrees: f32) -> f32 {
+    let g = STATE.lock().unwrap();
+    match g.as_ref() {
+        Some(s) if degrees.to_radians().cos() >= MIN_COS => (1.0 - s.seen).max(0.0),
+        _ => 0.0,
+    }
 }
 
 /// Before an in-between frame is drawn: the engine gets the camera blended
@@ -492,8 +506,10 @@ fn change(a: &Mtx, b: &Mtx) -> (f32, f32) {
 /// (cosine under 0.9), or more than MAX_MOVE. Drawn as is, not blended.
 fn is_cut(a: &Mtx, b: &Mtx) -> bool {
     let (turn, moved) = change(a, b);
-    turn < 0.9 || moved > MAX_MOVE
+    turn < MIN_COS || moved > MAX_MOVE
 }
+
+const MIN_COS: f32 = 0.9;
 
 /// Largest move per step that is still blended (in the game's units).
 /// Measured in Training: walking moves the camera about 2.7 per step, a fast
