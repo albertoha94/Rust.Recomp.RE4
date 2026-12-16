@@ -37,6 +37,9 @@ pub enum Input {
     /// The mouse moved by (x, y) window units (any buttons; also while the
     /// cursor is captured for mouse aim).
     MouseDelta(f32, f32),
+    /// A finger moved on the right trackpad of a Steam Deck, by parts of the
+    /// pad (right, down).
+    Swipe(f32, f32),
     /// A controller was connected (true) or disconnected (false).
     PadPlugged(bool),
     /// The window got (true) or lost (false) the keyboard focus.
@@ -100,6 +103,8 @@ pub struct Window {
     /// Keys and clicks Steam makes from a Valve controller that is also open
     /// as a gamepad (Steam Deck desktop): dropped (steam_kbm.rs).
     steam_kbm: crate::steam_kbm::SteamKbm,
+    /// A Steam Deck's trackpads (trackpad.rs).
+    trackpad: crate::trackpad::Trackpad,
     /// When the window opened (steam_kbm's clock).
     opened: std::time::Instant,
 }
@@ -144,7 +149,7 @@ impl Window {
         let window = builder.build().map_err(|e| e.to_string())?;
         let events = sdl.event_pump().map_err(|e| e.to_string())?;
         let controllers = if child { None } else { sdl.gamepad().ok() };
-        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), opened: std::time::Instant::now() };
+        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), opened: std::time::Instant::now() };
         if !child && !WINDOWED.get().copied().unwrap_or(false) {
             w.toggle_fullscreen();
         }
@@ -211,8 +216,12 @@ impl Window {
         // SDL3 names face buttons by place; the game's are by printed label.
 
         let kind = |which: u32| kinds.iter().find(|k| k.0 == which).map_or_else(crate::actions::device, |k| k.1);
+        // The controllers whose trackpads SDL reads (a Steam Deck's own; not
+        // the one Steam puts in its place).
+        let trackpads: Vec<u32> = self.pads.iter().filter(|p| p.1.vendor_id() == Some(crate::steam_kbm::VALVE) && p.1.touchpads_count() > 0).map(|p| p.0).collect();
         let pad = |which: u32, e: Input, out: &mut Vec<Input>| {
             let _ = &attached;
+            crate::trackpad::set_direct(trackpads.contains(&which));
             if let Some(&(_, d)) = kinds.iter().find(|k| k.0 == which) {
                 crate::actions::set_device(d);
             }
@@ -226,6 +235,12 @@ impl Window {
         let now = self.opened.elapsed().as_secs_f64();
         let steam = &mut self.steam_kbm;
         steam.update(!valve.is_empty(), now);
+        let trackpad = &mut self.trackpad;
+        if trackpads.is_empty() {
+            *trackpad = Default::default();
+        }
+        // Moves of this pass: the finger's, the mouse's.
+        let (mut swipe, mut mouse) = ((0.0, 0.0), (0.0, 0.0));
         // The Valve controller's presses first (a key Steam made from one may
         // come before it in this pass).
         for e in &events {
@@ -243,8 +258,25 @@ impl Window {
                 }
                 _ => {}
             }
+            // The trackpads again, for the aim.
+            match e {
+                Event::GamepadTouchpadDown { which, touchpad, x, y, .. } | Event::GamepadTouchpadMotion { which, touchpad, x, y, .. }
+                    if trackpads.contains(&which.raw()) && wanted(which.raw()) =>
+                {
+                    crate::trackpad::set_direct(true);
+                    let d = trackpad.moved(*touchpad, (*x, *y), now);
+                    swipe = (swipe.0 + d.0, swipe.1 + d.1);
+                }
+                Event::GamepadTouchpadUp { which, touchpad, .. } if trackpads.contains(&which.raw()) => trackpad.lifted(*touchpad, now),
+                Event::Window { win_event: WindowEvent::FocusLost, .. } => trackpad.focus_lost(),
+                _ => {}
+            }
             crate::steam_kbm::trace_event(e, now);
             pad_trace(e, now);
+        }
+        if swipe != (0.0, 0.0) {
+            crate::steam_kbm::trace(|| format!("{now:.3} right trackpad moved {:.4},{:.4}", swipe.0, swipe.1));
+            out.push(Input::Swipe(swipe.0, swipe.1));
         }
         for e in events {
             match e {
@@ -270,7 +302,7 @@ impl Window {
                 Event::MouseWheel { y, .. } if y != 0.0 && steam.wheel() => {}
                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(0, x, y)),
                 Event::MouseMotion { mousestate, x, y, xrel, yrel, .. } => {
-                    out.push(Input::MouseDelta(xrel, yrel));
+                    mouse = (mouse.0 + xrel, mouse.1 + yrel);
                     if !self.relative {
                         // A left button the controller holds (its press was
                         // dropped) doesn't make the moves drags.
@@ -326,6 +358,14 @@ impl Window {
                 _ => {}
             }
         }
+        if mouse != (0.0, 0.0) {
+            let steams = trackpad.takes_mouse(now);
+            let relative = self.relative;
+            crate::steam_kbm::trace(|| format!("{now:.3} mouse moved {},{}, captured: {relative}{}", mouse.0, mouse.1, if steams { ", by the trackpad" } else { "" }));
+            if !steams {
+                out.push(Input::MouseDelta(mouse.0, mouse.1));
+            }
+        }
         if toggle {
             self.toggle_fullscreen();
         }
@@ -349,6 +389,7 @@ impl Window {
                         pad_device(&pad),
                         faces.join(" ")
                     );
+                    crate::steam_kbm::trace(|| format!("controller {} has {} trackpads", which.raw(), pad.touchpads_count()));
                     crate::actions::set_device(pad_device(&pad));
                     self.pads.push((which.raw(), pad));
                     out.push(Input::PadPlugged(true));
@@ -547,6 +588,30 @@ pub mod fake {
         }
     }
 
+    /// The mouse moved by `x`, `y`.
+    pub fn moved(x: f32, y: f32) {
+        unsafe {
+            let mut ev: e::SDL_Event = std::mem::zeroed();
+            ev.motion.r#type = e::SDL_EVENT_MOUSE_MOTION;
+            ev.motion.which = sdl3::sys::mouse::SDL_MouseID(1);
+            (ev.motion.xrel, ev.motion.yrel) = (x, y);
+            e::SDL_PushEvent(&mut ev);
+        }
+    }
+
+    /// A finger on the right trackpad of RE4_PLUG_DECK's controller (None:
+    /// lifted).
+    pub fn trackpad(at: Option<(f32, f32)>) {
+        use sdl3::sys::joystick as j;
+        let (x, y) = at.unwrap_or_default();
+        unsafe {
+            let pad = j::SDL_GetJoystickFromID(j::SDL_JoystickID(super::TEST_PAD.load(std::sync::atomic::Ordering::Relaxed)));
+            if !j::SDL_SetJoystickVirtualTouchpad(pad, crate::trackpad::RIGHT, 0, at.is_some(), x, y, 0.0) {
+                println!("test: no virtual trackpad (RE4_PLUG_DECK=N)");
+            }
+        }
+    }
+
     pub fn focus(on: bool) {
         unsafe {
             let mut ev: e::SDL_Event = std::mem::zeroed();
@@ -561,9 +626,14 @@ pub mod fake {
 /// connected mid-run (test runs without hands on a real one).
 /// RE4_UNPLUG_PAD=F: it is unplugged again at presented frame F (input.rs
 /// `due_script` calls `unplug_test_pad`).
+/// RE4_PLUG_DECK=N: the same, a Steam Deck's (28de 1205, two trackpads).
 fn plug_test_pad(poll: u64) {
-    static AT: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    let at = *AT.get_or_init(|| std::env::var("RE4_PLUG_PAD").ok()?.parse().ok());
+    static AT: std::sync::OnceLock<(Option<u64>, bool)> = std::sync::OnceLock::new();
+    let (at, deck) = *AT.get_or_init(|| {
+        let at = |name: &str| std::env::var(name).ok()?.parse().ok();
+        let deck = at("RE4_PLUG_DECK");
+        (deck.or_else(|| at("RE4_PLUG_PAD")), deck.is_some())
+    });
     if at != Some(poll) {
         return;
     }
@@ -577,8 +647,16 @@ fn plug_test_pad(poll: u64) {
     d.button_mask = (1 << 15) - 1;
     d.axis_mask = (1 << 6) - 1;
     d.name = c"Nintendo Switch Pro Controller".as_ptr();
+    let mut pads = [j::SDL_VirtualJoystickTouchpadDesc::default(); 2];
+    if deck {
+        (d.vendor_id, d.product_id) = (crate::steam_kbm::VALVE, 0x1205);
+        d.name = c"Steam Deck Controller".as_ptr();
+        pads.iter_mut().for_each(|p| p.nfingers = 1);
+        d.ntouchpads = 2;
+        d.touchpads = pads.as_ptr();
+    }
     let id = unsafe { j::SDL_AttachVirtualJoystick(&d) };
-    println!("test: virtual Switch Pro Controller plugged in (joystick {}), poll {poll}", id.0);
+    println!("test: virtual {} plugged in (joystick {}), poll {poll}", if deck { "Steam Deck Controller" } else { "Switch Pro Controller" }, id.0);
     TEST_PAD.store(id.0, std::sync::atomic::Ordering::Relaxed);
 }
 

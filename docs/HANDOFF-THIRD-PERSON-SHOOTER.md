@@ -97,6 +97,12 @@ over the stick).
 **Tuning:** `DEGREES_PER_COUNT` in `aim.rs`: 0.04 degrees, 9000 counts for a full turn at the aim speed Normal (28.6 cm at
 800 DPI, 14.3 cm at 1600). `RE4_AIMLOG=1` prints the angles at every player step.
 
+**Steam Deck's right trackpad** (`trackpad.rs`, 2026-12-16): the same path, from SDL's touchpad events (trackpad 1, the
+finger's place 0 to 1), while L2 is held or the knife is out. `DEGREES_PER_SWIPE` in `aim.rs`: 60 degrees for a swipe
+across the whole pad at Normal. Steam's desktop layout also makes that trackpad a mouse, which rolls on after the finger
+is lifted: mouse moves don't aim while a finger is on a trackpad, nor after it until the mouse has been still for 0.25 s.
+With the controller in Steam's hands (Gaming Mode) SDL sees no trackpads; then mouse moves aim while L2 is held.
+
 **Why not the stick.** Until 2026-12-15 the mouse's speed tilted the virtual stick. The stick turns at a speed with a top
 speed (9 degrees a step at best), so a quick flick fell short, and slow moves under 5 % tilt did nothing.
 
@@ -155,7 +161,9 @@ with it out → `POST`, 0x14, 0x11, 0.
 ## 7. Testing aids
 
 - Scripted input (`--key=F1-F2:NAME`, by presented frame): SDL key names, `Pad:a`, `Axis:lefttrigger=1`,
-  `MouseRight` (held F1-F2), `MouseMove:dx,dy` (a `MouseDelta` of that many counts every step from F1 to before F2), `Wheel:n`.
+  `MouseRight` (held F1-F2), `MouseMove:dx,dy` (a `MouseDelta` of that many counts every step from F1 to before F2), `Wheel:n`,
+  `Trackpad:x,y>x2,y2` (a finger on the right trackpad, 0 to 1 from the top left, down from F1 to F2; needs the virtual
+  Deck controller, `RE4_PLUG_DECK=100`), `SteamMouse:dx,dy` (as `MouseMove`, but through SDL's event queue).
 - A chapter 1 start (Normal, `build/home_base`) for gameplay tests: see the scratch script pattern in
   `DEVELOPMENT.md` (title, 40 Ups to the top of the chapter list, Down, Returns; gameplay from about frame 1950).
   Example mouse aim test: `--key=2000-2390:MouseRight --key=2100-2140:MouseMove:10,0 --key=2200-2230:MouseMove:0,-8
@@ -184,6 +192,7 @@ with it out → `POST`, 0x14, 0x11, 0.
 |---|---|
 | `tools/re4-run/src/input.rs` | `gameplay()` (capture, the mouse's counts, aim / fire / lower / knife), `direction()`, `mouse_aiming()`, `KNIFE_HOLD`, the `Input::Mouse` / `MouseDelta` handling, scripted `MouseRight` / `MouseMove` |
 | `tools/re4-run/src/aim.rs` | mouse aim: `add` / `clear`, `step`, `DEGREES_PER_COUNT`, the lock-on |
-| `tools/re4-run/src/window.rs` | `Input::MouseDelta`, `set_relative` (with the warp), `set_cursor` |
+| `tools/re4-run/src/trackpad.rs` | the Deck's right trackpad: the finger's moves, Steam's mouse |
+| `tools/re4-run/src/window.rs` | `Input::MouseDelta`, `Input::Swipe`, `set_relative` (with the warp), `set_cursor` |
 | `tools/re4-run/src/player.rs` | the bits, `press` / `hold`, the state hook, `aiming` / `ready_to_lower` / `can_fire` / `idle` / `scoped` / `has_weapon` |
 | `tools/re4-run/src/controls.rs` | the controls picture rows (Shift + S, "While aiming - Aim") |

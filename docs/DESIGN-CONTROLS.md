@@ -105,6 +105,9 @@ whichever side it sits (Nintendo's A is the right-hand button).
   pad is in use, so prompts stay on the Deck and "Control scheme changed." no longer flips on every press.
 - **Touchscreen (2026-12-15, user):** a tap presses what it touches in menus, but never switches the scheme or the
   prompts and draws no pointer. In gameplay taps do nothing.
+- **Right trackpad (2026-12-16, user):** while L2 is held or the knife is out it turns the aim (gun, knife, scope) as far
+  as the finger moves, like the mouse: no speed, no rolling on, and touching down or lifting moves nothing. The sticks
+  work as before and the prompts don't change. The left trackpad does nothing. Details: `HANDOFF-THIRD-PERSON-SHOOTER.md` 4.
 
 ## Leaving the game, the title and right click (2026-12-15, user)
 

@@ -71,7 +71,8 @@ it yet, please report what you find.
 | Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
 | PS5 controller: its own button labels, scheme icon and controls picture; L1 knife, R2 slash, R1 Ashley, Square reloads, Triangle opens the menu, scope zoom on the right stick | ✅ Tested |
 | macOS: Xbox One / Series controllers over USB, Microsoft's and other makers' (PowerA, PDP, 8BitDo...): macOS has no driver for them, so SDL drives them itself through libusb (`libusb-1.0.dylib` next to `re4-run`, which `tools/build-unix.sh` builds and puts there). Switch 2 Pro over USB goes the same way. Bluetooth controllers go through macOS as before. The build also patches SDL so pads that don't announce themselves (PowerA, PDP) are asked to identify before they are started, as SDL already does for Microsoft's pads (without it a PowerA pad sent its buttons but froze its sticks) | ✅ PowerA Xbox Series X (USB): buttons, triggers and sticks, replugging during play (2026-12-14). Microsoft pads and Switch 2 Pro: not tested |
-| Steam Deck: its own controls picture, scheme icon and button labels (L1 R1 L2 R2); in Desktop Mode the keys and clicks Steam makes from the controller are ignored, so the prompts stay on the Deck. The trackpads don't aim yet: use the sticks | ✅ Tested |
+| Steam Deck: its own controls picture, scheme icon and button labels (L1 R1 L2 R2); in Desktop Mode the keys and clicks Steam makes from the controller are ignored, so the prompts stay on the Deck. The sticks aim, and so does the right trackpad (next row) | ✅ Tested |
+| Steam Deck: the right trackpad turns the aim while L2 is held or the knife is out, as far as the finger moves | ✅ Tested in Desktop Mode. ⚠️ Gaming Mode: not tested yet |
 
 ### Menus and windows
 
@@ -201,7 +202,7 @@ line wins over the same one in the file.
 | Action | Keyboard / mouse | Controller |
 |---|---|---|
 | Move | W A S D, arrows | left stick |
-| Aim (hold) | right mouse; the mouse aims | LT; left stick aims |
+| Aim (hold) | right mouse; the mouse aims | LT; left stick aims (Steam Deck: the right trackpad too) |
 | Fire | left mouse while aiming, Space | RT |
 | Action (doors, ladders, pick up, take, next) | E | A |
 | Knife (held: out until released; tapped: stays out) | F | LB |

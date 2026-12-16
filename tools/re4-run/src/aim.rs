@@ -26,6 +26,10 @@ use std::sync::Mutex;
 /// no zoom. The one number to tune (0.04: 9000 counts for a full turn, 28.6 cm
 /// at 800 DPI).
 const DEGREES_PER_COUNT: f32 = 0.04;
+/// The same for a Steam Deck's right trackpad: degrees the aim turns for a
+/// swipe across the whole pad. The number to tune; the user tried it on the
+/// Deck: feels right (2026-12-16).
+const DEGREES_PER_SWIPE: f32 = 60.0;
 
 /// The game's angle units in a degree (65536 a turn).
 const UNITS: f32 = 65536.0 / 360.0;
@@ -162,6 +166,13 @@ pub fn add(dx: f32, dy: f32) {
     let mut c = COUNTS.lock().unwrap();
     c.0 += dx;
     c.1 += dy;
+}
+
+/// A finger moved on the trackpad while it aims, in parts of the pad (right,
+/// down).
+pub fn swipe((x, y): (f32, f32)) {
+    const COUNTS_PER_SWIPE: f32 = DEGREES_PER_SWIPE / DEGREES_PER_COUNT;
+    add(x * COUNTS_PER_SWIPE, y * COUNTS_PER_SWIPE);
 }
 
 /// The mouse doesn't aim (any more): counts not used yet are forgotten.
@@ -498,5 +509,9 @@ mod tests {
         add(1.0, 1.0);
         clear();
         assert_eq!(*COUNTS.lock().unwrap(), (0.0, 0.0));
+        // Half the trackpad to the right, a tenth up.
+        swipe((0.5, -0.1));
+        let (left, up) = angles(std::mem::take(&mut *COUNTS.lock().unwrap()), NORMAL, SCOPE_FOV);
+        assert!((left / UNITS + DEGREES_PER_SWIPE * 0.5).abs() < 1e-3 && (up / UNITS - DEGREES_PER_SWIPE * 0.1).abs() < 1e-3);
     }
 }

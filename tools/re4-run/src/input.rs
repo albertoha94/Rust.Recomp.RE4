@@ -65,8 +65,10 @@
 //! `Axis:lefttrigger=1`, or `MouseRight` held / `MouseMove:dx,dy` every
 //! frame / `Wheel:n` notches at F1 / `Click:x,y` and `Touch:x,y` the left
 //! button or a touchscreen finger down from F1 to F2 at a landscape point
-//! (`x,y>x2,y2` drags it there) / `Away` the window without the focus from F1 to F2) are replayed by
-//! presented frame.
+//! (`x,y>x2,y2` drags it there) / `Away` the window without the focus from F1 to F2 /
+//! `Trackpad:x,y>x2,y2` a finger on the right trackpad of RE4_PLUG_DECK's controller,
+//! 0 to 1 from the top left / `SteamMouse:dx,dy` as `MouseMove`, but through SDL) are
+//! replayed by presented frame.
 
 use crate::achievements;
 use crate::achievements_ui::{self, Screen};
@@ -78,6 +80,7 @@ use crate::notice;
 use crate::player;
 use crate::quit;
 use crate::touch;
+use crate::trackpad;
 use crate::window::Input;
 use crate::{Cpu, Host};
 use crate::window::{Axis, Button};
@@ -139,6 +142,9 @@ struct State {
     /// Mouse moves this pass (the mouse's own counts while it is captured):
     /// they turn the aim while the mouse aims (aim.rs).
     mouse_delta: (f32, f32),
+    /// The same for a finger on the Deck's right trackpad, in parts of it
+    /// (trackpad.rs).
+    swipe: (f32, f32),
     /// The aim was let go: lower the gun as soon as the game takes it.
     lower: bool,
     /// Keys / buttons held when the mode (gameplay, menu) changed: ignored
@@ -409,6 +415,10 @@ enum Scripted {
     Axis(Axis, i16),
     RightMouse(bool),
     MouseMove(f32, f32),
+    /// A finger on the virtual Deck's right trackpad (None: lifted).
+    Trackpad(Option<(f32, f32)>),
+    /// The mouse Steam makes of it.
+    SteamMouse(f32, f32),
     Wheel(i32),
     /// The left mouse button (false) or a touchscreen finger (true), phase 0
     /// down / 1 move / 3 up, at a landscape point.
@@ -455,6 +465,24 @@ pub fn parse_keys(args: &[String]) {
             match d.split_once(',').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) {
                 Some((Ok(x), Ok(y))) => v.extend((f1..f2).map(|f| (f, Scripted::MouseMove(x, y)))),
                 _ => println!("--key: bad mouse move {d:?}"),
+            }
+        } else if let Some(d) = name.strip_prefix("SteamMouse:") {
+            match d.split_once(',').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) {
+                Some((Ok(x), Ok(y))) => v.extend((f1..f2).map(|f| (f, Scripted::SteamMouse(x, y)))),
+                _ => println!("--key: bad mouse move {d:?}"),
+            }
+        } else if let Some(d) = name.strip_prefix("Trackpad:") {
+            let point = |p: &str| p.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)));
+            let (from, to) = d.split_once('>').unwrap_or((d, d));
+            match (point(from), point(to)) {
+                (Some(a), Some(b)) => {
+                    v.extend((f1..f2).map(|f| {
+                        let t = (f - f1) as f32 / (f2 - f1 - 1).max(1) as f32;
+                        (f, Scripted::Trackpad(Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))))
+                    }));
+                    v.push((f2, Scripted::Trackpad(None)));
+                }
+                _ => println!("--key: bad trackpad move {d:?}"),
             }
         } else if name == "Away" {
             v.push((f1, Scripted::Away(true)));
@@ -602,6 +630,11 @@ fn mouse_aiming(s: &State) -> bool {
     s.right_mouse || s.knife_up
 }
 
+/// The gun's aim is held on the controller.
+fn trigger_aim(s: &State) -> bool {
+    s.lt > 0.5
+}
+
 /// Shift is down (either one).
 fn shift(s: &State) -> bool {
     s.keys.contains(&K::LShift) || s.keys.contains(&K::RShift)
@@ -671,11 +704,19 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     // Mouse aim: the mouse's moves wait for the next player step, which turns
     // the aim by them (aim.rs). Not aiming, they are forgotten.
+    // The Deck's right trackpad the same, while L2 is held or the knife is out.
     let (dx, dy) = std::mem::take(&mut s.mouse_delta);
-    if active && mouse_aiming(s) {
-        aim::add(dx, dy);
-    } else {
+    let swipe = std::mem::take(&mut s.swipe);
+    let mouse = mouse_aiming(s) || trigger_aim(s) && trackpad::by_mouse();
+    let finger = trigger_aim(s) || s.knife_up;
+    if !active || !(mouse || finger) {
         aim::clear();
+    }
+    if active && mouse {
+        aim::add(dx, dy);
+    }
+    if active && finger {
+        aim::swipe(swipe);
     }
     // In gameplay the mouse is always captured (hidden, kept in the
     // window), but only while the window has the focus; it aims only while
@@ -708,7 +749,7 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
 
     let mut bits = 0;
-    let aim = s.right_mouse || s.lt > 0.5;
+    let aim = s.right_mouse || trigger_aim(s);
     // Nothing equipped (out of grenades): no aim, as the HUD's gun button
     // is off then.
     if pressed(s, "aim", aim) && active && (aiming || player::has_weapon()) {
@@ -1713,6 +1754,14 @@ pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
                 crate::window::fake::press(touch, phase, px + x / 480.0 * w, py + y / 320.0 * h);
                 continue;
             }
+            Scripted::SteamMouse(x, y) => {
+                crate::window::fake::moved(x, y);
+                continue;
+            }
+            Scripted::Trackpad(at) => {
+                crate::window::fake::trackpad(at);
+                continue;
+            }
             Scripted::Away(away) => {
                 crate::window::fake::focus(!away);
                 continue;
@@ -1868,6 +1917,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::MouseDelta(x, y) => {
                 s.mouse_delta.0 += x;
                 s.mouse_delta.1 += y;
+            }
+            Input::Swipe(x, y) => {
+                s.swipe.0 += x;
+                s.swipe.1 += y;
             }
             Input::Wheel(n) => {
                 notice::used(Scheme::Keyboard, now);

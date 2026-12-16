@@ -1451,6 +1451,41 @@ user played it on the Mac and the Deck: all good, but the Deck's trackpads don't
 - **Testing trap:** `--frames` always opens a window and never pauses when the window is left. To check full screen or the
   pause, start the game without it (a wrong "starts in a window" report on the Deck came from this).
 
+## 2026-12-16: the Steam Deck's right trackpad turns the aim
+
+On its own branch. The user held L2 in 1.1.0 and moved a finger on either trackpad: nothing happened. Mouse moves aimed only
+with the right mouse button or the knife out, and SDL's trackpad events were only used to see that the controller is in use.
+
+- **`trackpad.rs` (new).** SDL opens the Deck's controller itself (28de:1205) and reports trackpad 0 (left) and 1 (right), one
+  finger each, 0 to 1 from the top left (`SDL_hidapi_steamdeck.c`). The right one's moves go to `aim::swipe` while L2 is held
+  or the knife is out: 60 degrees for the whole pad at Normal (`DEGREES_PER_SWIPE`).
+- **Steam's mouse.** The same finger also moves the mouse on the desktop, and rolls it on after lifting. Those moves don't aim:
+  not while a finger is on a trackpad, nor after it until the mouse has been still for 0.25 s.
+- **Gaming Mode.** Steam keeps the controller and SDL sees a pad with no trackpads; mouse moves then aim while L2 is held.
+  Not in Desktop Mode: whatever else Steam's layout turns into mouse moves there must not aim.
+- **Tests:** `RE4_PLUG_DECK=N` plugs in a virtual Deck controller at poll N, `--key=F1-F2:Trackpad:x,y>x2,y2` moves a finger on
+  its right trackpad, `SteamMouse:dx,dy` moves the mouse through SDL's queue. Hidden runs need
+  `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`. `RE4_KBM_TRACE=1` also prints how many trackpads a controller has, and the moves of
+  finger and mouse.
+
+**Checked by script** (hidden, muted, copied saves, chapter 5):
+
+- Half the pad turns 30.00 degrees with gun and knife, a fifth of it up 12.00, at 20 and 60 fps, with Steam's mouse moving at
+  the same time and after. Touching down elsewhere and lifting: 0.00. With L2 released: nothing.
+- Scope: a fifth of the pad turns 12.00 degrees at the first zoom step and 6.40 at the second (field of view 45 and 24).
+- Gaming Mode's way (`RE4_DEVICE=deck`, no virtual controller): 250 mouse counts with L2 held turn 10.00 degrees; as an Xbox
+  controller none.
+- Keys, mouse and controller against 1.1.0: state, aim, camera and scope equal in every step (399, 400, 399). The laser
+  column differs in some steps, as it does between two runs of 1.1.0: at 60 fps it is the last in-between frame drawn.
+- The AppImage on the Deck, with the virtual controller: 30.00 and 12.00 degrees there too.
+
+**By hand (the user, on the Deck in Desktop Mode):** "Feels right" at 60 degrees. The log of that session: 1413 finger moves;
+Steam's mouse does arrive while captured (878 moves), and all of them were left out; the scheme never changed.
+
+**Not checked:** Gaming Mode.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
+- The Deck's trackpad: check Gaming Mode. The Deck's F1 picture doesn't
+  name the trackpad yet (a picture change needs the user's yes).

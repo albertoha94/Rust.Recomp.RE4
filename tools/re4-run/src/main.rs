@@ -55,6 +55,7 @@ mod quit;
 mod shortcut;
 mod steam_kbm;
 mod touch;
+mod trackpad;
 mod uikit;
 mod watchdog;
 mod window;
