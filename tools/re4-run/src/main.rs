@@ -1007,7 +1007,7 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         if IN_EXTRA.load(std::sync::atomic::Ordering::Relaxed) {
             lyt::on_extra_draw(host(), (*c).r[0]);
         } else {
-            lyt::on_draw(host(), (*c).r[0]);
+            lyt::on_draw(host(), (*c).r[0], (*c).r[14]);
         }
     }
     if addr == achievements::SAVE {

@@ -160,6 +160,13 @@ pub const MODE: &str = "BtnMode";
 /// Apple's servers ("Connecting..." for ever), so it is neither drawn nor
 /// focusable.
 pub const STORE: &str = "BtnDate";
+/// The difficulty screen (`Bio4_CTTask_DiffTop`), as a button's root: its
+/// layout has no name of its own. Its arrows `Dec` and `Inc` belong to a
+/// control (`LYT_Cmp_Counter`) other screens use too (controller settings, the
+/// shop's "how many"), so the tree is known by who draws it: the return
+/// address of the Draw call in `Bio4_CTTask_DiffTop::Render` (0xdfd8).
+pub const DIFFICULTY: &str = "DiffTop";
+const DIFFICULTY_LR: u32 = 0xe020;
 /// Buttons the menu focus skips.
 pub const OFF_FOCUS: [&str; 2] = [MODE, STORE];
 
@@ -281,8 +288,8 @@ fn lyt_every() -> u64 {
     *N.get_or_init(|| std::env::var("RE4_LYT_EVERY").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(30))
 }
 
-/// Called at the entry of `LYT_CmpProduct::Draw(this)`.
-pub fn on_draw(h: &Host, this: u32) {
+/// Called at the entry of `LYT_CmpProduct::Draw(this)`, called from `lr`.
+pub fn on_draw(h: &Host, this: u32, lr: u32) {
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
     let mut guard = LISTS.lock().unwrap();
     let l = guard.get_or_insert_with(Lists::default);
@@ -302,7 +309,7 @@ pub fn on_draw(h: &Host, this: u32) {
     if hidden_part(h, this) || l.seen.contains(&this) || h.rd8(this + 0x51) == 0 {
         return;
     }
-    let root = name_of(h, this);
+    let root = if lr == DIFFICULTY_LR { DIFFICULTY.into() } else { name_of(h, this) };
     if root == "MesWinAct" {
         MES_WIN.store(this, Ordering::Relaxed);
     }

@@ -84,6 +84,7 @@ it yet, please report what you find.
 | Actions bar (bottom left): what each key or button does on the screen | ✅ Tested |
 | Lists scroll with the keys past the edge, and with the **mouse wheel** (with momentum, like a drag) | ✅ Tested |
 | Inventory: Q / E (LB / RB) change page; item menu on 1 / 2 / 3 (Equip or Use, Combine, Discard) | ✅ Tested |
+| Difficulty screen: Q / E (LB / RB) change the difficulty, shown beside the arrows | ✅ Tested on Windows |
 | "Take ...?" and message windows: buttons side by side under the window, **E** takes / goes on, **Esc** cancels / skips | ✅ Tested |
 | Cutscene messages: **E** Next, **Esc** Skip | ✅ Tested |
 | Title screen: "Press any key" takes any key or controller button | ✅ Tested |
@@ -217,6 +218,7 @@ line wins over the same one in the file.
 | Step forward / back while aiming | Shift + W / S | D-pad up / down |
 | Back in menus | Esc, Backspace, right click | B |
 | Skip a cutscene or message | Esc, Backspace | B |
+| Change page / mode / difficulty in menus | Q / E, Page Up / Down | LB / RB |
 | Controls picture (Esc / B close it too) | F1 | View |
 | Full screen / window | Alt + Enter | |
 

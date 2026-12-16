@@ -194,6 +194,8 @@ struct State {
     /// Game step (onTick) count when finger 3 last went down: a release
     /// straight after it waits until TAP_STEPS steps have run.
     tap_down_step: Option<u64>,
+    /// The difficulty screen: presses waiting for the one being played.
+    presses: Vec<lyt::Btn>,
     /// The device of the last input: the prompts are drawn for it.
     scheme: Scheme,
     /// The right stick's zoom direction held while scoped (+1 in, -1 out)
@@ -353,6 +355,10 @@ const HELP_KEY_GAP: f32 = 7.0;
 /// from the button's bottom to the key's centre.
 const TAKE_KEY: f32 = 13.0;
 const TAKE_KEY_GAP: f32 = 1.0;
+/// The difficulty screen's keys beside its arrows: height, and the space
+/// from the arrow's edge to the key's centre.
+const ARROW_KEY: f32 = 19.5;
+const ARROW_KEY_GAP: f32 = 19.5;
 
 /// Finger of menu presses.
 const PRESS: usize = 3;
@@ -1001,6 +1007,24 @@ fn step<'a>(list: &[&'a lyt::Btn], cur: (f32, f32), dx: i32, dy: i32) -> Option<
         .map(|e| e.1)
 }
 
+/// The difficulty screen's arrows (easier, harder), while they can be pressed.
+/// (Fading out it takes its back button away first: too late to change.)
+fn difficulty_arrows(btns: &[lyt::Btn]) -> Option<[&lyt::Btn; 2]> {
+    let button = |n: &str| btns.iter().find(|b| b.name == n && b.root == lyt::DIFFICULTY && b.enabled);
+    button(lyt::BACK)?;
+    Some([button("Dec")?, button("Inc")?])
+}
+
+/// `queue_press`, but on the difficulty screen a press that comes while
+/// another is being played waits for it: quick ones all count, in order.
+fn press_in_turn(s: &mut State, frame: u64, b: &lyt::Btn) {
+    if b.root == lyt::DIFFICULTY && !(s.taps.is_empty() && s.presses.is_empty()) {
+        s.presses.push(b.clone());
+    } else {
+        queue_press(s, frame, b);
+    }
+}
+
 /// Queues a tap (or, for the slide-to-confirm bar, a drag) on finger PRESS.
 fn queue_press(s: &mut State, frame: u64, b: &lyt::Btn) {
     if !s.taps.is_empty() {
@@ -1289,14 +1313,15 @@ fn part(b: &lyt::Btn) -> &str {
 /// The screen is between two: the box waits, hidden, instead of jumping to
 /// whatever is still there. The inventory's item menu enables the help icon
 /// two steps before its own options; the main menu's wrench goes a step
-/// before the other buttons.
+/// before the other buttons. (The difficulty screen only loses its Auto-aim
+/// switch: the box goes to OK at once.)
 fn settling(s: &mut State, list: &[&lyt::Btn], now: f64) -> bool {
     let help = !list.is_empty() && list.iter().all(|b| b.name == "BtnHelp");
     let left = |on: &str| {
         let before: Vec<&str> = s.signature.split(',').collect();
         !list.is_empty() && list.iter().all(|b| part(b) != on && before.contains(&part(b)))
     };
-    if !help && !s.box_on.as_deref().is_some_and(left) {
+    if list.iter().any(|b| b.root == lyt::DIFFICULTY) || !help && !s.box_on.as_deref().is_some_and(left) {
         s.settle_since = None;
         return false;
     }
@@ -1370,6 +1395,9 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         // A window's own button (Next, the checkmark) first: the message
         // window's Skip, beside Next, was a popup's first new button.
         let primary = list.iter().find(|b| is_primary(btns, b)).copied();
+        // The difficulty screen's Auto-aim switch comes and goes with the
+        // difficulty: no popup, the box stays.
+        let popup = popup.filter(|b| b.root != lyt::DIFFICULTY || keep.is_none());
         let chosen = primary.or(popup).or(back_to_row).or(keep).or(first);
         s.focus = chosen.map(|b| b.centre());
         s.focus_name = chosen.filter(|b| b.kind != lyt::Kind::Item).map(|b| b.name.clone());
@@ -1464,6 +1492,13 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     } else {
         s.title_go = false;
     }
+    // The difficulty screen: the next press waiting.
+    if difficulty_arrows(btns).is_none() {
+        s.presses.clear();
+    } else if s.taps.is_empty() && !s.presses.is_empty() {
+        let b = s.presses.remove(0);
+        queue_press(s, frame, &b);
+    }
     let confirm = down(s, &[K::Return, K::KpEnter, K::Space], &[Button::A]);
     let clicked = s.released.take().is_some_and(|p| inside(achievements_ui::BUTTON_RECT, p.from) && inside(achievements_ui::BUTTON_RECT, p.at));
     let confirm = pressed(s, "confirm", confirm);
@@ -1480,7 +1515,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
             Some(b) => {
                 log_input(|| format!("menu: press {} ({}), frame {frame}", b.name, b.root));
                 let b = b.clone();
-                queue_press(s, frame, &b);
+                press_in_turn(s, frame, &b);
             }
             // No buttons: touch anywhere.
             None => {
@@ -1528,7 +1563,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         if let Some(b) = btns.iter().find(|b| b.name == "BtnOK" && b.enabled) {
             log_input(|| format!("menu: OK ({}), frame {frame}", b.root));
             let b = b.clone();
-            queue_press(s, frame, &b);
+            press_in_turn(s, frame, &b);
         }
     }
     // Help: the screen's "?" button.
@@ -1564,6 +1599,16 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
             log_input(|| format!("menu: mode ({}), frame {frame}", b.root));
             let b = b.clone();
             queue_press(s, frame, &b);
+        } else if let Some([dec, inc]) = difficulty_arrows(btns) {
+            for (b, _) in [(dec, p_prev), (inc, p_next)].into_iter().filter(|e| e.1) {
+                log_input(|| format!("menu: difficulty {}, frame {frame}", b.name));
+                press_in_turn(s, frame, b);
+            }
+            // The Auto-aim switch is only there on the easiest: one harder
+            // takes it away, so the box leaves it now, not a step after it.
+            if p_next && cur.is_some_and(|b| b.kind == lyt::Kind::Toggle) {
+                s.focus = list.iter().find(|b| b.name == "BtnOK").map(|b| b.centre());
+            }
         }
     }
     play_taps(h, c, s, frame);
@@ -1584,6 +1629,10 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     // The actions bar: what this screen really has.
     let has = |n: &str| btns.iter().any(|b| b.name == n && b.enabled);
     let mut acts = Vec::new();
+    let arrows = difficulty_arrows(btns);
+    if arrows.is_some() {
+        acts.push(Act::Difficulty);
+    }
     if !list.is_empty() {
         acts.push(if cur.is_some_and(|b| b.name == "BtnNext") { Act::Next } else { Act::Select });
     }
@@ -1631,6 +1680,12 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         let (key, face) = if is_primary(btns, b) { ("E", "A") } else { ("Esc", "B") };
         let (cx, cy) = b.centre();
         ui.extend(actions::prompt(s.scheme, key, face, (cx, cy + b.rect[3] / 2.0 + TAKE_KEY_GAP), TAKE_KEY));
+    }
+    // The difficulty screen: each arrow's key beside it.
+    if let Some([dec, inc]) = arrows {
+        let cy = dec.centre().1;
+        ui.extend(actions::prompt_pad(s.scheme, "Q", actions::Pad::Pill("LB"), (dec.rect[0] - ARROW_KEY_GAP, cy), ARROW_KEY));
+        ui.extend(actions::prompt_pad(s.scheme, "E", actions::Pad::Pill("RB"), (inc.rect[0] + inc.rect[2] + ARROW_KEY_GAP, cy), ARROW_KEY));
     }
     // The title: "Press any key" where the game's "Tap" was (lyt.rs).
     if let Some((r, fade)) = lyt::title_tap(frame) {
@@ -2119,6 +2174,28 @@ mod tests {
         // The box on another button: that one stays.
         s.box_on = Some("BtnStart".into());
         assert!(!settling(&mut s, &[&start], 4.0));
+    }
+
+    #[test]
+    fn difficulty_presses_wait_their_turn() {
+        let btn = |name: &str, root: &str, enabled| lyt::Btn { name: name.into(), root: root.into(), kind: lyt::Kind::Button, enabled, rect: [10.0, 10.0, 40.0, 40.0] };
+        let (dec, inc, ok) = (btn("Dec", lyt::DIFFICULTY, true), btn("Inc", lyt::DIFFICULTY, true), btn("BtnOK", lyt::DIFFICULTY, true));
+        let back = btn(lyt::BACK, lyt::DIFFICULTY, true);
+        assert!(difficulty_arrows(&[dec.clone(), inc.clone(), ok.clone(), back.clone()]).is_some());
+        assert!(difficulty_arrows(&[dec, inc.clone(), ok.clone()]).is_none());
+        // Other screens' arrows, and arrows under a dialog.
+        assert!(difficulty_arrows(&[btn("Dec", "", true), btn("Inc", "", true), btn(lyt::BACK, "", true)]).is_none());
+        assert!(difficulty_arrows(&[btn("Dec", lyt::DIFFICULTY, true), btn("Inc", lyt::DIFFICULTY, false), back]).is_none());
+        let mut s = State::default();
+        for b in [&inc, &inc, &ok] {
+            press_in_turn(&mut s, 10, b);
+        }
+        assert_eq!(s.taps.len(), 2);
+        assert_eq!(s.presses.iter().map(|b| b.name.as_str()).collect::<Vec<_>>(), ["Inc", "BtnOK"]);
+        // The Auto-aim switch had the box and went: no waiting.
+        s.signature = "Inc,SwtAimNavi,BtnOK".into();
+        s.box_on = Some("SwtAimNavi".into());
+        assert!(!settling(&mut s, &[&inc, &ok], 1.0));
     }
 
     #[test]

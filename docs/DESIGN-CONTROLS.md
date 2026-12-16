@@ -59,6 +59,7 @@ whichever side it sits (Nintendo's A is the right-hand button).
 | Controls picture | View | Create | Minus | F1 |
 | Close the controls picture | B, View | Circle, Create | **B**, Minus | Esc, F1 |
 | Menu pages | LB / RB | L1 / R1 | L / R | Q / E |
+| Difficulty screen: easier / harder (2026-12-16) | LB / RB | L1 / R1 | L / R | Q / E |
 
 - **Why (2026-12-10):** A confirms (right-hand on Switch, as in Nintendo's games), B goes back, by printed
   label. Reload and inventory, after the user's test on a real Switch 1 Pro: **on Switch only, printed Y reloads
@@ -119,6 +120,13 @@ whichever side it sits (Nintendo's A is the right-hand button).
 - **"Press any key"** takes any key or controller button (triggers too), except the modifiers, Print Screen, the volume and
   media keys, anything pressed with Alt or the Windows / Cmd key, and Guide / Share. Sticks don't count. The press is
   spent: held, it does nothing on the main menu.
+
+## Difficulty screen (2026-12-16, user)
+
+- **The left shoulder and Q go one difficulty easier, the right shoulder and E one harder** (Page Up / Down too), one step
+  a press. The selection box stays where it is; from the Auto-aim switch it goes to OK when the switch goes away.
+- **Labels at the arrows** (mock B): the button or key for each arrow beside it, for the device in use, and "Difficulty"
+  first on the actions bar. Arrows, D-pad, mouse and touch work as before. The same screen opens from Game Over.
 
 ## macOS (2026-12-13, user)
 

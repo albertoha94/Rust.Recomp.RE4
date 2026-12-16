@@ -134,6 +134,8 @@ pub enum Act {
     Page,
     /// The chapter lists' mode button (`BtnMode`: Story / Mercenaries).
     Mode,
+    /// The difficulty screen: one easier, one harder (its arrows).
+    Difficulty,
     /// Cutscenes and message windows: the next line (`BtnNext`).
     Next,
     /// Cutscenes and message windows: skip (`BtnSkip`).
@@ -161,6 +163,7 @@ impl Act {
             Act::Ok => "OK",
             Act::Page => "Page",
             Act::Mode => "Mode",
+            Act::Difficulty => "Difficulty",
             Act::Next => "Next",
             Act::Skip => "Skip",
             Act::Equip => "Equip",
@@ -179,7 +182,7 @@ impl Act {
             Act::Back | Act::Quit | Act::Skip => Pad::Face("B"),
             Act::Help => Pad::View,
             Act::Ok => Pad::Menu,
-            Act::Page | Act::Mode => Pad::Bumpers,
+            Act::Page | Act::Mode | Act::Difficulty => Pad::Bumpers,
             Act::Equip | Act::Use => Pad::Pill("RT"),
             Act::Combine => Pad::Face("X"),
             Act::Discard => Pad::Pill("LB"),
@@ -198,7 +201,7 @@ impl Act {
             Act::Back | Act::Quit | Act::Skip => &["Esc"],
             Act::Help => &["F1"],
             Act::Ok => &[],
-            Act::Page | Act::Mode => &["Q", "E"],
+            Act::Page | Act::Mode | Act::Difficulty => &["Q", "E"],
             Act::Equip | Act::Use => &["1"],
             Act::Combine => &["2"],
             Act::Discard => &["3"],
@@ -451,9 +454,10 @@ pub fn prompt(scheme: Scheme, key: &str, face: &'static str, c: (f32, f32), size
 /// `prompt` with any controller button.
 pub(crate) fn prompt_pad(scheme: Scheme, key: &str, pad: Pad, c: (f32, f32), size: f32) -> Vec<Ui> {
     let mut ui = Vec::new();
-    match scheme {
-        Scheme::Controller => pad_prompt(&mut ui, pad, (0.0, 0.0)),
-        Scheme::Keyboard => {
+    match (scheme, pad) {
+        (Scheme::Controller, Pad::Pill(name)) => keycap(&mut ui, device().pill(name), [-PILL_W / 2.0, 1.0 - PROMPT / 2.0, PILL_W, PROMPT - 2.0]),
+        (Scheme::Controller, _) => pad_prompt(&mut ui, pad, (0.0, 0.0)),
+        (Scheme::Keyboard, _) => {
             let w = key_w(key);
             keycap(&mut ui, key, [-w / 2.0, -PROMPT / 2.0, w, PROMPT]);
         }

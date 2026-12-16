@@ -1484,6 +1484,26 @@ Steam's mouse does arrive while captured (878 moves), and all of them were left 
 
 **Not checked:** Gaming Mode.
 
+## 2026-12-16: the shoulders change the difficulty
+
+The user asked for L1 / R1 on the difficulty screen and chose mock B ("Labels at the arrows"). Q / E, Page Up / Down too.
+
+- **Which screen.** `Dec` and `Inc` are the parts of a control (`LYT_Cmp_Counter`) that the control settings and the shop's "how
+  many" window use too, some with a `BtnOK`, so the names don't tell the screens apart, and the layout has no name. `lyt.rs` gives the
+  tree drawn by `Bio4_CTTask_DiffTop::Render` (the Draw call that returns to 0xe020) the root `DiffTop`. Game Over's "Change
+  Difficulty" runs the same task.
+- **Presses** go through `queue_press`. One that comes while another is played waits its turn (`press_in_turn`), A and Menu too:
+  before, a quick second press was dropped. The waiting ones are dropped when the screen leaves (its back button goes first).
+- **The box** stays when the Auto-aim switch appears (it jumped to it, also with the arrows) and goes to OK as the switch goes.
+- **Drawing:** `Act::Difficulty` first on the bar, and the key or button beside each arrow, placed from the arrow's rectangle.
+
+**Checked by script** (Windows, hidden, muted, copied saves): all five difficulties both ways with the shoulders and with Q / E, both
+ends stop, a held button is one step; at 60 fps, 100 presses 3 to 9 frames apart, none lost or doubled; A and Menu start with the chosen
+one; Game Over on Extreme, down two, up one, OK. Labels for Deck, Xbox, Switch, PS5 and keyboard. Unchanged: inventory pages,
+Story / Mercenaries, achievements list, control settings, the new game's "Yes" slider.
+
+**Not checked:** the shop's "how many" window (no stack to sell in the save used), the Mac, the Deck, a real controller.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
