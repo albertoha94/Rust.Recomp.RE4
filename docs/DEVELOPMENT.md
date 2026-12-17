@@ -876,7 +876,7 @@ RE4 iOS has none of its own, so all of them come from the game's own save.
   weapon at the next mission start) and check the log line and the file.
 - Optional instant unlocks: the shop's `_Set_CustParam` 0x4dbd0 (weapon levels reach the disk only at the next
   mission start) and `_calcResult_CS` 0x5cc20.
-- Hook the launcher in through its Recomp Achievements library, once the list exists on its site.
+- Reporting to the launcher: done 2026-12-16 ("RecompLauncher on every system").
 
 ## 2026-12-11: master volume (`--volume=N`)
 
@@ -1559,8 +1559,64 @@ click, a click and a tap outside, and Esc while dragging. A drag let go outside 
 **Not checked:** a real mouse or touchscreen (the script moves 20 times a second, so how smoothly the thumb follows at 60 fps wasn't seen), the
 Mac, the Deck. The controller's pointer can't press the bar: A does nothing on this list.
 
+## 2026-12-16: RecompLauncher on every system, and achievements reported to it
+
+The launcher said the release's `recomplauncher.json` was for Windows only (the `.dmg` and `.AppImage` of 1.1.0 have none),
+the page has no Easy Setup tag, and it shows no achievements.
+
+**Setup and start**
+
+- **One `recomplauncher.json` for every package** (`package.py` `write_manifest` fills in the version): `start` and `prepare`
+  name `re4-run.exe` / `re4-prepare.exe`, `RE4 Mobile Edition.app` and the AppImage; the launcher runs the one for its system.
+  It is at the AppImage's root and beside the app in the new `Rust.Recomp.RE4-v<ver>-macos-arm64.zip`, which
+  `package-unix.sh` makes with the `.dmg` (upload all three). The launcher unpacks the AppImage and runs its `AppRun`.
+- **`launcher.sh`** is what it runs on macOS and Linux. `--out=` in the arguments: the setup step, straight to `re4-prepare` (with
+  the bundled Zig on Linux, its cache in the launcher's temp folder). A folder as the first argument: straight to `re4-run`.
+  Output and exit code are those programs' own; no dialogs, no `options.txt`. No arguments: as before, and if the launcher
+  started it (Easy Setup skipped) in `RECOMPLAUNCHER_DATA` and `{install}/game`. A Mac without Apple's Command Line Tools ends with
+  a line that says what to run.
+- **`done`** was `rc_game.dll`, a Windows name: now `setup.version`, written last, with `game.ipa` and the images' marker. Every
+  install since 1.0.0 has them.
+- **`re4-prepare`'s stamps** no longer change with each release. `BUILD` is the release that last changed what the setup makes
+  (1.1.0): a 1.1.0 install says "Already built" after an update instead of compiling again. The test
+  `build_follows_its_sources` fails when re4-analyze, the runtime's C or `textures.txt` changes: then set `BUILD` to the new
+  version. `re4-prepare --build-id` prints it (the packages' `VERSION`).
+- **`system`**, measured: glibc 2.39 (`re4-run` and `re4-prepare` need that symbol version; the packages are built on Ubuntu
+  24.04), macOS 11 (the programs' minimum; run only on 15.4).
+
+**Achievements:** `launcher.rs`, see `ACHIEVEMENTS.md` "RecompLauncher".
+
+**How it was checked:** a stand-in for the launcher, written from its guide: its environment variables, `prepare`, `start`, and
+the other end of the channel. Packages built from this tree, fresh folder, copied save, hidden and muted.
+
+**Results** (2026-12-16 and 17):
+
+- **Windows:** a fresh setup from the zip in 5 minutes, then start; a wrong file refused (`wrong-input`); a 1.1.0 install
+  rebuilt in 27 seconds or "Already built"; a run with no launcher, one with a launcher that never reads and one that comes
+  late: the game doesn't slow down. Channel: `hello`, `save_loaded`, an `earlier` event for an achievement already unlocked,
+  a live event at the save that unlocks one (frame 844), and the same after the launcher dropped the connection and came back.
+- **Mac** (15.4, Apple Silicon): a fresh setup from the new zip in 24 minutes, start, a live unlock, and the app updated over it.
+- **Steam Deck** (Desktop Mode): a fresh setup from the AppImage, unpacked as the launcher does, in about 45 minutes (the
+  images take most of it), start, a live unlock, and a dropped connection found again. The game needs the session's display
+  variables: a test over SSH must pass them (the launcher, started from the desktop, has them).
+- Unit tests: 81 in re4-run, 1 in re4-prepare.
+
+**Not checked:** the real launcher on any system, and the site's list.
+
+**Two notices (the user, 2026-12-17: "Fix the double pop ups"):** while the launcher has said `quiet` on the current
+connection (`launcher::quiet()`, reset when it drops), `achievement_notice` takes the unlocks out of the notice
+(`Notice::hand_over`, test notices stay) and writes them down as shown. Checked at each pass, so ones found at start, which
+wait for the main menu, go too, and a launcher that never answers hides nothing. Stand-in launcher (`rl.py`, new
+`--quiet=no`), Windows, hidden: live unlock with `quiet` -> event sent, no notice, `notified` written, and a run after it
+without launcher shows nothing; one missed last time with `quiet` -> hidden and written down; the same with no launcher,
+a launcher that never answers, and one without `quiet` -> our notice at the main menu (frame 305); `RE4_ACH_TEST` still shows
+under `quiet`. Not checked live: a dropped connection (the reset runs at each connection's end, seen in the log; the unit
+test for it is Unix only). Mac and Deck: same code, not run.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
 - The Deck's trackpad: check Gaming Mode. The Deck's F1 picture doesn't
   name the trackpad yet (a picture change needs the user's yes).
+- RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
+  AppImage.

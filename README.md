@@ -44,7 +44,7 @@ it yet, please report what you find.
 | Sound effects and music | ✅ Tested |
 | The game's movies, with sound, skippable: Windows only for now (macOS and Linux skip them) | ✅ Tested |
 | Saves kept across restarts (`--import-save=<folder>` brings a touchHLE / device save over) | ✅ Tested |
-| 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it. A notice shows when one unlocks, and the medal button on the main menu lists them all with your progress. RecompLauncher doesn't show them yet | ⚠️ Checked on test saves, not yet earned in play |
+| 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it. A notice shows when one unlocks, and the medal button on the main menu lists them all with your progress. Started from RecompLauncher, the game also reports them to it; the launcher shows them once the game's list is on its site | ⚠️ Checked on test saves, not yet earned in play |
 | Full screen by default; **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested (Steam Deck: no desktop panel over the picture) |
 | Leaving the window in gameplay (Alt+Tab, a notification) frees the mouse and opens the game's menu, which pauses it; so does unplugging the last controller while you play with it. Controllers do nothing while another window is in front | ✅ Tested |
 | macOS: the system's own full screen (green button, or **Option+Return**); the game keeps running while the green button's menu is open | ✅ Tested |
@@ -94,7 +94,7 @@ it yet, please report what you find.
 
 ### With RecompLauncher, or from a release
 
-Releases (a Windows zip, a macOS `.dmg` and a Linux / Steam Deck `.AppImage`) have **no game files in them**. A
+Releases (a Windows zip, a macOS `.dmg` and `.zip`, and a Linux / Steam Deck `.AppImage`) have **no game files in them**. A
 setup step recompiles the game on your computer from your own
 `Resident_Evil__4_Platinum_1.04.10_ios_3.0.ipa` (unedited, from your own purchase), then upscales all its images
 4x with [Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN). On a Windows PC it takes several minutes and needs nothing else
@@ -106,7 +106,9 @@ Only version **1.04.10** works for now. Setup checks the game's code first and s
 version or isn't the unedited game.
 
 - **[RecompLauncher](https://recomplauncher.com/dev?view=game&game=rust-recomp-re4):** add the game, pick your `.ipa` when it asks, let setup finish, then Play. Saves go in the
-  launcher's data folder. The **Graphics** setting picks AI-upscaled (default) or Original.
+  launcher's data folder. The **Graphics** setting picks AI-upscaled (default) or Original. The launcher can set the
+  game up and start it on Windows, Linux / Steam Deck and macOS (from the `-macos-arm64.zip`, not the `.dmg`). On a
+  Mac, setup needs Apple's Command Line Tools (`xcode-select --install` in Terminal).
 - **By hand:** unzip the release, then run:
 
   ```

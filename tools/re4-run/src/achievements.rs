@@ -555,7 +555,16 @@ fn ask_test(at: Option<u64>) {
 pub fn start(home: &Path) {
     let docs = home.join("Documents");
     let _ = DOCS.set(docs.clone());
-    check_and_log(&docs, "start");
+    check_and_log(&docs, "start", 0);
+    // RecompLauncher: the game loads that save now, and what the player
+    // already has isn't from this session.
+    if docs.join(SAVE_FILE).is_file() {
+        crate::launcher::save_loaded();
+    }
+    let had = load(&docs).unlocked;
+    for (id, _, _) in LIST.iter().filter(|a| had.contains_key(a.0)) {
+        crate::launcher::event(id, 0, true);
+    }
     // What the notice still has to show: found now, or missed last time.
     NEW.lock().unwrap().extend(load(&docs).to_notify().into_iter().map(|id| New { id, at_start: true, test: false }));
     ask_test(None);
@@ -567,7 +576,7 @@ fn log() -> bool {
     *L.get_or_init(|| std::env::var_os("RE4_ACHLOG").is_some())
 }
 
-fn check_and_log(docs: &Path, why: &str) {
+fn check_and_log(docs: &Path, why: &str, frame: u64) {
     if log() {
         let met = std::fs::read(docs.join(SAVE_FILE)).ok().and_then(|b| parse(&b).ok()).map(|s| (s.met(), s.progress()));
         match met {
@@ -581,6 +590,7 @@ fn check_and_log(docs: &Path, why: &str) {
                 println!("achievement unlocked: {} ({id})", name_of(id));
                 if why != "start" {
                     NEW.lock().unwrap().push(New { id, at_start: false, test: false });
+                    crate::launcher::event(id, frame, false);
                 }
             }
         }
@@ -601,16 +611,17 @@ pub fn frame(frames: u64) {
     if p != 0 && frames >= p {
         PENDING.store(0, Ordering::Relaxed);
         if let Some(docs) = DOCS.get() {
-            check_and_log(docs, &format!("Save before frame {frames}"));
+            check_and_log(docs, &format!("Save before frame {frames}"), frames);
         }
     }
 }
 
 /// At the end of the run: a save in the last frame is still read.
 pub fn finish() {
-    if PENDING.swap(0, Ordering::Relaxed) != 0 {
+    let p = PENDING.swap(0, Ordering::Relaxed);
+    if p != 0 {
         if let Some(docs) = DOCS.get() {
-            check_and_log(docs, "Save in the last frame");
+            check_and_log(docs, "Save in the last frame", p);
         }
     }
 }

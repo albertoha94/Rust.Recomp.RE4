@@ -11,10 +11,12 @@
 #   macOS (Apple Silicon, Xcode Command Line Tools, Rust, CMake):
 #     dist/Rust.Recomp.RE4-v<version>-macos-arm64.dmg
 #       "RE4 Mobile Edition.app" (ad-hoc signed) and "Read me first.txt".
+#     dist/Rust.Recomp.RE4-v<version>-macos-arm64.zip
+#       for RecompLauncher: the same app with recomplauncher.json beside it.
 #   Linux x86_64 (Rust, CMake, a C compiler, libusb-1.0 headers; for the Steam
 #   Deck: in an Ubuntu 24.04 distrobox):
 #     dist/Rust.Recomp.RE4-v<version>-linux-x86_64.AppImage
-#       with Zig inside (SteamOS has no C compiler) and the static type2
+#       with recomplauncher.json at its root, Zig inside (SteamOS has no C compiler) and the static type2
 #       AppImage runtime (no FUSE 2 needed). appimagetool needs the `file`
 #       command: where it is missing (the distrobox), the script stops after
 #       laying out the files; run it again with --appimage where `file` is
@@ -215,7 +217,21 @@ text = text.replace("ncnn (built into the exe)", "ncnn (built into the program)"
 open(sys.argv[1], "w", newline="\n").write(text)
 EOF
 cp LICENSE README.md "$R/"
-echo "re4-prepare $PREP_VER" > "$R/VERSION"
+# What a finished setup's setup.version says: the launcher script compares them.
+"$T/re4-prepare" --build-id > "$R/VERSION"
+# RecompLauncher's file: at the AppImage's root, next to the app in the macOS zip.
+if [ -n "$MAC" ]; then
+    mkdir -p "$STAGE/zip"
+    MANIFEST=$STAGE/zip/recomplauncher.json
+else
+    MANIFEST=$APPDIR/recomplauncher.json
+fi
+python3 - "$MANIFEST" "$VER" <<'EOF'
+import os, sys
+sys.path.insert(0, os.path.join(os.getcwd(), "tools", "release"))
+import package
+package.write_manifest(sys.argv[1], sys.argv[2])
+EOF
 
 if [ -n "$MAC" ]; then
     USB_TEXT="libusb-1.0.dylib  libusb 1.0.30 (LGPL-2.1, COPYING.libusb), built unchanged from its official
@@ -363,6 +379,15 @@ if [ -n "$MAC" ]; then
     OUT=dist/$NAME-v$VER-macos-arm64.dmg
     rm -f "$OUT"
     hdiutil create -quiet -volname "$APP_NAME" -srcfolder "$STAGE/dmg" -fs HFS+ -format UDZO -ov "$OUT"
+    # The zip: links, permissions and the signature as they are, no ._ files.
+    ZIP=dist/$NAME-v$VER-macos-arm64.zip
+    rm -f "$ZIP"
+    mv "$APP" "$STAGE/zip/"
+    ditto -c -k --norsrc --noextattr "$STAGE/zip" "$ZIP"
+    mkdir "$STAGE/unzipped"
+    ditto -x -k "$ZIP" "$STAGE/unzipped"
+    codesign --verify --deep --strict "$STAGE/unzipped/$APP_NAME.app"
+    echo "$REPO/$ZIP: $(($(wc -c < "$ZIP") / 1048576)) MB, SHA-256 $(sha256 "$ZIP")"
 else
     if ! command -v file >/dev/null 2>&1; then
         echo "The files are laid out in $STAGE. appimagetool needs the \`file\` command, missing here:"

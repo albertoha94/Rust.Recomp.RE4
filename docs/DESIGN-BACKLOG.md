@@ -31,7 +31,7 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 | 8 | Touchscreen taps don't change the prompts | Deck | small | open question | no | next |
 | 9 | Options file for the Mac and Deck packages | macOS, Linux | small-medium | needs a yes | no | next |
 | 10 | Documentation and release text | - | small | chores | no | next |
-| 11 | Achievements shown by RecompLauncher | Windows first | medium | wanted; needs outside steps | no | later |
+| 11 | Achievements shown by RecompLauncher | all | medium | built 2026-12-16; the list on its site is the user's | no | - |
 | 12 | Movies on macOS and Linux | macOS, Linux | large | needs a yes | no | later |
 | 13 | Actions bar in the agreed order | all | small | Rule | **yes** | later |
 | 14 | Settings screen inside the game | all | large | needs a yes | **yes** | later |
@@ -224,14 +224,12 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 ### 11. Achievements shown by RecompLauncher
 
 - **Player gets:** the 15 achievements in the launcher instead of only in a file.
-- **Now:** `achievements.rs` writes `Documents/achievements.json`. Nothing in the source talks to the launcher. Its docs
-  (checked 2026-12-11) say it never reads a port's own file: the game must link the Recomp Achievements C library and
-  send named events, and the list must be made in the launcher site's List Builder.
-- **Proposed:** link the library; send one event per unlock, using our ids as names; report unlocks already in the file
-  as earlier ones. Keep the file. No popup of our own (user, 2026-12-11).
-- **Why later:** the list has to exist on the launcher's site first, which only the user can arrange.
-- **Size, risk:** medium; a new dependency on three systems, and an outside service.
-- **Test:** the library's test mode and log on a copied save; then one real unlock in the launcher; no effect without it.
+- **Built 2026-12-16** (`tools/re4-run/src/launcher.rs`): the game reports its unlocks to the launcher, with our own client
+  instead of the C library.
+- **Left, only the user can:** make the list on the launcher's site (steps and proposed points in `ACHIEVEMENTS.md`
+  "RecompLauncher"), then one real unlock in the launcher.
+- **Decided (the user, 2026-12-17), built:** the game's notice hides unlocks while the launcher says `quiet` (it shows its
+  own); hidden ones count as shown. Details in `ACHIEVEMENTS.md` "Two notices at once".
 
 ### 12. Movies on macOS and Linux
 
@@ -267,7 +265,7 @@ the button agree, and the user approved the layout on a real Switch Pro (2026-12
 | `DESIGN-CONTROLS.md` rule 11 | Ashley's button still shows | hidden (`lyt.rs:167`) |
 | `DESIGN-CONTROLS.md` "Scope zoom" | any wheel turn steps the zoom; stick repeats at 0.25 s | wheel up in, down out (`player.rs:164`); 0.35 s (`input.rs:198`) |
 | `DESIGN-CONTROLS.md` "Controllers tested" | PS5 not tested on the controller | tested 2026-12-10, as the README says |
-| `ACHIEVEMENTS.md`, `DEVELOPMENT.md` 2026-12-11 | waiting for a launcher manifest section | the way in is the Recomp Achievements library (item 11) |
+| `ACHIEVEMENTS.md`, `DEVELOPMENT.md` 2026-12-11 | waiting for a launcher manifest section | the game reports them itself (item 11) |
 | `HANDOFF-THIRD-PERSON-SHOOTER.md` sections 1, 5, 6 | knife on B; F again slashes; the wheel presses the zoom button | knife on LB; F / LB again puts it away; zoom goes by direction |
 | `HANDOFF-MESSAGE-WINDOWS-AND-LISTS.md` section 2 | repeat 0.4 s / 0.15 s; 10-frame drag, 4 held; wheel ignored in gameplay | 0.22 s / 0.055 s; 4 and 3 frames; wheel zooms the scope |
 | `HANDOFF.md` | end of session 1: uncommitted changes, Q / R pages, first commit to decide | history only; mark it so at the top |
@@ -280,7 +278,7 @@ the button agree, and the user approved the layout on a real Switch Pro (2026-12
 3. Item 5: right click does nothing on the main menu, or opens the quit dialog? Recommended: nothing.
 4. Item 8: taps work but never change the prompts? Recommended: yes.
 5. Item 9: an options file now, with a settings screen later? Recommended: yes.
-6. Item 11: will you set up the list on RecompLauncher's site?
+6. Item 11: make the list on RecompLauncher's site; hide the game's notice when the launcher shows one?
 
 ## Order of work once approved
 

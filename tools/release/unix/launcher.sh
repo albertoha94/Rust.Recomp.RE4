@@ -13,6 +13,15 @@
 #     home/   re4-run --home (saves, settings)
 #     options.txt   the player's options for re4-run (made at the first start,
 #             never overwritten): see read_options
+#
+# RecompLauncher starts this program too (recomplauncher.json), with arguments
+# a double click never has, and shows everything itself. Nothing is asked then,
+# no window or options.txt is made, and the output and exit code are those of
+# the program that runs:
+#   --out=<folder> [--ipa=<file>]   its setup step: re4-prepare
+#   <folder> [--home=<folder> ...]  Play: re4-run
+# With its Easy Setup skipped there are no arguments, only RECOMPLAUNCHER_DATA:
+# then this works as for a double click, inside the launcher's own folders.
 # Environment:
 #   RE4_DATA=<folder>  use this data folder instead
 #   RE4_IPA=<file>     the .ipa to set up from (no file picker)
@@ -33,15 +42,22 @@ TITLE="Resident Evil 4 Mobile Edition"
 
 if [ "$(uname -s)" = Darwin ]; then
     MAC=1
-    DATA=${RE4_DATA:-$HOME/Library/Application Support/Rust.Recomp.RE4}
+    DATA="$HOME/Library/Application Support/Rust.Recomp.RE4"
     LIB=librc_game.dylib
 else
     MAC=
-    DATA=${RE4_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/Rust.Recomp.RE4}
+    DATA=${XDG_DATA_HOME:-$HOME/.local/share}/Rust.Recomp.RE4
     LIB=librc_game.so
 fi
+DATA=${RE4_DATA:-${RECOMPLAUNCHER_DATA:-$DATA}}
 GAME=$DATA/game
+# The launcher's data folder is {install}/recompdata and Easy Setup's game is in
+# {install}/game: the same one here.
+if [ -z "$RE4_DATA" ] && [ "${RECOMPLAUNCHER_DATA##*/}" = recompdata ]; then
+    GAME=${RECOMPLAUNCHER_DATA%/*}/game
+fi
 STATE=$DATA/.setup
+VERSION=$(cat "$BIN/VERSION" 2>/dev/null)
 
 # --- dialogs -----------------------------------------------------------------
 
@@ -199,6 +215,48 @@ else
     }
 fi
 
+# --- started by RecompLauncher ------------------------------------------------
+
+# Its setup step.
+launcher_prepare() {
+    out=
+    for a in "$@"; do
+        case $a in --out=*) out=${a#--out=} ;; esac
+    done
+    # A finished setup of this build needs no compiler: it only says so.
+    if [ "$(cat "$out/setup.version" 2>/dev/null)" != "$VERSION" ] && ! need_cc; then
+        # The launcher shows the last lines: one that says what to do.
+        if [ -n "$MAC" ]; then
+            echo "Setup needs Apple's Command Line Tools. Open Terminal and run \"xcode-select --install\". Once they are installed, set the game up again."
+        else
+            echo "Setup needs a C compiler (cc) and none was found."
+        fi
+        exit 1
+    fi
+    if [ -z "$CC_ARG" ]; then
+        exec "$BIN/re4-prepare" "$@"
+    fi
+    # Zig's cache (about 240 MB) is only scratch: in the launcher's temp folder,
+    # which it empties, else next to the game and deleted here.
+    if [ -n "$RECOMPLAUNCHER" ] && [ -n "$TMPDIR" ]; then
+        export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-cache"
+        exec "$BIN/re4-prepare" "$@" "$CC_ARG"
+    fi
+    export ZIG_GLOBAL_CACHE_DIR="$out/zig-cache" ZIG_LOCAL_CACHE_DIR="$out/zig-cache"
+    "$BIN/re4-prepare" "$@" "$CC_ARG"
+    status=$?
+    rm -rf "$out/zig-cache"
+    exit $status
+}
+
+for a in "$@"; do
+    case $a in --out=*) launcher_prepare "$@" ;; esac
+done
+case $1 in
+    "" | -*) ;;
+    *) exec "$BIN/re4-run" "$@" ;;
+esac
+
 # --- options.txt ---------------------------------------------------------------
 
 # The file as it is first made: every option switched off.
@@ -241,7 +299,6 @@ read_options() {
 
 mkdir -p "$GAME" "$STATE" "$DATA/home" || { say_error "Can't create $DATA"; exit 1; }
 [ -e "$DATA/options.txt" ] || options_template > "$DATA/options.txt" || echo "$TITLE: can't write $DATA/options.txt" >&2
-VERSION=$(cat "$BIN/VERSION" 2>/dev/null)
 
 # Setup runs unless this package already finished it.
 if [ -f "$GAME/$LIB" ] && [ -f "$GAME/setup.version" ] && [ "$(cat "$GAME/setup.version")" = "$VERSION" ] && [ -f "$GAME/textures/upscaled-all-v2.txt" ]; then

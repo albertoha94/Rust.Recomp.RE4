@@ -2080,7 +2080,18 @@ fn notice_screen(h: &Host, s: &mut State, frame: u64) -> Screen {
 /// The achievement notice, over everything but the pointer.
 fn achievement_notice(h: &mut Host, s: &mut State, frame: u64) {
     let screen = notice_screen(h, s, frame);
-    let did = s.note.frame(h.ui.now(), achievements::take_new(), &screen);
+    let mut new = achievements::take_new();
+    // RecompLauncher shows them: hidden here, written down as shown. Checked
+    // when they would show (found at start, they wait for the main menu, long
+    // after the launcher's answer), so a launcher that never answers loses none.
+    if crate::launcher::quiet() {
+        let gone = s.note.hand_over(&mut new);
+        if !gone.is_empty() {
+            println!("achievements: shown by the launcher, not here: {gone:?}");
+            achievements::notified(&gone);
+        }
+    }
+    let did = s.note.frame(h.ui.now(), new, &screen);
     if did.shown {
         s.sounds.push((frame, SOUND_TAKEN));
         log_input(|| format!("achievement notice up, frame {frame}"));

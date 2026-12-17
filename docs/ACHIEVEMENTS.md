@@ -112,7 +112,77 @@ notice), `input.rs` (when, and the input), `lyt.rs` `taken` (what is at the top 
 - Not built: the instant shop hook (0x4dbd0) and the Coin Shoot hook (0x5cc20). Weapon levels unlock at the next
   save after the purchase (the next mission start or result); Coin Shoot saves its table at its own result.
 - A Leon mission high score of 0 on a cleared run does not count (the game's jewel does not light either).
-- The launcher doesn't list or read these yet. It never reads a port's own file, and its manifest
-  (`recomplauncher.json`) has no section for them: the game must link the Recomp Achievements C library and send it
-  named events, and the list is made in the List Builder on the launcher's site (its docs, checked 2026-12-11). See
-  item 11 of `DESIGN-BACKLOG.md`.
+- The launcher never reads a port's own file, and its manifest (`recomplauncher.json`) has no section for achievements:
+  see "RecompLauncher" below.
+
+## RecompLauncher (2026-12-16)
+
+The launcher shows a game's achievements when two things exist: a list on its site, which only the developer's account (or
+a list maker) can make, and a game that reports unlocks while it plays. The second is built: `tools/re4-run/src/launcher.rs`,
+our own client written from the public documentation of Recomp Achievements (docs/SPEC.md, channel version 1). It runs only
+when the launcher starts the game (`RL_SESSION`).
+
+- **Event names** are the 15 ids above. Unlocked just now: an event. Already in `achievements.json` or met by the save at
+  start: the same event marked `earlier`, after `save_loaded`. The launcher keeps those as Casual, not Ranked.
+- **A run a test switch plays** (`--key`, `--tap`, `--hold`, `RE4_TEST_CLEAR`) is reported as `casual`.
+- The launcher may be slow, go away and come back: the game never waits for it, and unlocks wait until they can be sent.
+- **Test mode, without the launcher:** `RL_ACH_TEST=tools/release/achievements-list.json` writes every event with its title to
+  the console and to `rl_achievements_test.log`; a name that isn't in the list is marked PROBLEM.
+
+### Making the list (the user, with their own account)
+
+`tools/release/achievements-list.json` is the list in the launcher's format; a unit test keeps its names, titles and
+descriptions equal to the game's. Points (5, 10, 25 or 50) and the "finishes the game" mark in it are a **proposal**.
+
+1. In the developer hub (recompstore.com/hub), claim the recomp if it isn't yours there yet.
+2. Open the List Builder, recomplauncher.com/achievements/make (or the hub: PC recomps, Achievements), and pick the game. Its
+   id must be `rust-recomp-re4`, the one on its page.
+3. Kind of list: code events ("the port's code fires them").
+4. Add the 15, in this order. The event name must be exactly the id.
+
+| # | Event | Title | Description | Points (proposed) | Mark (proposed) |
+|---|---|---|---|---|---|
+| 1 | `difficulty_normal` | Normal Cleared | Clear chapters 1-22 on Normal or higher | 25 | finishes the game (`win`) |
+| 2 | `difficulty_professional` | Professional Cleared | Clear chapters 1-22 on Professional or higher | 25 | |
+| 3 | `difficulty_hell` | Hell Cleared | Clear chapters 1-22 on Hell or higher | 50 | |
+| 4 | `difficulty_extreme` | Extreme Cleared | Clear chapters 1-22 on Extreme | 50 | |
+| 5 | `max_handgun` | Handgun Maxed | Upgrade every stat of the Handgun to the max | 10 | |
+| 6 | `max_magnum` | Magnum Maxed | Upgrade every stat of the Magnum to the max | 10 | |
+| 7 | `max_shotgun` | Shotgun Maxed | Upgrade every stat of the Shotgun to the max | 10 | |
+| 8 | `max_rifle` | Rifle Maxed | Upgrade every stat of the Rifle to the max | 10 | |
+| 9 | `max_tmp` | TMP Maxed | Upgrade every stat of the TMP to the max | 10 | |
+| 10 | `max_mine_thrower` | Mine Thrower Maxed | Upgrade every stat of the Mine Thrower to the max | 10 | |
+| 11 | `max_pm_rifle` | P.M. Rifle Maxed | Upgrade every stat of the P.M. Rifle to the max | 10 | |
+| 12 | `attache_case_xl` | Room for Everything | Buy the XL attache case | 5 | |
+| 13 | `story_complete` | Story Complete | Clear chapters 1-22 on one difficulty, Normal or higher | 10 | |
+| 14 | `mercenary_for_hire` | Mercenary for Hire | Clear all 44 Mercenaries missions on Normal or higher | 50 | |
+| 15 | `coin_shoot_complete` | Coin Shoot Champion | Take first place in Coin Shoot | 10 | |
+
+5. If it asks for recomp versions: from the first release that has `launcher.rs` on (not 1.1.0). Leave icons out (a plain
+   star) or pick built-in ones.
+6. Send it. The launcher's team checks every list before it goes live; the achievements show on the page after that.
+
+Why those marks: a game is "Beaten" when every `progression` one and at least one `win` is unlocked. Normal Cleared is the first
+that comes with the end of the story, whatever the mix of difficulties. None marks a step on the way, so there is no
+`progression`, and none can be missed (chapters and missions can be replayed).
+
+### Two notices at once: decided (the user, 2026-12-17)
+
+The launcher shows its own notice for each unlock and tells the game so (`quiet`: "the launcher shows the toast; the
+runtime hides its own"). Decided: the game's notice hides unlocks while the launcher has said `quiet` on the connection
+there is now (`launcher::quiet()`, used in `input.rs` `achievement_notice`).
+
+- Checked when a notice would show, not when the unlock is found. Unlocks found at start wait for the main menu, seconds
+  after the launcher's answer (it comes within a millisecond of `hello`), so nothing is held up and a launcher that never
+  answers loses none of ours.
+- An unlock hidden this way is written down as shown (`notified` in achievements.json), so a later run without the launcher
+  doesn't show it as missed.
+- Connection lost, no `quiet`, or no launcher (`RL_SESSION` unset): our notice as before. One already on screen when
+  `quiet` comes plays to its end.
+- Stay: the list on the main menu, and the test notices of `RE4_ACH_TEST`.
+
+### Not stated in the documentation
+
+- What `sdk` and `memory` in `hello` look like (text, number, true / false). We send `"re4-run/<version>"` and `false`.
+- What `frame` counts. We send the number of frames presented, 0 at start.
+- Whether a list of events expects `list_ok`. We send it with no rules and no leaderboards.

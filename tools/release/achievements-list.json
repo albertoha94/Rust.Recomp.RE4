@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "game": "rust-recomp-re4",
+  "source": "events",
+  "achievements": [
+    {"id": 1, "title": "Normal Cleared", "description": "Clear chapters 1-22 on Normal or higher", "points": 25, "type": "win", "event": "difficulty_normal"},
+    {"id": 2, "title": "Professional Cleared", "description": "Clear chapters 1-22 on Professional or higher", "points": 25, "event": "difficulty_professional"},
+    {"id": 3, "title": "Hell Cleared", "description": "Clear chapters 1-22 on Hell or higher", "points": 50, "event": "difficulty_hell"},
+    {"id": 4, "title": "Extreme Cleared", "description": "Clear chapters 1-22 on Extreme", "points": 50, "event": "difficulty_extreme"},
+    {"id": 5, "title": "Handgun Maxed", "description": "Upgrade every stat of the Handgun to the max", "points": 10, "event": "max_handgun"},
+    {"id": 6, "title": "Magnum Maxed", "description": "Upgrade every stat of the Magnum to the max", "points": 10, "event": "max_magnum"},
+    {"id": 7, "title": "Shotgun Maxed", "description": "Upgrade every stat of the Shotgun to the max", "points": 10, "event": "max_shotgun"},
+    {"id": 8, "title": "Rifle Maxed", "description": "Upgrade every stat of the Rifle to the max", "points": 10, "event": "max_rifle"},
+    {"id": 9, "title": "TMP Maxed", "description": "Upgrade every stat of the TMP to the max", "points": 10, "event": "max_tmp"},
+    {"id": 10, "title": "Mine Thrower Maxed", "description": "Upgrade every stat of the Mine Thrower to the max", "points": 10, "event": "max_mine_thrower"},
+    {"id": 11, "title": "P.M. Rifle Maxed", "description": "Upgrade every stat of the P.M. Rifle to the max", "points": 10, "event": "max_pm_rifle"},
+    {"id": 12, "title": "Room for Everything", "description": "Buy the XL attache case", "points": 5, "event": "attache_case_xl"},
+    {"id": 13, "title": "Story Complete", "description": "Clear chapters 1-22 on one difficulty, Normal or higher", "points": 10, "event": "story_complete"},
+    {"id": 14, "title": "Mercenary for Hire", "description": "Clear all 44 Mercenaries missions on Normal or higher", "points": 50, "event": "mercenary_for_hire"},
+    {"id": 15, "title": "Coin Shoot Champion", "description": "Take first place in Coin Shoot", "points": 10, "event": "coin_shoot_complete"}
+  ]
+}

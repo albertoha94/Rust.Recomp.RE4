@@ -13,14 +13,14 @@
     }
   ],
   "prepare": {
-    "program": ["re4-prepare.exe"],
+    "program": ["re4-prepare.exe", "RE4 Mobile Edition.app", "Rust.Recomp.RE4-v@VERSION@-linux-x86_64.AppImage"],
     "args": ["--ipa={input:game}", "--out={install}/game"],
-    "label": "Recompiling the game from your copy and upscaling all its images with AI (several minutes)",
-    "done": ["{install}/game/rc_game.dll", "{install}/game/game.ipa", "{install}/game/textures/upscaled-all-v2.txt"],
+    "label": "Recompiling the game from your copy and upscaling all its images with AI (several minutes on a PC, up to about 45 on a Steam Deck or a Mac)",
+    "done": ["{install}/game/game.ipa", "{install}/game/textures/upscaled-all-v2.txt", "{install}/game/setup.version"],
     "keeps_copy": true
   },
   "start": {
-    "program": ["re4-run.exe"],
+    "program": ["re4-run.exe", "RE4 Mobile Edition.app", "Rust.Recomp.RE4-v@VERSION@-linux-x86_64.AppImage"],
     "args": ["{install}/game", "--home={data}/home"]
   },
   "settings": [
@@ -73,7 +73,7 @@
     {
       "id": "movies",
       "label": "Movies",
-      "help": "The game's video scenes. They can be skipped while they play, too.",
+      "help": "The game's video scenes. They can be skipped while they play, too. Only the Windows version plays them for now.",
       "in": "args",
       "choices": [
         { "label": "On", "args": [] },
@@ -111,6 +111,8 @@
     "1": "The game's files are missing or were made for another version: run its setup again."
   },
   "system": {
-    "windows": { "version": "10", "graphics": { "opengl": "2.1" } }
+    "windows": { "version": "10", "graphics": { "opengl": "2.1" } },
+    "linux": { "glibc": "2.39", "graphics": { "opengl": "2.1" } },
+    "macos": { "version": "11", "graphics": { "opengl": "2.1" } }
   }
 }

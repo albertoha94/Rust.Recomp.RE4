@@ -11,19 +11,20 @@
 //!   game.ipa                 a copy of the player's .ipa (the game reads its files at run time)
 //!   dylibs/, lib/, recomp/   the libraries, function maps and images.json (paths relative to --out)
 //!   rc_game.dll              the recompiled game (librc_game.so on Linux), loaded by re4-run
-//!   rc_game.version          which re4-prepare built it (a rerun of the same release keeps it)
+//!   rc_game.version          which build of the game it is (`BUILD`: a rerun with the same one keeps it)
 //!   textures/load/           all the game's images upscaled with Real-ESRGAN (realesrgan/ next to
 //!                            this exe), by `re4-run --prepare-textures`
 //!   textures/upscaled-all-v2.txt  written last: setup is finished when it exists
-//!   setup.version            which re4-prepare finished the whole setup: a rerun of the
-//!                            same release, with the same copy, prints `progress 1 Already built`
+//!   setup.version            the `BUILD` of a whole setup, written last of all: a rerun with the
+//!                            same one and the same copy prints `progress 1 Already built`
 //! The generated C and object files are deleted at the end. Without --ipa, the
 //! copy kept in --out is used (a new release can rebuild without the .ipa).
 //!
 //! Progress goes to stdout as `progress <0..1> <text>` lines (the launcher shows
 //! them); everything else also goes to <out>/prepare.log. Exit code 0 = done.
 //! A .ipa that isn't the supported game prints `wrong-input game <reason>`
-//! (RecompLauncher asks for the copy again) and exits with 1.
+//! (RecompLauncher asks for the copy again) and exits with 1. `--build-id` only
+//! prints what a finished setup's setup.version says.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -43,6 +44,14 @@ const DLL: &str = if cfg!(windows) {
 } else {
     "librc_game.so"
 };
+
+/// Which game this setup makes: the release that last changed what comes out of
+/// it (the recompiler, the runtime's C, the compiler options, the images). A
+/// release that changes none of them keeps the player's game as it is
+/// ("Already built") instead of compiling it again for minutes. The test
+/// `build_follows_its_sources` fails when one of those files changes: set this
+/// to the version being made, and the hash there.
+const BUILD: &str = "re4-prepare 1.1.0";
 
 static LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 
@@ -93,6 +102,10 @@ fn run() -> Result<(), String> {
         println!("usage: re4-prepare --ipa=<game.ipa> [--out=<folder>] [--jobs=N] [--cc=<compiler>]");
         return Ok(());
     }
+    if args.iter().any(|a| a == "--build-id") {
+        println!("{BUILD}");
+        return Ok(());
+    }
     let exe_dir = std::env::current_exe().map_err(|e| e.to_string())?.parent().unwrap().to_path_buf();
     let out = arg(&args, "out").map(PathBuf::from).unwrap_or_else(|| exe_dir.join("game"));
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
@@ -101,20 +114,19 @@ fn run() -> Result<(), String> {
     log(&format!("re4-prepare {} {}", env!("CARGO_PKG_VERSION"), args.join(" ")));
 
     // The setup is finished only when the library and the upscaled images
-    // exist: take the old markers away first. A library this same release
-    // built from the same .ipa is kept (only the images are left to do).
+    // exist: take the old markers away first. A library of this same BUILD
+    // from the same .ipa is kept (only the images are left to do).
     let dll = out.join(DLL);
     // (upscaled.txt: earlier builds, which did only the listed images;
     // upscaled-all.txt: 0.1.0, whose Real-ESRGAN batches could do nothing.)
     let marker = out.join("textures").join(MARKER);
     let stamp = out.join("rc_game.version");
-    let built = format!("re4-prepare {}", env!("CARGO_PKG_VERSION"));
-    let stamped = |p: &Path| std::fs::read_to_string(p).is_ok_and(|s| s.trim() == built);
+    let stamped = |p: &Path| std::fs::read_to_string(p).is_ok_and(|s| s.trim() == BUILD);
     let same_copy = arg(&args, "ipa").filter(|s| !s.is_empty()).is_none_or(|ipa| same_file(Path::new(&ipa), &out.join("game.ipa")));
     let keep = same_copy && dll.is_file() && stamped(&stamp);
 
-    // All of it done by this release from this copy: nothing to do (a new
-    // release, or the launcher checking an install, runs this step again).
+    // All of it done from this copy: nothing to do (a new release, or the
+    // launcher checking an install, runs this step again).
     let setup = out.join("setup.version");
     if keep && marker.is_file() && stamped(&setup) {
         progress(1.0, "Already built");
@@ -129,12 +141,12 @@ fn run() -> Result<(), String> {
         let _ = std::fs::remove_file(out.join("textures").join(m));
     }
     if keep {
-        say(&format!("{} was built by this release: keeping it", dll.display()));
+        say(&format!("{} is the one this release makes: keeping it", dll.display()));
     } else {
         let _ = std::fs::remove_file(&stamp);
         let _ = std::fs::remove_file(&dll);
         build(&args, &exe_dir, &out, &dll)?;
-        std::fs::write(&stamp, &built).map_err(|e| e.to_string())?;
+        std::fs::write(&stamp, BUILD).map_err(|e| e.to_string())?;
     }
 
     // 7. The game's images, upscaled (re4-run from the same release).
@@ -144,7 +156,7 @@ fn run() -> Result<(), String> {
     if !marker.is_file() {
         return Err(format!("{} wasn't written", marker.display()));
     }
-    std::fs::write(&setup, &built).map_err(|e| e.to_string())?;
+    std::fs::write(&setup, BUILD).map_err(|e| e.to_string())?;
     progress(1.0, "Done");
     say(&format!("set up: {}", dll.display()));
     Ok(())
@@ -387,4 +399,33 @@ fn relative_images(out: &Path) -> Result<(), String> {
         }
     }
     std::fs::write(&p, serde_json::to_string_pretty(&v).unwrap()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FNV-1a of the files the game is made from, whatever their line endings.
+    fn sources_hash() -> u64 {
+        let tools = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut files: Vec<PathBuf> = std::fs::read_dir(tools.join("re4-analyze/src")).unwrap().flatten().map(|e| e.path()).collect();
+        files.sort();
+        files.extend(["re4-check/runtime/rc_runtime.c", "re4-check/runtime/rc_cpu.h", "textures.txt"].map(|f| tools.join(f)));
+        let mut h = 0xcbf2_9ce4_8422_2325u64;
+        for f in &files {
+            for b in std::fs::read(f).unwrap_or_else(|e| panic!("{}: {e}", f.display())) {
+                if b != b'\r' {
+                    h = (h ^ b as u64).wrapping_mul(0x100_0000_01b3);
+                }
+            }
+        }
+        h
+    }
+
+    /// What the setup makes may have changed: if it has, set BUILD to the
+    /// version being made (players' games are built again); then set the hash.
+    #[test]
+    fn build_follows_its_sources() {
+        assert_eq!((BUILD, format!("{:#x}", sources_hash())), ("re4-prepare 1.1.0", "0x95362de20eb44ce2".into()));
+    }
 }

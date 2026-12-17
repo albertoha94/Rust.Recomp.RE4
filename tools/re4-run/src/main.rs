@@ -43,6 +43,7 @@ mod notice;
 mod input;
 mod interp;
 mod laser;
+mod launcher;
 mod lyt;
 mod map;
 mod mcts;
@@ -436,6 +437,8 @@ fn main() {
         None if player_given => Some(player as usize - 1),
         None => None,
     });
+    // A run its arguments play: the launcher must not count it (launcher.rs).
+    let scripted = args.iter().any(|a| ["--tap=", "--hold=", "--key="].iter().any(|k| a.starts_with(k)));
     // --tap=F:x,y: tap at frame F, landscape game points (480 x 320).
     // --hold=F1-F2:x,y[>x2,y2]: finger down from F1 to F2 (optionally dragged).
     let taps = touch::parse_taps(&args);
@@ -618,7 +621,9 @@ fn main() {
         return;
     }
 
-    // Achievements (achievements.rs): what the save already meets.
+    // Achievements (achievements.rs): what the save already meets, reported to
+    // RecompLauncher when it started the game (launcher.rs).
+    launcher::start(scripted);
     achievements::start(&home);
 
     // 1. Load every image.
@@ -886,6 +891,7 @@ fn main() {
         h.objc.freed.1 / 1024
     );
     achievements::finish();
+    launcher::finish();
     coverage_write();
     // Repeated last, so the reason the run ended is never scrolled away.
     println!("end of run: {outcome}");

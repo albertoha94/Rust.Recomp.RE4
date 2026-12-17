@@ -451,6 +451,20 @@ impl Notice {
         did
     }
 
+    /// The launcher shows them (`quiet`): takes the unlocks out of `new` and
+    /// out of the waiting ones, for the caller to write down as shown. Test
+    /// notices (RE4_ACH_TEST) and one already up stay.
+    pub fn hand_over(&mut self, new: &mut Vec<New>) -> Vec<&'static str> {
+        let mut ids = Vec::new();
+        for list in [&mut self.waiting, new] {
+            list.retain(|n| n.test || {
+                ids.push(n.id);
+                false
+            });
+        }
+        ids
+    }
+
     /// The notice to draw, if one is up.
     pub fn ui(&self) -> Vec<Ui> {
         let Some(up) = self.up.as_ref().filter(|u| u.alpha > 0.0) else { return Vec::new() };
@@ -578,6 +592,18 @@ mod tests {
         let (shown, done) = run(&mut n, &mut now, 10.0, &free(false, true));
         assert!(shown.is_empty() && done.len() == 4, "shown at once, in the call above");
         assert!(n.up.is_none() && n.waiting.is_empty());
+    }
+
+    #[test]
+    fn the_launcher_takes_the_unlocks_but_not_the_tests() {
+        let start = |id| New { id, at_start: true, test: false };
+        let test = New { id: "max_rifle", at_start: false, test: true };
+        let mut n = Notice::default();
+        n.frame(0.0, vec![start("max_tmp")], &Screen::Busy);
+        let mut more = vec![new("max_magnum"), test];
+        assert_eq!(n.hand_over(&mut more), vec!["max_tmp", "max_magnum"]);
+        assert_eq!(more, vec![test]);
+        assert!(n.waiting.is_empty());
     }
 
     #[test]
