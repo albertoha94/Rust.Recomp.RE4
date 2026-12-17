@@ -69,7 +69,7 @@ volume and mute apply. If that sound isn't loaded at that moment, silent.
 - A round button on the main menu above the game's wrench, the same size and style, with a medal: centre
   (428, 196). It shows on both main menus (Start, and Continue with a save), in the same place.
 - The port draws it, but it acts like the game's buttons: the selection box reaches it with every device, and the
-  mouse or a finger can press it. When the box is on it, its name shows above it: "Achievements".
+  mouse or a finger can press it. No name shows over it, like the game's own buttons (the user, 2026-12-16).
 - **No new key or button**, so the F1 picture doesn't change. The box still starts on Start / Continue.
 - Main menu only. Not from the pause menu in this version.
 
@@ -78,8 +78,8 @@ volume and mute apply. If that sound isn't loaded at that moment, silent.
 A 400 x 274 panel, 95 % dark as drawn, over the dimmed main menu.
 
 - Title "Achievements", and "4 / 15" at the right with a thin bar.
-- Five rows at a time, all 15 in `ACHIEVEMENTS.md`'s order. The order never changes with progress. A small arrow at the
-  top or bottom edge says there is more, as in the game's lists.
+- Five rows at a time, all 15 in `ACHIEVEMENTS.md`'s order. The order never changes with progress. A scroll bar at the right
+  shows where the list is (the user, 2026-12-16; it replaces the two small arrows). It isn't there if all rows fit.
 
 | Row | Medal | Text | Right side |
 |---|---|---|---|
@@ -109,14 +109,18 @@ An unlocked row keeps its date even if the save now shows less.
 |---|---|---|---|---|
 | Open | box + Enter / Space | left click | box + A (Cross on PS5) | tap |
 | Move one row | W / S, arrows | hover | D-pad, left stick | - |
-| Scroll | past the edge | wheel | past the edge | drag |
-| Jump five rows | Q / E, Page Up / Down | - | LB / RB (L1 / R1, L / R) | - |
+| Scroll | past the edge | wheel, drag the scroll bar | past the edge | drag the rows or the scroll bar |
+| Jump five rows | Q / E, Page Up / Down | click the bar above or below its thumb | LB / RB (L1 / R1, L / R) | tap the bar there |
 | Close | Esc, Backspace | right click, or click outside the panel | B (Circle on PS5) | tap outside the panel |
 
 - A held direction repeats as in every menu: 0.22 s, then every 0.055 s. It stops at the first and last row.
 - The selection box is always on a row and starts on the first. Rows do nothing when pressed, so the bar has no Select.
   Bar: **Move**, **Page**, **Back**, for the device used last.
 - The pointer follows the usual rules: shown for the mouse, hidden for the controller until the right stick moves.
+- **Scroll bar (2026-12-16, user):** the thumb stays under the pointer where it was taken, also outside the bar, and the list
+  goes to the nearest row. A press on the track goes one page, once. A press that began on the bar never closes the list.
+- **Sound (2026-12-16, user):** the list scrolling, and its box moved by keys or the controller, play the game's list sound, at
+  most one a game step, none at the ends. The box following the mouse is silent.
 - Touch never changes the prompts (backlog item 8).
 - The panel fades in and out in 0.2 s. Opening, moving and closing play the game's own select, move and back sounds.
 - The press that opened it must be released before it can do anything else. B / Esc here never opens the quit dialog.
@@ -175,12 +179,15 @@ shapes. "cy" is a text's vertical centre.
 - **Notice:** [166, 4, 148, 34] on every screen. `INK` 50 %, 1-point `ACCENT_HI` underline. Medal centre (x+19, y+14.2), radius 9.2. Text at x+36: size 13 `ACCENT_HI` at y+9.8, size 17 `WHITE` at y+23; a
   single line is size 17 at y+16.5.
 - **Round button:** centre (428, 196), radius 25.2, box [402.8, 170.8, 50.4, 50.4], ring (0.80, 0.51, 0.30). Medal
-  centre (428, 193.8), radius 12.6. Name plate [401.2, 149, 53.6, 15], size 13.
+  centre (428, 193.8), radius 12.6.
 - **List:** screen dimmed with `INK` 60 %. Panel [40, 20, 400, 274], `INK` 95 %, `ACCENT_HI` line top and bottom. Title
   size 17 at (56, cy 34); "4 / 15" size 14, right edge 424; its bar [323.6, 32.5, 70, 3]; divider at y 46.
 - **Rows:** [56, 57 + 45.5 x i, 368, 42]. Medal centre (77, +18.2), radius 11.5. Name size 15.5 at (99, +13.5), text
   size 12.5 at (99, +29.5). Right column ends at 416: date or "Locked" at +20.5, count at +15.5, bar [356, +26, 60, 3].
-  Locked: `WHITE` at 78 % (name) and 66 % (text). Arrows 8 x 4.5 at x 240, y 49.5 and 285.5.
+  Locked: `WHITE` at 78 % (name) and 66 % (text).
+- **Scroll bar** (mock `build/mock/achievements-scroll/`, approved 2026-12-16): track [431, 57, 5, 224], radius 2.5, `ACCENT` x 0.30.
+  Thumb 224 x 5 / rows high (74.67; at least 24), `ACCENT_HI` to `ACCENT`, dragged `CORNER` to `ACCENT_HI`. Touch area
+  [427, 52, 25, 234].
 - **List's actions bar:** [4, 298, 164.3, 18] for the keyboard, [4, 298, 144.7, 18] for Xbox; other controllers fit
   their own labels.
 

@@ -60,6 +60,8 @@ whichever side it sits (Nintendo's A is the right-hand button).
 | Close the controls picture | B, View | Circle, Create | **B**, Minus | Esc, F1 |
 | Menu pages | LB / RB | L1 / R1 | L / R | Q / E |
 | Difficulty screen: easier / harder (2026-12-16) | LB / RB | L1 / R1 | L / R | Q / E |
+| Map page: move (2026-12-16) | left stick, D-pad | same | same | W A S D, arrows |
+| Map page: zoom out / in (2026-12-16) | LT / RT | L2 / R2 | ZL / ZR | wheel down / up, - / + |
 
 - **Why (2026-12-10):** A confirms (right-hand on Switch, as in Nintendo's games), B goes back, by printed
   label. Reload and inventory, after the user's test on a real Switch 1 Pro: **on Switch only, printed Y reloads
@@ -127,6 +129,19 @@ whichever side it sits (Nintendo's A is the right-hand button).
   a press. The selection box stays where it is; from the Auto-aim switch it goes to OK when the switch goes away.
 - **Labels at the arrows** (mock B): the button or key for each arrow beside it, for the device in use, and "Difficulty"
   first on the actions bar. Arrows, D-pad, mouse and touch work as before. The same screen opens from Game Over.
+
+## Map page (2026-12-16, user)
+
+- **"L2 / R2 zoom"** (mock B): the right trigger zooms in, the left one out, faster the deeper it is pressed. Wheel: a tenth of the
+  whole zoom a notch; a press on the painted "+" / "-" the same, held it goes on. All of it takes 1.25 s.
+- **The left stick, D-pad, W A S D and arrows move the map:** right shows what lies to the right. Full tilt crosses the map window's
+  width in 1.25 s at any zoom, less tilt is slower, diagonals are no faster.
+- **Zooming ticks with the lists' scroll sound:** once a notch or a new press, held about 7 times a second, silent at the ends. Dragging the knob
+  keeps the game's own sound.
+- **No selection box** on this page, and no "Select": A and Enter do nothing. Once the right stick has moved the pointer, A clicks
+  with it ("?", "+", "-") or drags the map or the knob.
+- **Held since before the page came** (or its help closed): does nothing until let go.
+- **Labels:** "Move" first on the bar (left stick, or W A S D), and the trigger, or the wheel with an arrow, beside "+" and "-".
 
 ## macOS (2026-12-13, user)
 

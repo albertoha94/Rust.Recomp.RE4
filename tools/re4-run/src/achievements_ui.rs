@@ -11,7 +11,7 @@
 
 use crate::achievements::{self, New, Progress, Row, LIST};
 use crate::gfx::{label_width, Ui};
-use crate::palette::{rgba, ACCENT, ACCENT_HI, FACE, INK, WHITE};
+use crate::palette::{rgba, ACCENT, ACCENT_HI, CORNER, FACE, INK, WHITE};
 
 type Colour = [f32; 3];
 
@@ -102,18 +102,6 @@ pub fn button() -> Vec<Ui> {
     ui
 }
 
-/// Its name, above it while the box is on it.
-pub fn button_name() -> Vec<Ui> {
-    let name = "Achievements";
-    let w = label_width(name, 13.0) + 12.0;
-    let (x, y) = (BUTTON_AT.0 - w / 2.0, 149.0);
-    vec![
-        Ui::Rect([x, y, w, 15.0], rgba(INK, 0.5)),
-        Ui::Rect([x, y + 14.0, w, 1.0], rgba(ACCENT_HI, 1.0)),
-        Ui::Label((x + 6.0, y + 7.5), name.into(), 13.0, rgba(WHITE, 1.0)),
-    ]
-}
-
 // ---- The list.
 
 /// The panel, and its rows: the first one, and from one to the next.
@@ -169,6 +157,68 @@ impl Place {
     }
 }
 
+/// The scroll bar's track, and what a press on the bar may touch.
+const BAR: [f32; 4] = [431.0, 57.0, 5.0, 224.0];
+const BAR_TOUCH: [f32; 4] = [427.0, 52.0, 25.0, 234.0];
+const THUMB_MIN: f32 = 24.0;
+
+/// A press on the scroll bar, until it is let go.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Hold {
+    /// On the thumb, this far below its top; where the thumb's top is now.
+    Thumb { grab: f32, y: f32 },
+    /// On the track: the list went a page, once.
+    Track,
+}
+
+/// The press at `p` is the scroll bar's (there is none when all rows fit).
+pub fn on_bar(p: (f32, f32), rows: usize) -> bool {
+    let [x, y, w, h] = BAR_TOUCH;
+    rows > PAGE && p.0 >= x && p.0 < x + w && p.1 >= y && p.1 < y + h
+}
+
+/// The thumb's height, and how far its top moves for one row.
+fn thumb(rows: usize) -> (f32, f32) {
+    let h = (BAR[3] * PAGE as f32 / rows as f32).max(THUMB_MIN);
+    (h, (BAR[3] - h) / (rows - PAGE) as f32)
+}
+
+impl Place {
+    /// The scroll bar pressed at `from`, the pointer now at `at`; `hold` is
+    /// what it was the last time (None: a new press). The list goes a page
+    /// towards a press on the track, and with the thumb to the nearest row.
+    pub fn hold_bar(&mut self, hold: Option<Hold>, from: (f32, f32), at: (f32, f32), rows: usize) -> (Hold, bool) {
+        let (h, row) = thumb(rows);
+        let top = BAR[1] + self.top as f32 * row;
+        let grab = match hold {
+            Some(Hold::Track) => return (Hold::Track, false),
+            Some(Hold::Thumb { grab, .. }) => grab,
+            None if from.1 < top => return (Hold::Track, self.scroll(-(PAGE as i32), rows)),
+            None if from.1 >= top + h => return (Hold::Track, self.scroll(PAGE as i32, rows)),
+            None => from.1 - top,
+        };
+        let y = (at.1 - grab).clamp(BAR[1], BAR[1] + BAR[3] - h);
+        let to = ((y - BAR[1]) / row).round() as i32;
+        (Hold::Thumb { grab, y }, self.scroll(to - self.top as i32, rows))
+    }
+}
+
+/// The scroll bar; its thumb is brighter and where the pointer has it while it
+/// is dragged.
+fn scroll_bar(ui: &mut Vec<Ui>, top: usize, rows: usize, hold: Option<Hold>) {
+    if rows <= PAGE {
+        return;
+    }
+    let (h, row) = thumb(rows);
+    let (y, c) = match hold {
+        Some(Hold::Thumb { y, .. }) => (y, (CORNER, ACCENT_HI)),
+        _ => (BAR[1] + top as f32 * row, (ACCENT_HI, ACCENT)),
+    };
+    let (r, back) = (BAR[2] / 2.0, rgba(mul(ACCENT, 0.30), 1.0));
+    ui.push(Ui::RoundRect(BAR, r, back, back));
+    ui.push(Ui::RoundRect([BAR[0], y, BAR[2], h], r, rgba(c.0, 1.0), rgba(c.1, 1.0)));
+}
+
 /// A thin progress bar.
 fn progress_bar(ui: &mut Vec<Ui>, [x, y, w, h]: [f32; 4], value: u32, max: u32) {
     let back = rgba(mul(ACCENT, 0.30), 1.0);
@@ -202,8 +252,8 @@ pub fn arrow(ui: &mut Vec<Ui>, x: f32, y: f32, w: f32, h: f32, up: bool) {
     ui.push(Ui::Poly(p, rgba(ACCENT_HI, 1.0), rgba(ACCENT_HI, 1.0)));
 }
 
-/// The list's panel with the box on its row.
-pub fn list(rows: &[Row], at: Place) -> Vec<Ui> {
+/// The list's panel with the box on its row; `hold`: the scroll bar is held.
+pub fn list(rows: &[Row], at: Place, hold: Option<Hold>) -> Vec<Ui> {
     let [x, y, w, h] = PANEL;
     let line = rgba(ACCENT_HI, 1.0);
     let mut ui = vec![
@@ -218,12 +268,7 @@ pub fn list(rows: &[Row], at: Place) -> Vec<Ui> {
     let total = format!("{done} / {all}");
     right_label(&mut ui, right, 34.0, &total, 14.0, rgba(ACCENT_HI, 1.0));
     progress_bar(&mut ui, [right - label_width(&total, 14.0) - 8.0 - 70.0, 32.5, 70.0, 3.0], done, all);
-    if at.top > 0 {
-        arrow(&mut ui, 236.0, 49.5, 8.0, 4.5, true);
-    }
-    if at.top + PAGE < rows.len() {
-        arrow(&mut ui, 236.0, 285.5, 8.0, 4.5, false);
-    }
+    scroll_bar(&mut ui, at.top, rows.len(), hold);
     for (i, row) in rows.iter().skip(at.top).take(PAGE).enumerate() {
         let r = [ROW[0], ROW[1] + i as f32 * ROW_STEP, ROW[2], ROW[3]];
         let lit = row.date.is_some();
@@ -461,6 +506,36 @@ mod tests {
         assert_eq!(thousands(12400), "12,400");
         assert_eq!(thousands(1234567), "1,234,567");
         assert_eq!(thousands(950), "950");
+    }
+
+    #[test]
+    fn scroll_bar_is_held() {
+        // 15 rows: the thumb is 74.67 high and goes 14.93 a row.
+        let (h, row) = thumb(15);
+        assert!((h - 74.667).abs() < 0.01 && (row - 14.933).abs() < 0.01);
+        assert_eq!(thumb(100).0, THUMB_MIN);
+        assert!(on_bar((427.0, 60.0), 15) && on_bar((451.0, 280.0), 15));
+        assert!(!on_bar((426.0, 60.0), 15) && !on_bar((433.0, 60.0), PAGE));
+        // Taken 20 below its top, it stays 20 above the pointer.
+        let (mut p, from) = (Place::default(), (433.0, 77.0));
+        let (hold, moved) = p.hold_bar(None, from, from, 15);
+        assert!(!moved && hold == Hold::Thumb { grab: 20.0, y: 57.0 });
+        let (hold, moved) = p.hold_bar(Some(hold), from, (300.0, 77.0 + 2.6 * row), 15);
+        assert!(moved && p == Place { sel: 3, top: 3 });
+        assert!(matches!(hold, Hold::Thumb { y, .. } if (y - 57.0 - 2.6 * row).abs() < 0.01));
+        // Past the ends it stops there.
+        let (hold, _) = p.hold_bar(Some(hold), from, (433.0, 900.0), 15);
+        assert!(p.top == 10 && matches!(hold, Hold::Thumb { y, .. } if (y + h - 281.0).abs() < 0.01));
+        assert!(!p.hold_bar(Some(hold), from, (433.0, 950.0), 15).1);
+        p.hold_bar(Some(hold), from, (433.0, -50.0), 15);
+        assert_eq!(p.top, 0);
+        // The track: a page towards the press, once.
+        let low = (433.0, 270.0);
+        assert_eq!(p.hold_bar(None, low, low, 15), (Hold::Track, true));
+        assert_eq!(p.top, 5);
+        assert_eq!(p.hold_bar(Some(Hold::Track), low, low, 15), (Hold::Track, false));
+        let high = (433.0, 58.0);
+        assert_eq!((p.hold_bar(None, high, high, 15).1, p.top), (true, 0));
     }
 
     fn new(id: &'static str) -> New {

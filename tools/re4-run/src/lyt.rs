@@ -377,7 +377,7 @@ pub fn cutscene_up() -> bool {
 }
 
 /// The part called `name` under `o` (depth first).
-fn find(h: &Host, o: u32, name: &str, depth: u32) -> Option<u32> {
+pub fn find(h: &Host, o: u32, name: &str, depth: u32) -> Option<u32> {
     if o == 0 || depth > 16 {
         return None;
     }

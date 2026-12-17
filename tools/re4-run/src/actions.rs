@@ -132,6 +132,8 @@ pub enum Act {
     Ok,
     /// The inventory's categories (a page control).
     Page,
+    /// The Map page: the map moves.
+    MoveMap,
     /// The chapter lists' mode button (`BtnMode`: Story / Mercenaries).
     Mode,
     /// The difficulty screen: one easier, one harder (its arrows).
@@ -162,6 +164,7 @@ impl Act {
             Act::Help => "Help",
             Act::Ok => "OK",
             Act::Page => "Page",
+            Act::MoveMap => "Move",
             Act::Mode => "Mode",
             Act::Difficulty => "Difficulty",
             Act::Next => "Next",
@@ -187,6 +190,7 @@ impl Act {
             Act::Combine => Pad::Face("X"),
             Act::Discard => Pad::Pill("LB"),
             Act::Move => Pad::Dpad,
+            Act::MoveMap => Pad::LeftStick,
             Act::Zoom => Pad::RightStick,
         }
     }
@@ -206,6 +210,7 @@ impl Act {
             Act::Combine => &["2"],
             Act::Discard => &["3"],
             Act::Move => &["W", "S"],
+            Act::MoveMap => &["W", "A", "S", "D"],
             // The mouse wheel: `WHEEL`, not a key.
             Act::Zoom => &[WHEEL],
         }
@@ -228,12 +233,19 @@ pub(crate) enum Pad {
     Dpad,
     /// The right stick, with an up and a down arrow.
     RightStick,
+    /// The left stick.
+    LeftStick,
 }
 
 /// In `Act::keys`: the mouse, its wheel lit, with an up and a down arrow.
 const WHEEL: &str = "\u{1}wheel";
 const WHEEL_W: f32 = 16.0;
 const STICK_W: f32 = 19.4;
+const CAP_W: f32 = 13.4;
+/// Between two keys of which either one does it ("Q / E"), and between the
+/// four that go together (W A S D).
+const EITHER_GAP: f32 = 8.0;
+const TOGETHER_GAP: f32 = 1.5;
 /// The unlit parts of the D-pad.
 const GREY: [f32; 3] = [0.40, 0.31, 0.24];
 
@@ -246,6 +258,7 @@ fn pad_w(p: Pad) -> f32 {
         Pad::Bumpers => 2.0 * PILL_W + PILL_GAP,
         Pad::Pill(_) => PILL_W,
         Pad::RightStick => STICK_W,
+        Pad::LeftStick => CAP_W,
         _ => PROMPT,
     }
 }
@@ -262,13 +275,18 @@ const PAD_X: f32 = 6.0;
 const GAP_IN: f32 = 3.0;
 const GAP: f32 = 9.0;
 
+/// Space between an action's keys.
+fn key_gap(a: Act) -> f32 {
+    if a == Act::MoveMap { TOGETHER_GAP } else { EITHER_GAP }
+}
+
 /// Width of a prompt.
 fn prompt_w(scheme: Scheme, a: Act) -> f32 {
     match scheme {
         Scheme::Controller => pad_w(a.pad()),
         Scheme::Keyboard => {
             let keys = a.keys();
-            keys.iter().map(|k| key_w(k)).sum::<f32>() + (keys.len() as f32 - 1.0) * 8.0
+            keys.iter().map(|k| key_w(k)).sum::<f32>() + (keys.len() as f32 - 1.0) * key_gap(a)
         }
     }
 }
@@ -320,19 +338,26 @@ pub fn frame(scheme: Scheme, acts: &[Act]) -> Vec<Ui> {
                     }
                 }
                 Pad::Pill(name) => keycap(&mut ui, device().pill(name), [x, cy - PROMPT / 2.0 + 1.0, PILL_W, PROMPT - 2.0]),
-                Pad::RightStick => right_stick(&mut ui, x, cy),
+                Pad::RightStick => {
+                    stick(&mut ui, x, cy, "R");
+                    up_down(&mut ui, x + 14.8, cy);
+                }
+                Pad::LeftStick => stick(&mut ui, x, cy, "L"),
                 p => pad_prompt(&mut ui, p, (x + PROMPT / 2.0, cy)),
             },
             Scheme::Keyboard => {
                 let mut kx = x;
                 for (i, k) in a.keys().iter().enumerate() {
                     if i > 0 {
-                        ui.push(Ui::Label((kx + 2.0, cy), "/".into(), KEY_TEXT, rgba(ACCENT_HI, 1.0)));
-                        kx += 8.0;
+                        if key_gap(a) == EITHER_GAP {
+                            ui.push(Ui::Label((kx + 2.0, cy), "/".into(), KEY_TEXT, rgba(ACCENT_HI, 1.0)));
+                        }
+                        kx += key_gap(a);
                     }
                     let w = key_w(k);
                     if *k == WHEEL {
-                        wheel(&mut ui, kx, cy);
+                        mouse(&mut ui, kx, cy);
+                        up_down(&mut ui, kx + 11.4, cy);
                     } else {
                         keycap(&mut ui, k, [kx, cy - PROMPT / 2.0, w, PROMPT]);
                     }
@@ -354,24 +379,22 @@ fn up_down(ui: &mut Vec<Ui>, x: f32, cy: f32) {
 }
 
 /// The mouse with its wheel lit, from `x`.
-fn wheel(ui: &mut Vec<Ui>, x: f32, cy: f32) {
+fn mouse(ui: &mut Vec<Ui>, x: f32, cy: f32) {
     let (y, hi, ink) = (cy - 7.0, rgba(ACCENT_HI, 1.0), rgba(INK, 1.0));
     ui.push(Ui::RoundRect([x, y, 10.0, 14.0], 4.5, hi, rgba(ACCENT, 1.0)));
     ui.push(Ui::RoundRect([x + 1.0, y + 1.0, 8.0, 12.0], 3.6, [0.17, 0.11, 0.06, 1.0], ink));
     ui.push(Ui::Rect([x + 1.0, y + 6.6, 8.0, 0.7], rgba(ACCENT_HI, 0.8)));
     ui.push(Ui::RoundRect([x + 3.6, y + 1.6, 2.8, 5.6], 1.4, ink, ink));
     ui.push(Ui::RoundRect([x + 4.0, y + 2.0, 2.0, 4.8], 1.0, hi, hi));
-    up_down(ui, x + 11.4, cy);
 }
 
-/// The right stick's cap, as on the controls picture, from `x`.
-fn right_stick(ui: &mut Vec<Ui>, x: f32, cy: f32) {
+/// A stick's cap with its letter, as on the controls picture, from `x`.
+fn stick(ui: &mut Vec<Ui>, x: f32, cy: f32, name: &str) {
     let (c, k) = ((x + 6.7, cy), 6.7 / 7.0);
     for (r, col) in [(7.0, ACCENT_HI), (5.8, INK), (4.6, ACCENT), (3.8, INK)] {
         ui.push(Ui::Circle(c, r * k, rgba(col, 1.0)));
     }
-    ui.push(Ui::Label((c.0 - label_width("R", 9.0) / 2.0, cy), "R".into(), 9.0, rgba(ACCENT_HI, 1.0)));
-    up_down(ui, x + 14.8, cy);
+    ui.push(Ui::Label((c.0 - label_width(name, 9.0) / 2.0, cy), name.into(), 9.0, rgba(ACCENT_HI, 1.0)));
 }
 
 /// The D-pad with up and down lit, centred on `c`.
@@ -431,7 +454,7 @@ pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
                 ui.push(Ui::Rect([c.0 - 2.4, c.1 + dy - 0.4, 4.8, 0.8], hi));
             }
         }
-        Pad::Bumpers | Pad::Pill(_) | Pad::Dpad | Pad::RightStick => {}
+        Pad::Bumpers | Pad::Pill(_) | Pad::Dpad | Pad::RightStick | Pad::LeftStick => {}
     }
 }
 
@@ -463,6 +486,19 @@ pub(crate) fn prompt_pad(scheme: Scheme, key: &str, pad: Pad, c: (f32, f32), siz
         }
     }
     let k = size / PROMPT;
+    ui.into_iter().map(|u| u.scaled(k, c)).collect()
+}
+
+/// The Map page's zoom in (`up`) or out, centred on `c`, `k` times the bar's
+/// size: the right or left trigger, or the mouse with its wheel lit and an
+/// arrow the way to turn it.
+pub(crate) fn zoom_key(scheme: Scheme, up: bool, c: (f32, f32), k: f32) -> Vec<Ui> {
+    if scheme == Scheme::Controller {
+        return prompt_pad(scheme, "", Pad::Pill(if up { "RT" } else { "LT" }), c, PROMPT * k);
+    }
+    let mut ui = Vec::new();
+    mouse(&mut ui, -5.0, 0.0);
+    crate::achievements_ui::arrow(&mut ui, -2.8, if up { -13.0 } else { 8.8 }, 5.6, 4.2, up);
     ui.into_iter().map(|u| u.scaled(k, c)).collect()
 }
 

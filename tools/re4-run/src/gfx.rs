@@ -773,7 +773,8 @@ impl Gfx {
         let pointer = self.pointer;
         let focus = self.focus;
         let badges = self.badges.clone();
-        let ui = self.ui.clone();
+        let mut ui = crate::map::overlay(crate::notice::scheme(self.window.pad_count()));
+        ui.extend(self.ui.iter().cloned());
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);
         {
             let _g = self.gl(); // makes the context current; gl21 calls below use it

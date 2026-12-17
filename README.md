@@ -85,6 +85,7 @@ it yet, please report what you find.
 | Lists scroll with the keys past the edge, and with the **mouse wheel** (with momentum, like a drag) | ✅ Tested |
 | Inventory: Q / E (LB / RB) change page; item menu on 1 / 2 / 3 (Equip or Use, Combine, Discard) | ✅ Tested |
 | Difficulty screen: Q / E (LB / RB) change the difficulty, shown beside the arrows | ✅ Tested on Windows |
+| Map page: W A S D, arrows, the left stick or the D-pad move the map; the mouse wheel, + / - or RT / LT zoom, shown beside the painted + and - (which take clicks). Dragging works as before | ✅ Tested on Windows |
 | "Take ...?" and message windows: buttons side by side under the window, **E** takes / goes on, **Esc** cancels / skips | ✅ Tested |
 | Cutscene messages: **E** Next, **Esc** Skip | ✅ Tested |
 | Title screen: "Press any key" takes any key or controller button | ✅ Tested |
@@ -219,6 +220,8 @@ line wins over the same one in the file.
 | Back in menus | Esc, Backspace, right click | B |
 | Skip a cutscene or message | Esc, Backspace | B |
 | Change page / mode / difficulty in menus | Q / E, Page Up / Down | LB / RB |
+| Map page: move the map | W A S D, arrows | left stick, D-pad |
+| Map page: zoom in / out | mouse wheel up / down, + / - | RT / LT |
 | Controls picture (Esc / B close it too) | F1 | View |
 | Full screen / window | Alt + Enter | |
 

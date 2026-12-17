@@ -44,6 +44,7 @@ mod input;
 mod interp;
 mod laser;
 mod lyt;
+mod map;
 mod mcts;
 mod modal;
 mod movie;
@@ -916,7 +917,7 @@ fn trace_setup() {
     let list = std::env::var("RE4_TRACE_FN").unwrap_or_default();
     let traced: std::collections::HashSet<u32> =
         list.split(',').filter_map(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()).collect();
-    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW, LASER_MOVE_Z, OPTION_CLEARED].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()).chain([achievements::SAVE].iter()) {
+    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW, LASER_MOVE_Z, OPTION_CLEARED].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()).chain(map::hooks().iter()).chain([achievements::SAVE].iter()) {
         add_hook(a);
     }
     let _ = TRACED.set(traced);
@@ -1004,6 +1005,9 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     // In-between frames show the step's layouts: the walk keeps the step's, only
     // the hiding is redone (lyt::on_extra_draw).
     if addr == lyt::DRAW {
+        if (*c).r[14] == map::DRAW_LR {
+            map::drawn(host(), (*c).r[0]);
+        }
         if IN_EXTRA.load(std::sync::atomic::Ordering::Relaxed) {
             lyt::on_extra_draw(host(), (*c).r[0]);
         } else {
@@ -1018,6 +1022,12 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
         let r = (*c).r;
         player::on_enter(h, &mut *c, frame, addr, [r[0], r[1], r[2], r[3]]);
+    }
+    if map::hooks().contains(&addr) {
+        let h = host();
+        let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
+        let this = (*c).r[0];
+        map::on_enter(h, &mut *c, frame, addr, this);
     }
     // The mouse is turning the aim: no lock-on (the function's "no").
     if addr == aim::LOCK_ON && !aim::takes_lock_on() {

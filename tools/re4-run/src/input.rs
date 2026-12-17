@@ -43,6 +43,8 @@
 //! (not drawn, lyt.rs; else a dialog's `BtnNo`; on the main menu they ask
 //! "Quit game?", quit.rs), F1 / View the "?" button (`BtnHelp`), Menu the screen's
 //! `BtnOK`. A bar at the bottom left lists these for the screen (actions.rs).
+//! The inventory's Map page has no box: directions move the map, triggers,
+//! + / - and the wheel zoom (`map_input`, map.rs).
 //! A right click goes back as Esc does, but never skips a cutscene or message
 //! and never quits. The title's "Press any key" takes any key or button
 //! (`title_key`) and taps the screen. Touchscreen taps press what they touch
@@ -76,6 +78,7 @@ use crate::actions::{self, Act, Scheme};
 use crate::aim;
 use crate::controls;
 use crate::lyt;
+use crate::map;
 use crate::notice;
 use crate::player;
 use crate::quit;
@@ -198,6 +201,8 @@ struct State {
     presses: Vec<lyt::Btn>,
     /// The device of the last input: the prompts are drawn for it.
     scheme: Scheme,
+    /// The inventory's Map page.
+    map: OnMap,
     /// The right stick's zoom direction held while scoped (+1 in, -1 out)
     /// and when it steps again.
     zoom_dir: i32,
@@ -210,6 +215,10 @@ struct State {
     quit_yes: bool,
     /// The achievements list: its box and scroll.
     list: achievements_ui::Place,
+    /// Its scroll bar is held.
+    bar: Option<achievements_ui::Hold>,
+    /// The frame of the last `move_sound` (+1).
+    move_sound: u64,
     /// What the box was on (`part`), and since when the screen is between two
     /// (`settling`).
     box_on: Option<String>,
@@ -235,6 +244,25 @@ struct State {
     pad_kind: std::collections::HashMap<Button, actions::Device>,
 }
 
+/// The Map page's own input (map.rs). Keys and buttons held since before it
+/// came are `stale_keys` / `stale_pad`; the sticks and triggers are here.
+#[derive(Default)]
+struct OnMap {
+    /// The page is on screen, without its help.
+    on: bool,
+    stick_stale: bool,
+    lt_stale: bool,
+    rt_stale: bool,
+    /// The right stick has moved the pointer here: A clicks with it.
+    points: bool,
+    /// A went down with the controller's pointer on "+" (1) or "-" (-1).
+    a_on: i32,
+    /// A drags the map or the slider's knob with the pointer.
+    a_drags: bool,
+    /// When "+" or "-" went down.
+    since: Option<f64>,
+}
+
 /// The port's windows over the main menu.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Over {
@@ -250,6 +278,8 @@ struct Press {
     at: (f32, f32),
     /// The list's first row when it began (a finger drags the list).
     top: usize,
+    /// It began on the list's scroll bar.
+    on_bar: bool,
 }
 
 /// Something that fades in and out: its opacity, and when it last changed.
@@ -277,7 +307,7 @@ const OVER_FADE: f32 = 0.2;
 /// (`GM_CtrlMain_Event::_Frame_ItemGet`).
 const SOUND_PRESS: u32 = 0x2d;
 const SOUND_RELEASE: u32 = 0x2b;
-const SOUND_MOVE: u32 = 0x30;
+pub const SOUND_MOVE: u32 = 0x30;
 const SOUND_TAKEN: u32 = 0;
 /// `Bio4_Sound::GetInstance()` and `PlaySE(unsigned char)`: its volume and
 /// mute apply; a sound that isn't loaded is silent.
@@ -289,6 +319,14 @@ fn press_sound(s: &mut State, frame: u64) {
     s.sounds.push((frame + 3, SOUND_RELEASE));
 }
 
+/// A list moved: at most one sound a game step.
+fn move_sound(s: &mut State, frame: u64) {
+    if s.move_sound != frame + 1 {
+        s.move_sound = frame + 1;
+        s.sounds.push((frame, SOUND_MOVE));
+    }
+}
+
 /// Plays the sounds that are due.
 fn play_sounds(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     let due: Vec<u32> = s.sounds.iter().filter(|e| e.0 <= frame).map(|e| e.1).collect();
@@ -297,9 +335,13 @@ fn play_sounds(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         if c.halt != 0 || h.gfx.is_none() {
             return;
         }
-        let player = crate::guest_call(c, SOUND_INSTANCE, &[]);
-        crate::guest_call(c, PLAY_SE, &[player, id]);
+        play_sound(c, id);
     }
+}
+
+pub fn play_sound(c: &mut Cpu, id: u32) {
+    let player = crate::guest_call(c, SOUND_INSTANCE, &[]);
+    crate::guest_call(c, PLAY_SE, &[player, id]);
 }
 
 /// The title screen's line (instead of the game's "Tap").
@@ -359,6 +401,12 @@ const TAKE_KEY_GAP: f32 = 1.0;
 /// from the arrow's edge to the key's centre.
 const ARROW_KEY: f32 = 19.5;
 const ARROW_KEY_GAP: f32 = 19.5;
+
+/// The Map page: the stick's full speed is a little before its end, a trigger
+/// counts from here, and "+" / "-" held go on after this long (s).
+const MAP_FULL_TILT: f32 = 0.95;
+const MAP_TRIGGER: f32 = 0.1;
+const MAP_HOLD: f64 = 0.35;
 
 /// Finger of menu presses.
 const PRESS: usize = 3;
@@ -954,6 +1002,11 @@ fn focusable(btns: &[lyt::Btn]) -> Vec<&lyt::Btn> {
     v
 }
 
+/// `focusable`, but the Map page has no box: its "?" has its own key.
+fn focus_list<'a>(btns: &'a [lyt::Btn], s: &State) -> Vec<&'a lyt::Btn> {
+    if s.map.on { Vec::new() } else { focusable(btns) }
+}
+
 /// The button a cutscene / message / take window acts on (E, Enter, A press
 /// it; its box starts hidden): Next, the take window's checkmark, or the
 /// only button of an item window ("Spinel" taken).
@@ -1129,8 +1182,12 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     if s.over_open && !main {
         close_over(s, now, frame);
     }
+    let on_map = map::shown(frame);
+    if on_map != s.map.on {
+        turn_map(h, c, s, on_map);
+    }
     // (Looked at once, before the input changes what it compares with.)
-    let waits = settling(s, &focusable(&btns), now);
+    let waits = settling(s, &focus_list(&btns, s), now);
     if s.over_open {
         over_input(h, c, s, frame, now);
     } else {
@@ -1152,6 +1209,7 @@ fn open_over(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, which: Over) 
     s.over_open = true;
     s.quit_yes = false;
     s.list = Default::default();
+    s.bar = None;
     s.nav_dir = menu_dir(s);
     s.nav_next = h.ui.now() + NAV_DELAY;
     s.stale_keys = s.keys.clone();
@@ -1170,6 +1228,7 @@ fn open_over(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, which: Over) 
 fn close_over(s: &mut State, now: f64, frame: u64) {
     log_input(|| format!("menu: {:?} closed, frame {frame}", s.over));
     s.over_open = false;
+    s.bar = None;
     s.stale_keys = s.keys.clone();
     s.stale_pad = s.pad.clone();
     (s.press, s.released, s.hover) = (None, None, None);
@@ -1244,7 +1303,7 @@ fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
             if let Some((x, _)) = dir.filter(|d| d.0 != 0) {
                 if s.quit_yes != (x > 0) {
                     s.quit_yes = x > 0;
-                    s.sounds.push((frame, SOUND_MOVE));
+                    move_sound(s, frame);
                 }
             }
             // A click or a tap: let go on the button it began on.
@@ -1264,10 +1323,27 @@ fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
         }
         Over::Achievements => {
             let rows = achievements::LIST.len();
+            let mut moved = false;
+            // The scroll bar: a press let go since the last pass, then the
+            // one that is down. While it is held nothing else moves the list.
+            let was_held = s.bar.is_some();
+            for (p, down) in [(released, false), (s.press, true)] {
+                match p.filter(|p| p.on_bar) {
+                    Some(p) => {
+                        let (hold, m) = s.list.hold_bar(s.bar, p.from, p.at, rows);
+                        moved |= m;
+                        s.bar = down.then_some(hold);
+                    }
+                    None if down => s.bar = None,
+                    None => {}
+                }
+            }
+            let held = was_held || s.bar.is_some();
+            let (hover, dir) = (hover.filter(|_| !held), dir.filter(|_| !held));
+            let (page, wheel) = if held { (0, 0) } else { (page, wheel) };
             if let Some(r) = hover.and_then(|p| s.list.row_at(p, rows)) {
                 s.list.sel = r;
             }
-            let mut moved = false;
             if let Some((_, y)) = dir.filter(|d| d.1 != 0) {
                 moved |= s.list.step(y, rows);
             }
@@ -1282,14 +1358,14 @@ fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
                 }
             }
             // A finger drags the list, a row at a time.
-            if let Some(p) = s.press.filter(|p| p.touch && inside(achievements_ui::PANEL, p.from)) {
+            if let Some(p) = s.press.filter(|p| p.touch && !p.on_bar && inside(achievements_ui::PANEL, p.from)) {
                 let top = p.top as i32 + ((p.from.1 - p.at.1) / achievements_ui::ROW_STEP).round() as i32;
                 moved |= s.list.scroll(top - s.list.top as i32, rows);
             }
             if moved {
-                s.sounds.push((frame, SOUND_MOVE));
+                move_sound(s, frame);
             }
-            let outside = released.is_some_and(|p| !inside(achievements_ui::PANEL, p.from) && !inside(achievements_ui::PANEL, p.at));
+            let outside = released.is_some_and(|p| !p.on_bar && !inside(achievements_ui::PANEL, p.from) && !inside(achievements_ui::PANEL, p.at));
             if back || outside {
                 press_sound(s, frame);
                 close_over(s, now, frame);
@@ -1331,7 +1407,7 @@ fn settling(s: &mut State, list: &[&lyt::Btn], now: f64) -> bool {
 /// The menu's own input: the game's buttons, and the port's round one.
 fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt::Btn], waits: bool) {
     let now = h.ui.now();
-    let mut list = focusable(btns);
+    let mut list = focus_list(btns, s);
     if waits {
         list.clear();
     }
@@ -1412,6 +1488,9 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         s.focus = Some(b.centre());
     }
     stick_pointer(s, now, s.focus);
+    if s.map.on {
+        map_input(s, frame, btns, now);
+    }
     // The pointer moved over a button: the box goes there.
     if let Some(p) = s.hover.take() {
         if let Some(b) = list.iter().find(|b| inside(b.rect, p)) {
@@ -1510,7 +1589,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         open_over(h, c, s, frame, Over::Achievements);
         return;
     }
-    if confirm {
+    if confirm && !s.map.on {
         match cur {
             Some(b) => {
                 log_input(|| format!("menu: press {} ({}), frame {frame}", b.name, b.root));
@@ -1611,14 +1690,116 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
             }
         }
     }
+    map_drag(h, c, s);
     play_taps(h, c, s, frame);
+}
+
+/// The Map page comes or goes (its help over it too): what is held then does
+/// nothing until it is let go.
+fn turn_map(h: &mut Host, c: &mut Cpu, s: &mut State, on: bool) {
+    if s.map.a_drags {
+        hold(h, c, PRESS, false, (0.0, 0.0));
+    }
+    s.map = OnMap { on, stick_stale: true, lt_stale: true, rt_stale: true, ..OnMap::default() };
+    map::forget();
+    s.stale_keys = s.keys.clone();
+    s.stale_pad = s.pad.clone();
+    (s.press, s.released) = (None, None);
+    s.wheel = 0;
+    s.focus = None;
+}
+
+/// The zoom keys held: "+" (or "=", its key without Shift) 1, "-" -1, by what
+/// the key prints, wherever the layout has it, and the number pad's.
+fn zoom_keys(s: &State) -> f32 {
+    let held = s.keys.iter().filter(|k| !s.stale_keys.contains(k));
+    let (mut more, mut less) = (false, false);
+    for &k in held {
+        match (k, crate::window::prints(k)) {
+            (K::KpPlus, _) | (_, Some('+' | '=')) => more = true,
+            (K::KpMinus, _) | (_, Some('-')) => less = true,
+            _ => {}
+        }
+    }
+    more as i32 as f32 - less as i32 as f32
+}
+
+/// The map's direction (right, down; length up to 1): W A S D, arrows, D-pad
+/// and the left stick, whose tilt is the speed.
+fn map_dir(s: &State) -> (f32, f32) {
+    let on = |b: Button, k: K, w: K| down(s, &[k, w], &[b]) as i32 as f32;
+    let (sx, sy) = if s.map.stick_stale { (0.0, 0.0) } else { dead_zone(s.stick) };
+    let tilt = sx.hypot(sy);
+    let k = if tilt > 0.0 { ((tilt - DEAD_ZONE) / (MAP_FULL_TILT - DEAD_ZONE)).min(1.0) / tilt } else { 0.0 };
+    let x = on(Button::DPadRight, K::Right, K::D) - on(Button::DPadLeft, K::Left, K::A) + sx * k;
+    let y = on(Button::DPadDown, K::Down, K::S) - on(Button::DPadUp, K::Up, K::W) + sy * k;
+    let l = x.hypot(y).max(1.0);
+    (x / l, y / l)
+}
+
+/// The Map page: what is held goes to map.rs, which moves the map and zooms.
+fn map_input(s: &mut State, frame: u64, btns: &[lyt::Btn], now: f64) {
+    s.map.stick_stale &= dead_zone(s.stick) != (0.0, 0.0);
+    s.map.lt_stale &= s.lt > MAP_TRIGGER;
+    s.map.rt_stale &= s.rt > MAP_TRIGGER;
+    let trigger = |v: f32, stale: bool| if stale { 0.0 } else { ((v - MAP_TRIGGER) / (1.0 - MAP_TRIGGER)).max(0.0) };
+    let mut zoom = trigger(s.rt, s.map.rt_stale) - trigger(s.lt, s.map.lt_stale) + zoom_keys(s);
+    let mut notches = std::mem::take(&mut s.wheel);
+    // A clicks where the controller's pointer is, once the right stick has
+    // shown it: "?", "+" and "-", or it drags the map or the knob.
+    let a = down(s, &[], &[Button::A]);
+    s.map.points |= dead_zone(s.rstick) != (0.0, 0.0);
+    let at = s.mouse_at.filter(|_| s.map.points && s.pointer_on && s.scheme == Scheme::Controller);
+    if let (true, Some(p)) = (pressed(s, "map_click", a), at) {
+        s.map.a_on = map::button_at(p);
+        if let Some(b) = btns.iter().find(|b| b.name == "BtnHelp" && b.enabled && inside(b.rect, p)) {
+            log_input(|| format!("menu: help (pointer), frame {frame}"));
+            queue_press(s, frame, b);
+        } else if s.map.a_on == 0 && s.taps.is_empty() {
+            s.map.a_drags = map::in_use(frame) && map::drags_at(p);
+        }
+    }
+    if !a {
+        s.map.a_on = 0;
+    }
+    // "+" and "-", with the mouse, a finger or A: a notch, then on and on
+    // while it is held there.
+    let press = s.press.map(|p| (map::button_at(p.from), map::button_at(p.at)));
+    let press = press.or((s.map.a_on != 0).then(|| (s.map.a_on, at.map_or(0, map::button_at))));
+    match (press, s.map.since) {
+        (Some((from, _)), None) => {
+            notches += from;
+            s.map.since = Some(now);
+        }
+        (Some((from, on)), Some(t)) if from == on && now - t >= MAP_HOLD => zoom += from as f32,
+        (Some(_), _) => {}
+        (None, since) => {
+            // (Down and up since the last pass.)
+            if let (None, Some(p)) = (since, s.released) {
+                notches += map::button_at(p.from);
+            }
+            s.map.since = None;
+        }
+    }
+    map::ask(map_dir(s), zoom.clamp(-1.0, 1.0), notches as f32 * map::NOTCH);
+}
+
+/// A held with the pointer on the map or the knob: a finger there. Lifted
+/// before any press of the port's own, which uses the same finger.
+fn map_drag(h: &mut Host, c: &mut Cpu, s: &mut State) {
+    if !s.map.a_drags {
+        return;
+    }
+    let on = s.map.on && down(s, &[], &[Button::A]) && s.taps.is_empty();
+    hold(h, c, PRESS, on, s.mouse_at.unwrap_or(POINTER_START));
+    s.map.a_drags = on;
 }
 
 /// The menu's drawing: the actions bar, the keys of the message windows, the
 /// title's line, the port's round button and window, the pointer.
 fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: bool, waits: bool) {
     let now = h.ui.now();
-    let mut list = focusable(btns);
+    let mut list = focus_list(btns, s);
     if waits {
         list.clear();
     }
@@ -1632,6 +1813,10 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     let arrows = difficulty_arrows(btns);
     if arrows.is_some() {
         acts.push(Act::Difficulty);
+    }
+    // (With its "?": not while the help is still closing.)
+    if s.map.on && has("BtnHelp") {
+        acts.push(Act::MoveMap);
     }
     if !list.is_empty() {
         acts.push(if cur.is_some_and(|b| b.name == "BtnNext") { Act::Next } else { Act::Select });
@@ -1700,9 +1885,6 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     if s.button_fade.a > 0.0 {
         let a = s.button_fade.a;
         ui.extend(achievements_ui::button().into_iter().map(|u| u.faded(a)));
-        if cur.is_some_and(|b| b.name == achievements_ui::BUTTON) {
-            ui.extend(achievements_ui::button_name().into_iter().map(|u| u.faded(a * under)));
-        }
     }
     let mut focus = cur.filter(|_| !s.box_hidden).map(|b| b.rect);
     if let Some(which) = s.over.filter(|_| over > 0.0) {
@@ -1711,7 +1893,7 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         ui.push(Ui::Rect([0.0, 0.0, 480.0, 320.0], crate::palette::rgba(crate::palette::INK, 0.6 * over)));
         let (window, acts): (_, &[Act]) = match which {
             Over::Quit => (quit::ui(s.quit_yes), &[Act::Select, Act::Back]),
-            Over::Achievements => (achievements_ui::list(&achievements::rows(), s.list), &[Act::Move, Act::Page, Act::Back]),
+            Over::Achievements => (achievements_ui::list(&achievements::rows(), s.list, s.bar), &[Act::Move, Act::Page, Act::Back]),
         };
         ui.extend(window.into_iter().chain(actions::frame(s.scheme, acts)).map(|u| u.faded(over)));
     }
@@ -1840,12 +2022,15 @@ fn blocked(s: &mut State, phase: u32, at: Option<(f32, f32)>, frame: u64) -> boo
     b
 }
 
-/// A press that is the port's own: on its round button, or anywhere while one
+/// A press that is the port's own: on its round button, the Map page's painted
+/// "+" and "-", or anywhere while one
 /// of its windows is open. The game doesn't get it (nor its moves and release).
 fn own_press(s: &mut State, touch: bool, phase: u32, at: Option<(f32, f32)>) -> bool {
     let at = at.unwrap_or((-1.0, -1.0));
     if phase == 0 {
-        s.press = (s.over_open || s.button_on && inside(achievements_ui::BUTTON_RECT, at)).then_some(Press { touch, from: at, at, top: s.list.top });
+        let own = s.over_open || s.button_on && inside(achievements_ui::BUTTON_RECT, at) || s.map.on && map::button_at(at) != 0;
+        let on_bar = s.over_open && s.over == Some(Over::Achievements) && achievements_ui::on_bar(at, achievements::LIST.len());
+        s.press = own.then_some(Press { touch, from: at, at, top: s.list.top, on_bar });
         return s.press.is_some();
     }
     let Some(p) = s.press.as_mut() else { return false };
@@ -2081,6 +2266,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let in_game = player::in_gameplay(frame);
     if in_game != s.in_game {
         s.in_game = in_game;
+        if s.map.on {
+            turn_map(h, c, s, false);
+        }
         controls::hide();
         s.stale_keys = s.keys.clone();
         s.stale_pad = s.pad.clone();

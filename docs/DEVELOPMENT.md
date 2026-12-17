@@ -1504,6 +1504,61 @@ Story / Mercenaries, achievements list, control settings, the new game's "Yes" s
 
 **Not checked:** the shop's "how many" window (no stack to sell in the save used), the Mac, the Deck, a real controller.
 
+## 2026-12-16: the Map page with keys and controller
+
+Only dragging worked there. The user asked for the rest and chose mock B ("L2 / R2 zoom"). Rules: `DESIGN-CONTROLS.md`, "Map page".
+
+**Found in the game** (`Bio4_CTTask_StatusMap`):
+
+- The task: +0x8 `GM_CtrlMain`, +0x10 what it does (0 coming, 1 in use, 2 to another page, 3 closing, 4 help, 5 help closing), +0x24 the
+  zoom slider, +0x30 to +0x3c the red triangles. The slider: +0x9c / +0xa0 its largest and smallest value (smallest = closest), +0xa8 the
+  value, +0xb0 the touch on its knob.
+- The map's zoom and place are floats in `GM_CtrlMain` +0x10: +0xc, +0x10 (x), +0x18 (y). `Set_MapScrX` / `Y` add to the place and keep to
+  the stage's limits, at any zoom. The window shows 15.2 times the zoom's value from side to side (measured).
+- `Bio4_DispCtrl` +0x30 is the opacity of the black over the screen; the help's dark sheet is `Grp_WinHelpMap`, +0x4c.
+
+**Built:** `map.rs` (new). input.rs tells it each pass what is held; at the start of each of the page's steps (`_Frame_GMCtrl`) it calls
+`Set_MapScrX` / `Y`, and for the zoom `LYT_Cmp_Slider::SetVal` and `Set_MapZoom`, as the game's own slider handler does. So the
+speed doesn't depend on `--fps`, and the in-between frames come from the camera blending. The labels beside "+" and "-" are
+placed when the picture is shown: they slide with the page and darken with its help and the black, in the same frame. + and - go by
+what the key prints on the keyboard layout (`window::prints`), with the number pad's.
+
+**Sound** (the user, after the first test): the lists' 0x30 at each notch and each new press that zooms, and held, every third step (0.12 of the range at full
+speed). Not while the knob is dragged: the game plays 0x32 for that. Checked by the `PlaySE` calls at `--fps=20` and 60, and by the
+effects' level before the mute (0x30 is loaded on this page); not listened to.
+
+`RE4_MAPLOG=1` prints place, limits and zoom at each step that is asked to move.
+
+**Checked by script** (Windows, hidden, muted, copied saves, chapter 4's map):
+
+- Every input above, one by one; half and full tilt and trigger; diagonals. All four limits at the closest, the first and the widest zoom,
+  the same in every step at `--fps=20`, 40 and 60. At 60 fps a mark on the map moves 6 pixels in each frame shown.
+- Triggers, stick, D-pad, D and - held while the page comes: nothing until pressed again. During the help: nothing.
+- Closed with both triggers, the stick, D, A and the wheel busy: no aim and no shot; the next press of the trigger aims.
+  The same with a right click, D, - and Space held.
+- Page changes while moving and zooming, dragging the map with the mouse and with A, dragging the knob, the help from F1 and the pointer.
+- Bar and labels on Deck, Xbox, PS5, Switch and keyboard; with "120 / 120" and 9999999PTAS nothing overlaps (a throwaway build
+  put those numbers in).
+- Unchanged: the difficulty screen's shoulders, the weapons page and Equip, the scope's zoom, the achievements list.
+
+**Not checked:** the Mac, the Deck, a real controller, a keyboard layout other than this PC's, other stages' maps.
+
+## 2026-12-16: the achievements list's scroll bar
+
+The user approved the mock and asked for the lists' sound with it. Rules and sizes: `DESIGN-ACHIEVEMENTS-UI.md`, 2 and 6.
+
+- `achievements_ui.rs`: `Place::hold_bar` (thumb or track), `scroll_bar`. A press on the bar is marked when it begins (`Press::on_bar`,
+  input.rs), so it doesn't drag the rows the other way or close the list, wherever it ends; while it is held nothing else moves the list.
+- **Sound:** `move_sound`, at most one a game step: at 60 fps a fast drag could have played more.
+- The name over the main menu's round button is gone (the user: no other button has one).
+
+**Checked by script** (Windows, hidden, muted, copied saves, `--fps=20` and 60), with the `PlaySE` calls: D-pad, stick and W held, pages, wheel,
+the thumb by mouse and by finger, the track, the rows by finger: one sound a change, none at the ends. Closing with Esc, B, right
+click, a click and a tap outside, and Esc while dragging. A drag let go outside the panel leaves the list open.
+
+**Not checked:** a real mouse or touchscreen (the script moves 20 times a second, so how smoothly the thumb follows at 60 fps wasn't seen), the
+Mac, the Deck. The controller's pointer can't press the bar: A does nothing on this list.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).

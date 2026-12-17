@@ -717,6 +717,12 @@ fn pad_device(p: &sdl3::gamepad::Gamepad) -> crate::actions::Device {
 
 pub use sdl3::keyboard::Scancode;
 
+/// What a key prints without Shift, on the system's keyboard layout.
+pub fn prints(k: Scancode) -> Option<char> {
+    let code = sdl3::keyboard::Keycode::from_scancode(k, sdl3::keyboard::Mod::NOMOD, false)?;
+    char::from_u32(code.to_ll().0)
+}
+
 /// A controller button, named by the label printed on it (as SDL2 did with
 /// SDL_GAMECONTROLLER_USE_BUTTON_LABELS): A confirms on every controller,
 /// whichever side of the pad it is on (Nintendo's A is the right one).
