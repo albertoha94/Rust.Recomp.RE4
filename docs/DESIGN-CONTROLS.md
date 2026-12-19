@@ -84,7 +84,7 @@ whichever side it sits (Nintendo's A is the right-hand button).
     Shift + W / S.
   - "Aiming - Dodge": D-pad left / right, Shift + A / D.
   - Controllers: right stick "Scope - Zoom in / out". Keyboard / mouse: mouse wheel "Scope - Zoom".
-  - Steam Deck only: right trackpad "Aim (hold L2)" (2026-12-18).
+  - Steam Deck only: right trackpad "Aim (hold L2)" (2026-12-18), left trackpad "Aiming - Dodge" (2026-12-19).
   - Picture changes go through a designer-ui-ux mock.
 
 ## Controllers tested
@@ -106,6 +106,8 @@ whichever side it sits (Nintendo's A is the right-hand button).
 - **The picture names the right trackpad (2026-12-18, user, mock variant A):** "Aim (hold L2)" under the drawing, with a square "R"
   glyph and the trackpad lit like the other used controls. "Scope - Zoom in / out" moved above the drawing, beside "Controls". Only
   the aim is named: the trackpad's pointer and click in menus are not on the picture.
+- **And the left trackpad (2026-12-19, user, mock variant A):** "Aiming - Dodge" under the drawing, with a square "L" glyph and that
+  trackpad lit too. "Move / aim" moved above the drawing, "Controls" one row down and to the left. The D-pad's rows stay.
 - **Labels:** the shoulders and triggers read **L1 / R1 / L2 / R2** on the Deck (knife L1, Ashley R1, aim / fire
   L2 / R2, menu pages L1 / R1); the face buttons keep the Xbox labels.
 - **Desktop Mode:** Steam's desktop layout sends fake keys / mouse alongside the pad. Those are ignored while the

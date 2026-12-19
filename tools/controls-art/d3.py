@@ -157,12 +157,8 @@ def deck(s, cx, cy):
     s.poly([(x0 + w * 0.08, y0), (x0 + w * 0.42, y0), (x0 + w * 0.22, y0 + h), (x0, y0 + h), (x0, y0 + h * 0.55)], ACCENT_HI, None, 0.045)
     s.poly([(x0 + w * 0.47, y0), (x0 + w * 0.55, y0), (x0 + w * 0.35, y0 + h), (x0 + w * 0.27, y0 + h)], ACCENT_HI, None, 0.03)
     stroke(s, [(x0 + 1.5, y0 + 0.4), (x0 + w - 1.5, y0 + 0.4)], 0.4, ACCENT_HI, 0.18)
-    # trackpads: the left one (does nothing in the game) an inset square with a soft rim, the right one (aims) lit
-    r = R(298, 592, 190, 112)
-    s.rr([r[0] - 0.6, r[1] - 0.6, r[2] + 1.2, r[3] + 1.2], 2.6, DIM, SIDE, 0.7)
-    s.rr(r, 2.2, SIDE, BODY)
-    s.rr([r[0] + 0.7, r[1] + 0.8, r[2] - 1.4, r[3] - 1.3], 1.8, WELL, (0.10, 0.065, 0.035))
-    stroke(s, [(r[0] + 1.6, r[1] + 0.9), (r[0] + r[2] - 1.6, r[1] + 0.9)], 0.45, INK, 0.9)
+    # trackpads, both used: the left one (dodge) and the right one (aims) lit
+    pad_lit(s, R(298, 592, 190, 112))
     pad_lit(s, R(1520, 592, 190, 112))
     # STEAM / ... : small raised pills, no words (three dots on ...)
     pill3(s, U(450, 746), 8.6, 3.2); c = U(1557, 746); pill3(s, c, 8.6, 3.2)
@@ -233,25 +229,30 @@ def deck_picture(s, title='Controller'):
     gx = 54.0; LT = U(172, 325); LB = U(135, 412)
     todo += [(('pill', 'LT'), 'Aim (hold)', gx, 70.0, 'R'), (('pill', 'LB'), 'Knife / Put away', gx, 89.0, 'R')]
     line('SH', [(gx, 95.0), (gx, LB[1])]); line('SH', [(gx, LT[1]), LT], LT); line('SH', [(gx, LB[1]), LB], LB)
-    # top centre: [View] Controls; down through the top strip (between the jack and the vents), along under L1 to View
-    V = U(320, 467 - 15); vx = U(760, 0)[0]; yr = U(0, 435)[1]
-    todo.append((('sys', 'view'), 'Controls', vx, 70.0, 'R'))
-    line('VIEW', [(vx, 70.0 + PH), (vx, yr), (V[0], yr), V], V)
+    # above, left of centre: [View] Controls, one row down and left of the stick's row, so that their lines don't
+    # cross; down through the top strip, along under L1 to View
+    V = U(320, 467 - 15); vx = 148.5; yv = 135.2; yr = U(0, 435)[1]
+    todo.append((('sys', 'view'), 'Controls', vx, 89.0, 'R'))
+    line('VIEW', [(vx, 89.0 + PH), (vx, yv), (V[0], yv), V], V)
     # above, right (mirror of the left pair): Fire / Slash [R2] over Ashley [R1]: label then glyph, one line down
     # the right, a stub to each shoulder
     gr = 480.0 - gx; RT = U(2007 - 172, 325); RB = U(2007 - 135, 412)
     todo += [(('pill', 'RT'), 'Fire (aiming) / Slash', gr, 70.0, 'L'), (('pill', 'RB'), 'Ashley: follow / wait', gr, 89.0, 'L')]
     line('SHR', [(gr, 95.0), (gr, RB[1])]); line('SHR', [(gr, RT[1]), RT], RT); line('SHR', [(gr, RB[1]), RB], RB)
-    # below, left: Move / aim, straight up to the left stick; the D-pad rows as a column under the D-pad
+    # top centre: Move / aim, down and along to the left stick from above (from below its line would run over the
+    # left trackpad); below, left: the D-pad rows as a column under the D-pad
     yb = 238.0
-    LS = U(395, 545 + 6.6 / KD); todo.append((('stick',), 'Move / aim', LS[0], yb, 'R'))
-    line('LS', [(LS[0], yb - PH - 0.5), LS], LS)
+    LS = U(395, 545 - 6.6 / KD); lx = 196.3; yl = 138.2; todo.append((('stick',), 'Move / aim', lx, 70.0, 'R'))
+    line('LS', [(lx, 70.0 + PH + 0.5), (lx, yl), (LS[0], yl), LS], LS)
     DP = U(222, 512 + 7.2 / KD + 2); bx = DP[0] - PH - 5
     for i, (g_, lab) in enumerate(grp.DP_ROWS):
         y = yb + (i + 1) * L.STEP; todo.append((g_, lab, DP[0], y, 'R')); line('DP', [(bx, y), (DP[0] - PH - 0.5, y)])
     line('DP', [(bx, yb + L.STEP), (bx, yb + 3 * L.STEP)]); line('DP', [(DP[0], yb + L.STEP - PH - 0.5), DP], DP)
+    # below, left: Aiming - Dodge [left trackpad], straight up to the trackpad (2026-12-19)
+    TL = U(392, 655); todo.append((('pad', 'L'), 'Aiming - Dodge', TL[0], yb, 'R'))
+    line('TL', [(TL[0], yb - PH), TL], TL)
     # below, right of centre: Aim (hold L2) [right trackpad], label then glyph, straight up to the trackpad
-    TP = U(1615, 655); todo.append((('pad',), 'Aim (hold L2)', TP[0], yb, 'L'))
+    TP = U(1615, 655); todo.append((('pad', 'R'), 'Aim (hold L2)', TP[0], yb, 'L'))
     line('TP', [(TP[0], yb - PH), TP], TP)
     # above, right of centre (mirror of View): Scope - Zoom [right stick], label then glyph; down through the top
     # strip, along under R1 to the right stick

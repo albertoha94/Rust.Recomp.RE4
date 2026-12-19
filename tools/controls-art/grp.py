@@ -89,14 +89,14 @@ def glyph(s, dev, g, c):
     if kind == 'face': L.face_prompt(s, dev, g[1], c); return PROMPT / 2
     if kind == 'sys': L.sys_prompt(s, dev, g[1], c); return PROMPT / 2
     if kind == 'stick': L.stick_prompt(s, g[1] if len(g) > 1 else 'L', c); return PROMPT / 2 + 0.5
-    if kind == 'pad': pad_prompt(s, c); return PROMPT / 2
+    if kind == 'pad': pad_prompt(s, c, g[1]); return PROMPT / 2
     if kind == 'dpad': L.dpad(s, c, PROMPT / 2 + 0.5, g[1]); return PROMPT / 2 + 0.5
 
-def pad_prompt(s, c):
-    """the right trackpad (Steam Deck): the stick glyph's rings as rounded squares, with the same R."""
+def pad_prompt(s, c, side):
+    """a trackpad (Steam Deck), side 'L' or 'R': the stick glyph's rings as rounded squares, with the same letter."""
     for d, rad, col in ((6.5, 3.0, L.ACCENT_HI), (5.4, 2.1, L.INK), (4.7, 1.5, L.ACCENT), (4.1, 1.1, L.INK)):
         s.rr([c[0] - d, c[1] - d, 2 * d, 2 * d], rad, col)
-    fn, w, h, ns = L.CAPS['R']; q = 9 / ns; s.img('font/' + fn, c[0] - w / 4 * q, c[1] - h / 4 * q, w / 2 * q, h / 2 * q)
+    fn, w, h, ns = L.CAPS[side]; q = 9 / ns; s.img('font/' + fn, c[0] - w / 4 * q, c[1] - h / 4 * q, w / 2 * q, h / 2 * q)
 
 def row(s, dev, g, label, gx, y, side):
     hw = glyph(s, dev, g, (gx, y))
