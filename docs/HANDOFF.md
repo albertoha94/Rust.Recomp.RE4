@@ -29,8 +29,8 @@ the RE: Mercenaries VS. port, which this repo is built from).
   Reload calls the game's shake handler; dodge is Shift + A / D or the D-pad while aiming. The port's UI
   (`palette.rs`, `actions.rs` bar, interact prompt, hidden back button, `notice.rs` scheme notice, `controls.rs`
   picture on F1 / View) follows RE:VS's UI handoff (DEVELOPMENT.md "reload, aim, dodge and the UI").
-- FMVs play on Windows and macOS (movie.rs: the system's own decoders), skippable; `--no-movies` skips them;
-  skipped on Linux.
+- FMVs play on Windows, macOS and Linux (movie.rs: the system's own decoders; Linux: its `ffmpeg` program, skipped
+  without it), skippable; `--no-movies` skips them.
 
 ## Rebuild / run
 

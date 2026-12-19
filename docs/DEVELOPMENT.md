@@ -230,7 +230,7 @@ Scripted runs: the boot movie's ~1,200 frames move every scripted frame number, 
 `--no-movies` (skip at once, as before). Scripted `--key` presses now go through the same path as window events
 (`input::due_script`), so they skip movies too.
 
-macOS plays them since 2026-12-19 ("movies on macOS" below). Linux skips them until a system decoder is wired there.
+macOS and Linux play them since 2026-12-19 ("movies on macOS" and "movies on Linux and the Steam Deck" below).
 
 ## 2026-12-04: controls checked
 
@@ -1761,8 +1761,7 @@ The Mac plays the four movies now, with the system's own decoders, from the file
 is new, and nothing is written to disk.
 
 - **`movie.rs`** keeps what every system shares: the timing (`Movie`), NV12 to RGB, and the `Video` trait a decoder fills in
-  (`size`, `next_time`, `end`, `take`, `read_next`, `to_rgb`, `failed`). `decode` picks the system's one. Linux has none yet:
-  its decoder goes in there, beside the others.
+  (`size`, `next_time`, `end`, `take`, `read_next`, `to_rgb`, `failed`). `decode` picks the system's one.
 - **`movie_mac.rs`** (plain C functions, macOS 10.10 or later; the app asks for 11): VideoToolbox gives video-range NV12, one
   frame at a time, the callback done before the call returns. AudioToolbox (`AudioFileOpenWithCallbacks`, `ExtAudioFile`)
   gives the whole sound as 16-bit PCM. Each call has its own autorelease pool: the run loop has none.
@@ -1794,11 +1793,36 @@ is new, and nothing is written to disk.
   | Windows before | 204 ms | 210 ms | 1.5 s, then 2.0 s, for good |
   | Windows | -3 to -7 ms | -70 ms (one frame) | in step with the first picture |
   | macOS | -11 to -13 ms | -37 ms | in step with the first picture |
+  | Steam Deck | -1 to -3 ms | 69 ms (once, back under 35 ms in 0.2 s) | in step with the first picture |
 
 - **Tests:** `RE4_MOVIE_STALL=5:1.4,12:0.6` makes the game stand still for 1.4 s at 5 s into a movie and 0.6 s at 12 s;
   with `RE4_MOVIE_SYNC=1` the lines after it show how far the sound is. `SDL_AUDIO_DRIVER=none` runs without a sound device.
   Unit tests (`clock_...` in `movie.rs`) play a sound through a queue as the game's: stalls, no sound, a sound shorter than
   the picture, a stuck device.
+
+## 2026-12-19: movies on Linux and the Steam Deck
+
+Linux plays the four movies through the system's `ffmpeg` program (`movie_linux.rs`). Nothing is bundled, linked or loaded
+into the game, and the AppImage needs nothing new to start.
+
+- **The program, not its libraries:** the libraries' structs change with each major version, and a crash on a damaged file
+  would take the game with it. A crash in the program only ends the movie. SteamOS has it (8.1.2), in `/usr/bin`.
+- **FFmpeg versions:** only 8.1.2 was tried. No option is used that older ones lack: not `-fps_mode` (5.1 and later; `-vsync`
+  before), as each frame comes out once without it (the same bytes for all four movies). Where the AppImage starts (glibc 2.39:
+  Ubuntu 24.04 and later) FFmpeg is 6.1 or later; an older one, such as Ubuntu 22.04's 4.4, only meets a build from source.
+- **How:** two `ffmpeg`s at once, one for the pictures (YUV4MPEG2), one for the sound (WAV), each through a pipe. The file
+  is their standard input, a memfd (in memory, and it can be seeked), so `-nostdin` matters: without it `ffmpeg` takes the
+  file for key presses. Times come from `mp4.rs`, colors are macOS's (`nv12_to_rgb`).
+- **The AppImage and Steam** set `LD_LIBRARY_PATH` and `LD_PRELOAD` for the game: `ffmpeg` is started without them.
+- **No `ffmpeg` in `PATH`**, or one without H.264: the movie is skipped with one line in the log that says so.
+- **Damaged files:** `mp4.rs` refuses most at once; a damaged frame ends the movie there (`-err_detect explode -xerror`);
+  an `ffmpeg` that says nothing for 10 s is stopped.
+- **Checked on the Deck** against Windows: all four movies, the same number of frames and the same times, every 10th picture
+  within 1 level, the sound the same length and within 1 in every sample. `movie_dump` made both. Skipped by Enter, Esc, Space,
+  A, Start, a click, a touch, the trackpad's press and Steam's. 300 files with random damage: no hang (0.2 s at most), no
+  crash. 15 plays in one game: no more memory or open files. The movie takes 9 % of one core in the game, 4 % in `ffmpeg`.
+- **AppImage:** from a finished setup and from a fresh one (27 minutes on the Deck); without `ffmpeg` in `PATH` the game goes on.
+- **Trackpad press in a hidden run:** `RE4_PLUG_DECK=1`, `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`, and no `--controller=9`.
 
 ### Next
 
@@ -1806,4 +1830,4 @@ is new, and nothing is written to disk.
 - The Deck's trackpad: check Gaming Mode, aim and menu clicks.
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.
-- Movies: Linux and the Deck (a decoder in `movie.rs`).
+- Movies on Linux: other systems than the Steam Deck, other FFmpeg versions and Gaming Mode: not tried.

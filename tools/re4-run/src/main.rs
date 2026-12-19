@@ -50,9 +50,11 @@ mod map;
 mod mcts;
 mod modal;
 mod movie;
+#[cfg(target_os = "linux")]
+mod movie_linux;
 #[cfg(target_os = "macos")]
 mod movie_mac;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 mod mp4;
 mod textures;
 mod net;

@@ -35,7 +35,7 @@ use std::collections::VecDeque;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// The game's id on RecompLauncher (its page: recomplauncher.com, game=...).
 const GAME: &str = "rust-recomp-re4";
@@ -287,10 +287,10 @@ impl Conn {
             return Err(io::Error::new(io::ErrorKind::Unsupported, "RL_SESSION isn't a pipe name: achievements not reported"));
         }
         const ERROR_PIPE_BUSY: i32 = 231;
-        let until = Instant::now() + Duration::from_millis(500);
+        let until = std::time::Instant::now() + Duration::from_millis(500);
         loop {
             match std::fs::OpenOptions::new().read(true).write(true).open(session) {
-                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && Instant::now() < until => {
+                Err(e) if e.raw_os_error() == Some(ERROR_PIPE_BUSY) && std::time::Instant::now() < until => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 r => return r.map(Conn),
@@ -449,7 +449,7 @@ mod tests {
         let t = s.clone();
         let name = if cfg!(windows) { r"\\.\pipe\re4-test-nobody" } else { "/tmp/re4-test-nobody.sock" };
         std::thread::spawn(move || run(name, &t, RETRY));
-        let t0 = Instant::now();
+        let t0 = std::time::Instant::now();
         for _ in 0..1000 {
             s.push(json!({"t": "event", "name": "max_tmp"}));
         }

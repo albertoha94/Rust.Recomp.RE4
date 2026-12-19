@@ -42,7 +42,7 @@ it yet, please report what you find.
 |---|---|
 | Native recompiled game: all 9,740 game functions translated, from the title through the chapters | ✅ Tested |
 | Sound effects and music | ✅ Tested |
-| The game's movies, with sound, skippable: Windows and macOS, decoded by the system itself (Linux skips them for now) | ✅ Tested |
+| The game's movies, with sound, skippable: Windows, macOS and Linux (with FFmpeg installed, as on the Steam Deck; skipped without it), decoded by the system itself | ✅ Tested (Linux: on the Steam Deck, FFmpeg 8.1) |
 | Saves kept across restarts (`--import-save=<folder>` brings a touchHLE / device save over) | ✅ Tested |
 | 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it. A notice shows when one unlocks, and the medal button on the main menu lists them all with your progress. Started from RecompLauncher, the game also reports them to it; the launcher shows them once the game's list is on its site | ⚠️ Checked on test saves, not yet earned in play |
 | Full screen by default; **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested (Steam Deck: no desktop panel over the picture) |
@@ -196,7 +196,7 @@ line wins over the same one in the file.
 | `--volume=N` | master volume 0-100 (default 100): sound effects, music and movies |
 | `--mute` | no sound |
 | `--laser=blue` / `green` / `yellow` | laser sight color, beam and dot (default red, the game's) |
-| `--no-movies` | skip the game's movies (Linux always does, for now) |
+| `--no-movies` | skip the game's movies |
 | `--no-shortcut` | don't make the Desktop / Start menu shortcut on the first start |
 | `--home=DIR` | save folder (default `build\home`) |
 | `--import-save=<folder>` | copy a save (an app folder or its `Documents`) into the port, then start |

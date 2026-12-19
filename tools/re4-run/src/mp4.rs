@@ -1,7 +1,7 @@
 //! The picture track of an MP4 file in memory: where each H.264 sample is,
 //! when it is shown, and the decoder's parameter sets. For movie_mac.rs:
-//! VideoToolbox decodes samples but reads no files (Media Foundation and
-//! FFmpeg do).
+//! VideoToolbox decodes samples but reads no files. movie_linux.rs takes the
+//! times from here, and what a damaged file is (FFmpeg reads the file itself).
 //!
 //! Only what the game's movies use: one `avc1` track, samples shown in the
 //! order they are stored (H.264 Baseline has no other), an edit list that
@@ -20,6 +20,7 @@ pub struct Track {
     /// Bytes of the length in front of each NAL unit (1, 2 or 4).
     pub nal_len: usize,
     /// The parameter sets (SPS, then PPS).
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub sets: Vec<Vec<u8>>,
     pub samples: Vec<Sample>,
 }

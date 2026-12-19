@@ -73,7 +73,7 @@
     {
       "id": "movies",
       "label": "Movies",
-      "help": "The game's video scenes. They can be skipped while they play, too. The Linux version skips them for now.",
+      "help": "The game's video scenes. They can be skipped while they play, too. On Linux they need FFmpeg (the Steam Deck has it).",
       "in": "args",
       "choices": [
         { "label": "On", "args": [] },

@@ -32,7 +32,7 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 | 9 | Options file for the Mac and Deck packages | macOS, Linux | small-medium | needs a yes | no | next |
 | 10 | Documentation and release text | - | small | chores | no | next |
 | 11 | Achievements shown by RecompLauncher | all | medium | built 2026-12-16; the list on its site is the user's | no | - |
-| 12 | Movies on macOS and Linux | macOS, Linux | large | macOS built 2026-12-19; Linux needs a yes | no | later |
+| 12 | Movies on macOS and Linux | macOS, Linux | large | built 2026-12-19 | no | - |
 | 13 | Actions bar in the agreed order | all | small | Rule | **yes** | later |
 | 14 | Settings screen inside the game | all | large | needs a yes | **yes** | later |
 | - | Combine on Switch controllers | - | - | - | - | no change |
@@ -233,12 +233,10 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 
 ### 12. Movies on macOS and Linux
 
-- **Player gets:** the game's four movies. **macOS: done** (2026-12-19, `DEVELOPMENT.md` "movies on macOS"); on
-  Linux and the Deck they are still skipped.
-- **Now:** `movie.rs` `decode` fails on Linux only.
-- **Left, Linux:** the system's FFmpeg or GStreamer, loaded only if present, else skip as today. Bundle no decoder. It
-  is one more `movie::Video` (pictures) and `decode` (the sound too) in `movie.rs`; timing, NV12 to RGB, sound and skipping are shared.
-- **Why later:** skipping them doesn't block play.
+- **Player gets:** the game's four movies. **Done on both** (2026-12-19, `DEVELOPMENT.md` "movies on
+  macOS" and "movies on Linux and the Steam Deck"). Linux uses the system's `ffmpeg` program; without it the movies are
+  skipped, as before.
+- **Left:** listening to them on the Deck.
 - **Test:** each movie through `RE4_MOVIE`, sound in step, skip with every device, volume and `--no-movies`.
 
 ### 13. Actions bar in the agreed order (mock)

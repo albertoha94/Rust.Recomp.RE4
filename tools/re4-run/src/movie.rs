@@ -8,8 +8,10 @@
 //!   sound, one for RGB32 frames.
 //! - macOS: VideoToolbox and AudioToolbox (movie_mac.rs; mp4.rs finds the
 //!   frames in the file), with NV12 frames.
-//! - Elsewhere there is none yet: `open` fails and the movie is skipped
-//!   (finished at once). Another decoder is a `Video` and a `decode`.
+//! - Linux: the `ffmpeg` program, if the system has it (movie_linux.rs; mp4.rs
+//!   gives the frames' times), with 4:2:0 frames.
+//! - Without one `open` fails and the movie is skipped (finished at once).
+//!   Another decoder is a `Video` and a `decode`.
 //!
 //! The sound is turned into 16-bit PCM at once, played as an AVAudioPlayer-like
 //! player in audio.rs (keyed by the movie player object); the frames come one
@@ -18,7 +20,8 @@
 //! full screen (gfx.rs `show_movie`) instead of the game's frames, and posts
 //! `MPMoviePlayerPlaybackDidFinishNotification` at the end or when the player
 //! skips it (a click, a tap, Enter, Space, Esc or a controller button). A file
-//! that can't be decoded is skipped the same way, on macOS from its middle too.
+//! that can't be decoded is skipped the same way, on macOS and Linux from its
+//! middle too.
 //!
 //! `--no-movies` skips them at once on every system (scripted runs: a movie's
 //! frames count as presented frames, so they move every scripted frame number).
@@ -61,7 +64,13 @@ fn decode(data: Vec<u8>) -> Result<Decoded, String> {
     Ok((Box::new(crate::movie_mac::Video::open(data)?), sound))
 }
 
-#[cfg(not(any(windows, target_os = "macos")))]
+#[cfg(target_os = "linux")]
+fn decode(data: Vec<u8>) -> Result<Decoded, String> {
+    let (video, sound) = crate::movie_linux::decode(data)?;
+    Ok((Box::new(video), sound))
+}
+
+#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
 fn decode(_data: Vec<u8>) -> Result<Decoded, String> {
     Err("no video decoder on this system yet".into())
 }
@@ -210,7 +219,7 @@ impl Movie {
 }
 
 /// Bytes of an NV12 picture with packed rows.
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub fn nv12_len(w: usize, h: usize) -> usize {
     w * h + w.div_ceil(2) * 2 * h.div_ceil(2)
 }
@@ -218,7 +227,7 @@ pub fn nv12_len(w: usize, h: usize) -> usize {
 /// NV12 (a plane of Y, then one of Cb, Cr pairs at half size; packed rows) ->
 /// RGB rows top down. BT.601, video range, as Windows shows the movies (the
 /// files don't say which they are).
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", target_os = "linux", test))]
 pub fn nv12_to_rgb(src: &[u8], (w, h): (u32, u32), out: &mut Vec<u8>) {
     let (w, h) = (w as usize, h as usize);
     out.resize(w * h * 3, 0);
