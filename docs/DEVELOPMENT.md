@@ -1703,10 +1703,23 @@ A, Steam's pad and the map, the same pictures.
 
 **Not checked:** real fingers, and Gaming Mode on the Deck.
 
+## 2026-12-18: the Steam Deck's controls picture names the right trackpad
+
+The F1 / View picture for the Deck has a new row, "Aim (hold L2)", for the right trackpad (the user chose the mock's variant A, aim only).
+
+- **Drawing** (`tools/controls-art`): `d3.py` `pad_lit` draws the right trackpad with the used controls' rim, `deck_picture` has the new row
+  under the drawing and the right stick's row above it, its line going through the top strip like View's. The new glyph, the
+  stick's rings as rounded squares, is `grp.py` `pad_prompt` (kind `pad`).
+- **`controls_art.rs`** is regenerated: only `DECK` changed. The Xbox, PS5, Switch and keyboard pictures, the icons and the other glyphs are
+  byte for byte the same.
+- **The font** `conv.py` needs is kept in `build/kept-controls-font` (gitignored): see `tools/controls-art/README.md`.
+
+**Checked by script** (hidden, muted, copied save, Windows with `RE4_DEVICE=deck`, in a mission): the picture at 960 x 640 and 1280 x 800
+against the mock, the crossfade to the keyboard picture, and the Xbox, PS5 and Switch pictures. **Not checked:** on the Deck itself.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
-- The Deck's trackpad: check Gaming Mode, aim and menu clicks. The Deck's F1 picture doesn't
-  name the trackpad yet (a picture change needs the user's yes).
+- The Deck's trackpad: check Gaming Mode, aim and menu clicks.
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.

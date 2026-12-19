@@ -2,14 +2,18 @@
 
 Generator of the controls pictures, scheme icons and per-device glyphs (Xbox, PS5, Switch 2 Pro,
 keyboard and mouse, Steam Deck) that the runner draws: `tools/re4-run/src/controls_art.rs`. The Steam Deck picture is
-the mock's large layout (`d3.py` `deck_picture`), with the shoulder actions of 2026-12-10 and the right stick's zoom.
+the mock's large layout (`d3.py` `deck_picture`), with the shoulder actions of 2026-12-10, the right stick's zoom and the
+right trackpad's aim (2026-12-18; its glyph is `grp.py` `pad_prompt`).
 
 - `gen3.py <mock dir>` writes the mock the user approved on 2026-12-07 (`build/mock/controls/controls_mock.html`).
 - `conv.py <mock dir> tools/re4-run/src/controls_art.rs` records the same drawings and writes them as Rust shape
   tables (rects, rounded rects, circles, polygons, labels; clipped regions are cut into pieces, strokes into quads).
 
 Both read `<mock dir>/font/font.json`, the game font's measurements cut from screenshots when the mock was made
-(gitignored, like everything made from the game). The drawings are traced from the user's references
+(gitignored, like everything made from the game; never commit it). It is kept in the main checkout, in
+`build/kept-controls-font/controls` and `controls-v2` (both give the same output). The files lie there directly, so copy one
+of them to `<some folder>/font` and pass `<some folder>` as the mock dir. Before changing a drawing, run `conv.py` once: `controls_art.rs`
+must come out unchanged. The drawings are traced from the user's references
 (`~/.claude/ui/controller-refs`); no logos. Change the drawings here and run `conv.py` again; don't edit
 `controls_art.rs` by hand.
 
