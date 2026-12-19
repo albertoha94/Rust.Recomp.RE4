@@ -32,8 +32,8 @@
 //! `pad_click`), from the controller's own button (`PAD_CLICK`). Steam's copy
 //! of it, a left click, is dropped whatever the Valve devices sent before
 //! (`on_right_pad`). With Steam's own pad in the controller's place
-//! (`STEAMS_PAD`) there is no such button and no copy: a left click dropped
-//! there is the only sign of the press, and window.rs passes it on as one.
+//! (window.rs `is_steams`) there is no such button and no copy: a left click
+//! dropped there is the only sign of the press, and window.rs passes it on as one.
 //!
 //! `RE4_KBM_TRACE=1` prints every key, click and controller press with the
 //! device it came from (diagnosis on a Deck).
@@ -50,7 +50,8 @@ const WINDOW: f64 = 0.25;
 /// USB vendor id of Valve's controllers (Steam Deck, Steam Controller,
 /// Steam's virtual devices).
 pub const VALVE: u16 = 0x28de;
-/// USB product id of the pad Steam puts in a controller's place (Gaming Mode).
+/// USB product id of the pad Steam puts in a controller's place (Gaming Mode),
+/// where SDL doesn't give it the real controller's (window.rs `is_steams`).
 pub const STEAMS_PAD: u16 = 0x11ff;
 
 /// SDL's button for the press of a Steam Deck's right trackpad (the left one's

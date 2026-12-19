@@ -75,7 +75,9 @@
 //! button or a touchscreen finger down from F1 to F2 at a landscape point
 //! (`x,y>x2,y2` drags it there) / `Away` the window without the focus from F1 to F2 /
 //! `Trackpad:x,y>x2,y2` a finger on the right trackpad of RE4_PLUG_DECK's controller,
-//! 0 to 1 from the top left, `TrackpadPress` it is pressed / `SteamMouse:dx,dy` as `MouseMove`, but through
+//! 0 to 1 from the top left (`LeftTrackpad:` on the left one), or on the right one behind RE4_PLUG_STEAM's pad,
+//! whose stick follows it; `RightStick:x,y` that controller's real stick (-1 to 1, down), `SteamMenu` Steam's
+//! menu open over the game / `TrackpadPress` it is pressed / `SteamMouse:dx,dy` as `MouseMove`, but through
 //! SDL / `SteamPoint:x,y>x2,y2` Steam's mouse at a landscape point, `SteamClick` its left button) are
 //! replayed by presented frame.
 
@@ -157,6 +159,10 @@ struct State {
     /// The same for a finger on the Deck's right trackpad, in parts of it
     /// (trackpad.rs).
     swipe: (f32, f32),
+    /// The Deck's left trackpad was tapped: that flick of the D-pad, once.
+    pad_tap: Option<Button>,
+    /// When the right stick last turned the aim (`STICK_TURN`).
+    stick_turned: f64,
     /// The aim was let go: lower the gun as soon as the game takes it.
     lower: bool,
     /// Keys / buttons held when the mode (gameplay, menu) changed: ignored
@@ -403,6 +409,9 @@ const KNIFE_HOLD: f64 = 0.3;
 /// Scope zoom with the right stick: a push past ZOOM_TILT steps once, held
 /// it steps again every ZOOM_REPEAT s.
 const ZOOM_TILT: f32 = 0.6;
+/// Gaming Mode, when the trackpad's finger can't be read: the right stick Steam
+/// makes of it turns the aim at most this fast (degrees a second, at Normal).
+const STICK_TURN: f32 = 120.0;
 const ZOOM_REPEAT: f64 = 0.35;
 
 /// Mouse wheel: each notch flicks the list this many rows' worth (it then
@@ -506,8 +515,11 @@ enum Scripted {
     Axis(Axis, i16),
     RightMouse(bool),
     MouseMove(f32, f32),
-    /// A finger on the virtual Deck's right trackpad (None: lifted).
-    Trackpad(Option<(f32, f32)>),
+    /// A finger on a trackpad of the virtual Deck (None: lifted).
+    Trackpad(i32, Option<(f32, f32)>),
+    /// Behind Steam's pad: the real right stick; Steam's menu opens, closes.
+    RightStick(f32, f32),
+    SteamMenu(bool),
     TrackpadPress(bool),
     /// The mouse Steam makes of it: by so much, to a landscape point, its button.
     SteamMouse(f32, f32),
@@ -581,16 +593,24 @@ pub fn parse_keys(args: &[String]) {
                 })),
                 _ => println!("--key: bad point {d:?}"),
             }
-        } else if let Some(d) = name.strip_prefix("Trackpad:") {
+        } else if name == "SteamMenu" {
+            v.push((f1, Scripted::SteamMenu(true)));
+            v.push((f2, Scripted::SteamMenu(false)));
+        } else if let Some(d) = name.strip_prefix("RightStick:") {
+            match d.split_once(',').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) {
+                Some((Ok(x), Ok(y))) => v.extend([(f1, Scripted::RightStick(x, y)), (f2, Scripted::RightStick(0.0, 0.0))]),
+                _ => println!("--key: bad stick {d:?}"),
+            }
+        } else if let Some((pad, d)) = name.strip_prefix("Trackpad:").map(|d| (trackpad::RIGHT, d)).or_else(|| name.strip_prefix("LeftTrackpad:").map(|d| (trackpad::LEFT, d))) {
             let point = |p: &str| p.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)));
             let (from, to) = d.split_once('>').unwrap_or((d, d));
             match (point(from), point(to)) {
                 (Some(a), Some(b)) => {
                     v.extend((f1..f2).map(|f| {
                         let t = (f - f1) as f32 / (f2 - f1 - 1).max(1) as f32;
-                        (f, Scripted::Trackpad(Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))))
+                        (f, Scripted::Trackpad(pad, Some((a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))))
                     }));
-                    v.push((f2, Scripted::Trackpad(None)));
+                    v.push((f2, Scripted::Trackpad(pad, None)));
                 }
                 _ => println!("--key: bad trackpad move {d:?}"),
             }
@@ -817,7 +837,7 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     // The Deck's right trackpad the same, while L2 is held or the knife is out.
     let (dx, dy) = std::mem::take(&mut s.mouse_delta);
     let swipe = std::mem::take(&mut s.swipe);
-    let mouse = mouse_aiming(s) || trigger_aim(s) && trackpad::by_mouse();
+    let mouse = mouse_aiming(s) || trigger_aim(s) && trackpad::steams_pad();
     let finger = trigger_aim(s) || s.knife_up;
     if !active || !(mouse || finger) {
         aim::clear();
@@ -827,7 +847,18 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     if active && finger {
         aim::swipe(swipe);
+        // Gaming Mode without the finger: the stick Steam makes of it turns
+        // the aim, the further off the centre the faster. Not in the scope: the
+        // stick zooms it, and which of the two it is can't be told.
+        if trackpad::stick_aims() && !player::scoped() {
+            let (x, y) = dead_zone(s.rstick);
+            let k = (x.hypot(y) - DEAD_ZONE).max(0.0) / (1.0 - DEAD_ZONE) * STICK_TURN * (now - s.stick_turned).clamp(0.0, 0.1) as f32;
+            if k > 0.0 {
+                aim::turn((x * k, y * k));
+            }
+        }
     }
+    s.stick_turned = now;
     // In gameplay the mouse is always captured (hidden, kept in the
     // window), but only while the window has the focus; it aims only while
     // aiming.
@@ -939,9 +970,14 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         ("flick_l", Button::DPadLeft, K::A, player::FLICK_LEFT),
         ("flick_r", Button::DPadRight, K::D, player::FLICK_RIGHT),
     ];
+    // (Or a tap on the Deck's left trackpad, trackpad.rs `Tap`.)
+    let tap = s.pad_tap.take();
+    if tap.is_some() && active {
+        notice::used(Scheme::Controller, now);
+    }
     for (name, pad, key, bit) in flicks {
         let d = down(s, &[], &[pad]) || (shift(s) && down(s, &[key], &[]));
-        if pressed(s, name, d) {
+        if pressed(s, name, d) || tap == Some(pad) {
             bits |= bit;
         }
     }
@@ -1002,7 +1038,8 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     // Looking through a scope: the right stick up / down zooms in / out
     // (the mouse wheel too, `pump`).
-    let zoom = if active && player::scoped() {
+    // (Not a stick the trackpad's finger moves: that aims.)
+    let zoom = if active && player::scoped() && !trackpad::on_stick() {
         (s.rstick.1 < -ZOOM_TILT) as i32 - (s.rstick.1 > ZOOM_TILT) as i32
     } else {
         0
@@ -2271,8 +2308,16 @@ pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
                 crate::window::fake::trackpad_press(down);
                 continue;
             }
-            Scripted::Trackpad(at) => {
-                crate::window::fake::trackpad(at);
+            Scripted::Trackpad(pad, at) => {
+                crate::window::fake::trackpad(pad, at);
+                continue;
+            }
+            Scripted::RightStick(x, y) => {
+                crate::window::fake::right_stick(x, y);
+                continue;
+            }
+            Scripted::SteamMenu(open) => {
+                crate::window::fake::steam_menu(open);
                 continue;
             }
             Scripted::Away(away) => {
@@ -2417,7 +2462,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 notice::used(Scheme::Controller, now);
                 // With Steam's pad in the Deck's place, the trackpad's press
                 // is the right stick's (Steam's gamepad layouts).
-                if b == Button::RightStick && trackpad::by_mouse() {
+                if b == Button::RightStick && trackpad::steams_pad() {
                     pad_click(h, c, s, ClickBy::Trackpad, frame);
                 }
             }
@@ -2465,6 +2510,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 s.swipe.0 += x;
                 s.swipe.1 += y;
             }
+            Input::PadTap(b) => s.pad_tap = Some(b),
             Input::Wheel(w) => {
                 notice::used(Scheme::Keyboard, now);
                 s.wheel.n = (s.wheel.n + w.n).clamp(-6, 6);
@@ -2473,7 +2519,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Mouse(p, x, y) => {
                 // (The Deck's trackpad, when Steam has the controller: the
                 // prompts stay the controller's.)
-                if !(trackpad::by_mouse() && s.scheme == Scheme::Controller) {
+                if !(trackpad::steams_pad() && s.scheme == Scheme::Controller) {
                     notice::used(Scheme::Keyboard, now);
                 }
                 if p == 0 {

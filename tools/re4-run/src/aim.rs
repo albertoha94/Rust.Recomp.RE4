@@ -175,6 +175,12 @@ pub fn swipe((x, y): (f32, f32)) {
     add(x * COUNTS_PER_SWIPE, y * COUNTS_PER_SWIPE);
 }
 
+/// The right stick turns the aim by this many degrees (right, down) at Normal:
+/// the trackpad, when only the stick Steam makes of it is there.
+pub fn turn((x, y): (f32, f32)) {
+    add(x / DEGREES_PER_COUNT, y / DEGREES_PER_COUNT);
+}
+
 /// The mouse doesn't aim (any more): counts not used yet are forgotten.
 pub fn clear() {
     *COUNTS.lock().unwrap() = (0.0, 0.0);

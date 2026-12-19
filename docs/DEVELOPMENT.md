@@ -1824,10 +1824,54 @@ into the game, and the AppImage needs nothing new to start.
 - **AppImage:** from a finished setup and from a fresh one (27 minutes on the Deck); without `ffmpeg` in `PATH` the game goes on.
 - **Trackpad press in a hidden run:** `RE4_PLUG_DECK=1`, `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`, and no `--controller=9`.
 
+## 2026-12-19: the Deck's trackpads in Gaming Mode
+
+The user's playtest of 1.3.0 in Gaming Mode: the right trackpad didn't aim, and a tap on the left one dodges ("neat").
+
+- **Cause.** Steam's default layout ("Gamepad") makes the right trackpad the **right stick**: no mouse moves arrive, and the port only
+  aimed by those. And SDL gives Steam's pad the ids of the real controller (28de:1205, from `SteamVirtualGamepadInfo`), so the check
+  for 28de:11ff never matched. `RE4_PLUG_STEAM` used 11ff, which hid it.
+- **Steam's pad** (window.rs `is_steams`): Valve's, no trackpads, and Steam's handle (`SDL_GetGamepadSteamHandle`) or product 11ff.
+- **The finger** (`steam_finger.rs`): read from the controller's own reports, `/dev/hidrawN`, read only. Steam has it open too and both get
+  every report. The moves take the same way as in Desktop Mode (`aim::swipe`, 60 degrees a pad). A stick gives the finger's place, not
+  its way, so aiming by Steam's stick can only be a speed: that is left for when the reports can't be read (not in the scope).
+- **Nothing twice.** Steam's right stick doesn't zoom the scope while the finger moves it (the reports have the real stick apart).
+  If Steam's layout makes a mouse of the trackpad, the mouse aims and the finger doesn't; the first moves wait 0.1 s to tell.
+  Menus are as before: Steam's stick moves the pointer, R3 clicks.
+- **Steam's menus.** The finger is ignored from the Steam or "..." button until Steam's pad does something again, and when Steam's
+  stick doesn't follow the finger.
+- **Left trackpad, Desktop Mode** (`trackpad.rs` `Tap`): down and up within 0.25 s, less than 0.12 of the pad moved, off the centre, clear
+  of the corners, no thumb on the left stick: one press of the D-pad that way, in gameplay only. In Gaming Mode SDL reports no
+  trackpads and Steam's D-pad does it, so never both.
+- **Controls picture** (mock variant A, the user): "Aiming - Dodge" at the left trackpad. Only `DECK` in `controls_art.rs` changed.
+- **Tests:** `RE4_PLUG_STEAM=N` is now as in Gaming Mode (1205, no trackpads); `Trackpad:` moves a finger behind it (a 64-byte report and Steam's
+  stick; `RE4_PLUG_LAYOUT=mouse`: no stick). New: `RightStick:x,y`, `SteamMenu`, `LeftTrackpad:`. `RE4_DECK_HID=0` / `=1`: never read the
+  reports / also in a hidden run. To get Steam's real pad in a hidden run over ssh, set what Steam sets:
+  `SteamVirtualGamepadInfo=~/.local/share/Steam/config/virtualgamepadinfo.txt SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1`, and
+  `SDL_JOYSTICK_HIDAPI=0` (else SDL opens the real controller and writes to it).
+
+**Checked by script** (hidden, muted, copied save, Beginner):
+
+- Behind Steam's pad, half the pad turns 30.00 degrees with gun and knife, a fifth of it up 12.00, the same in the AppImage on the Deck.
+  Not aiming: nothing. Steam's menu open: 0.00, and after it a swipe near the centre turns again. Mouse layout: only the mouse's 8.00.
+- Scope: 12.00 degrees at the first zoom step, 6.40 at the second, with the finger at the top edge and no zoom from it; the real stick zooms.
+- Reports not readable: full tilt for a second turns 114 degrees, a finger near the centre nothing.
+- Desktop Mode: taps left, right, up give the D-pad's bits and the same aim and camera as the D-pad in 1.3.0; a resting thumb, a slide and
+  a tap in the centre nothing.
+- As an Xbox controller and with the mouse, against 1.3.0: aim, camera and scope equal in all 575 steps, the same presses, the right stick zooms.
+- On the Deck in Gaming Mode, over ssh: Steam's real pad is recognised and the controller's reports open (hidraw4), with Steam running.
+- The picture at 960 x 640 and 1280 x 800 as the mock; the Xbox and keyboard pictures as before.
+
+**By hand (the user, in Gaming Mode, started from Steam):** all OK: gun, knife and scope by the right trackpad, the real stick's zoom, Steam's menu, the left trackpad's dodge,
+pointer and click in menus, the controls picture. The log: 1256 finger moves, Steam's button seen twice and the aim back after it.
+
+In Desktop Mode (the user, the same day): the left trackpad's taps, a resting and a sliding thumb, and the right trackpad's aim: all OK.
+
+**Not checked:** the "Gamepad with Mouse Trackpad" layout on the Deck, after the Deck slept.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
-- The Deck's trackpad: check Gaming Mode, aim and menu clicks.
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.
-- Movies on Linux: other systems than the Steam Deck, other FFmpeg versions and Gaming Mode: not tried.
+- Movies on Linux: other systems than the Steam Deck and other FFmpeg versions: not tried. Gaming Mode: OK (the user, 2026-12-19).

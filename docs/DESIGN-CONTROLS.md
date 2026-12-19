@@ -105,7 +105,7 @@ whichever side it sits (Nintendo's A is the right-hand button).
   approved the art 2026-12-13.
 - **The picture names the right trackpad (2026-12-18, user, mock variant A):** "Aim (hold L2)" under the drawing, with a square "R"
   glyph and the trackpad lit like the other used controls. "Scope - Zoom in / out" moved above the drawing, beside "Controls". Only
-  the aim is named: the trackpad's pointer and click in menus are not on the picture. The left trackpad stays dim.
+  the aim is named: the trackpad's pointer and click in menus are not on the picture.
 - **Labels:** the shoulders and triggers read **L1 / R1 / L2 / R2** on the Deck (knife L1, Ashley R1, aim / fire
   L2 / R2, menu pages L1 / R1); the face buttons keep the Xbox labels.
 - **Desktop Mode:** Steam's desktop layout sends fake keys / mouse alongside the pad. Those are ignored while the
@@ -114,7 +114,11 @@ whichever side it sits (Nintendo's A is the right-hand button).
   prompts and draws no pointer. In gameplay taps do nothing.
 - **Right trackpad (2026-12-16, user):** while L2 is held or the knife is out it turns the aim (gun, knife, scope) as far
   as the finger moves, like the mouse: no speed, no rolling on, and touching down or lifting moves nothing. The sticks
-  work as before and the prompts don't change. The left trackpad does nothing. Details: `HANDOFF-THIRD-PERSON-SHOOTER.md` 4.
+  work as before and the prompts don't change. Details: `HANDOFF-THIRD-PERSON-SHOOTER.md` 4. The same in Gaming Mode with Steam's
+  default layout, nothing to set up (2026-12-19).
+- **Left trackpad (2026-12-19, user):** a tap is a press of the D-pad that way, in gameplay: dodge left / right and step forward / back
+  while aiming, turn around. In Gaming Mode Steam's default layout does it (a touch is enough); in Desktop Mode the port does, on a short tap
+  off the centre. A resting or sliding thumb, a tap in a corner or with the thumb on the left stick is none. Nothing in menus.
 - **Right trackpad in menus (2026-12-18, user):** it moves the pointer, and pressing it is a click, held as long as it is pressed:
   buttons, sliders (knob and track), the map, lists, the achievements' scroll bar. One press is one click, and the prompts don't
   change. With the pointer on a slider, holding A holds the knob too (trackpad or right stick); after the D-pad or left stick moved the box, or
