@@ -1646,10 +1646,30 @@ rules (`DESIGN-CONTROLS.md`, "Options pages").
 port doesn't have. Nothing else in the game goes to task 3. `lyt.rs` `title_options` hides the button, switches it off and puts
 Language, with its touch areas, in its place before each draw (Draw return address 0x55b28; the page's animation moves them back).
 
+**Two more fixes** (for 1.2.1)
+
+- **Map zoom:** `map.rs` tested the slider's +0xb0 with "not 0" too, so leftover memory could block zooming by keys, wheel and
+  controller. Both pages now use `touch::held_by` (a finger that is down).
+- **"Version" in the "?" window** (main menu's and pause menu's Options) showed three boxes and a 0. `GetVersionStr` (0x5d810) asks for
+  the app's `CFBundleVersion` with `cStringUsingEncoding:` as UTF-16 (0x94000100), and the port gave UTF-8: "1.04.10" read two bytes
+  at a time. `objc.rs` `c_string` now gives the encoding asked for. The only other function that asks for UTF-16 text this way,
+  `NSStringToUTF16` (0x642e4), gets it right too. The font and textures were fine.
+
+- **Trackpad swipes** (found by the Mac test): `window.rs` made a whole notch of every wheel event, however small. SDL sends a tenth
+  of a notch for each point of a Mac trackpad's swipe, many times a second and on after the fingers leave; a mouse always sends whole
+  ones. `wheel.rs` adds the parts up and sends whole notches; a part is dropped after 0.3 s or when the direction changes. Arrows take
+  one step for each notch of a mouse, one for a whole swipe. Scripted `Wheel:n` goes through SDL's queue now and takes parts (`0.3`).
+
+Checked: the window in English, Spanish and French, and in a mission; Options in the same languages; the map's zoom by keys, wheel,
+triggers and knob.
+
 **Checked** (Windows, hidden runs on copies of a save): every page with the keyboard and a Steam Deck controller, the bar with PS5,
 Switch and Xbox labels, steps, hold, ends, wheel, track press, drag, release outside, right click, touch, 60 fps, the pause menu in a
 mission, and the saved bytes; Options without "Get more" (keys, mouse, touch, Deck labels).
-Difficulty screen, map, achievements and weapons list still work. Not tried on the Mac or the Deck.
+Difficulty screen, map, achievements and weapons list still work.
+
+**Tested on all three systems** (Windows, Mac, Steam Deck; 2026-12-18, pictures in `out/full-test/2026-12-18`): the options pages and the
+fixes pass; the swipe was the one fault found. Not tested: the Deck's right trackpad as a pointer on these pages.
 
 ### Next
 

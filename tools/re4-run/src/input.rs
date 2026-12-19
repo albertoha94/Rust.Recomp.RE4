@@ -68,7 +68,7 @@
 //! Scripted taps (`--tap`, `--hold`, touch.rs) and scripted keys
 //! (`--key=F1-F2:NAME`, SDL key names, or `Pad:a` / `Axis:lefty=-1` /
 //! `Axis:lefttrigger=1`, or `MouseRight` held / `MouseMove:dx,dy` every
-//! frame / `Wheel:n` notches at F1 / `Click:x,y` and `Touch:x,y` the left
+//! frame / `Wheel:n` notches at F1 (0.3: a part of one, as a trackpad's) / `Click:x,y` and `Touch:x,y` the left
 //! button or a touchscreen finger down from F1 to F2 at a landscape point
 //! (`x,y>x2,y2` drags it there) / `Away` the window without the focus from F1 to F2 /
 //! `Trackpad:x,y>x2,y2` a finger on the right trackpad of RE4_PLUG_DECK's controller,
@@ -88,6 +88,7 @@ use crate::player;
 use crate::quit;
 use crate::touch;
 use crate::trackpad;
+use crate::wheel::Notches;
 use crate::window::Input;
 use crate::{Cpu, Host};
 use crate::window::{Axis, Button};
@@ -187,7 +188,7 @@ struct State {
     menu_t: f64,
     /// Mouse wheel notches not yet played (positive: away from the user,
     /// the list scrolls up).
-    wheel: i32,
+    wheel: Notches,
     /// A left press that landed on the hidden back button: it and its moves
     /// and release are dropped.
     mouse_blocked: bool,
@@ -493,7 +494,7 @@ enum Scripted {
     Trackpad(Option<(f32, f32)>),
     /// The mouse Steam makes of it.
     SteamMouse(f32, f32),
-    Wheel(i32),
+    Wheel(f32),
     /// The left mouse button (false) or a touchscreen finger (true), phase 0
     /// down / 1 move / 3 up, at a landscape point.
     Press(bool, u32, f32, f32),
@@ -532,7 +533,7 @@ pub fn parse_keys(args: &[String]) {
         if name == "MouseRight" {
             v.push((f1, Scripted::RightMouse(true)));
             v.push((f2, Scripted::RightMouse(false)));
-        } else if let Some(n) = name.strip_prefix("Wheel:").and_then(|n| n.parse::<i32>().ok()) {
+        } else if let Some(n) = name.strip_prefix("Wheel:").and_then(|n| n.parse::<f32>().ok()) {
             v.push((f1, Scripted::Wheel(n)));
         } else if let Some(d) = name.strip_prefix("MouseMove:") {
             // Moves the mouse by dx, dy window units on every frame.
@@ -1252,7 +1253,7 @@ fn open_over(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, which: Over) 
     s.stale_keys = s.keys.clone();
     s.stale_pad = s.pad.clone();
     (s.press, s.released, s.hover) = (None, None, None);
-    s.wheel = 0;
+    s.wheel = Notches::default();
     s.taps.clear();
     s.mouse_blocked = true;
     touch::cancel_all(h, c);
@@ -1334,7 +1335,7 @@ fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
     let prev = down(s, &[K::Q, K::PageUp], &[Button::LeftShoulder]);
     let next = down(s, &[K::E, K::PageDown], &[Button::RightShoulder]);
     let page = pressed(s, "over_next", next) as i32 - pressed(s, "over_prev", prev) as i32;
-    let wheel = std::mem::take(&mut s.wheel);
+    let wheel = std::mem::take(&mut s.wheel).n;
     let released = s.released.take();
     match which {
         Over::Quit => {
@@ -1502,7 +1503,7 @@ fn page_input(s: &mut State, frame: u64, page: &options::Page, list: &[&lyt::Btn
         }
     }
     // The wheel: the slider under the mouse, else the row with the box.
-    let notches = std::mem::take(&mut s.wheel);
+    let Notches { n: notches, steps } = std::mem::take(&mut s.wheel);
     if notches != 0 && held.is_none() {
         let under = s.mouse_at.and_then(|p| page.row_at(p)).filter(|c| matches!(c.is, Is::Slider { .. }));
         if let Some(control) = under.or_else(|| page.control(s.focus_name.as_deref()?)) {
@@ -1512,7 +1513,7 @@ fn page_input(s: &mut State, frame: u64, page: &options::Page, list: &[&lyt::Btn
                     row(&control.name).into_iter().for_each(|b| select_row(s, b));
                     options::step(&control.name, notches, true);
                 }
-                Is::Arrows(arrows) => (0..notches.abs()).for_each(|_| press_in_turn(s, frame, &arrows[(notches > 0) as usize])),
+                Is::Arrows(arrows) => (0..steps.abs()).for_each(|_| press_in_turn(s, frame, &arrows[(steps > 0) as usize])),
                 Is::Switch => {}
             }
         }
@@ -1687,17 +1688,17 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     }
     // The mouse wheel: the list under the mouse (else the focused one, else
     // the screen's list) flicks (a quick drag the list glides on from).
-    if s.wheel != 0 {
+    if s.wheel.n != 0 {
         let rows: Vec<&lyt::Btn> = list.iter().filter(|b| b.kind == lyt::Kind::Item).copied().collect();
         let under = s.mouse_at.and_then(|p| rows.iter().find(|b| inside(b.rect, p)).copied());
         let focused = s.focus.and_then(|f| resolve(&list, f)).filter(|b| b.kind == lyt::Kind::Item);
         match under.or(focused).or(rows.first().copied()) {
-            None => s.wheel = 0,
+            None => s.wheel = Notches::default(),
             Some(b) if s.taps.is_empty() => {
-                let dir = if s.wheel > 0 { -1.0 } else { 1.0 };
+                let dir = if s.wheel.n > 0 { -1.0 } else { 1.0 };
                 // All the notches turned since the last flick: a longer, faster flick.
-                let notches = s.wheel.abs() as f32;
-                s.wheel = 0;
+                let notches = s.wheel.n.abs() as f32;
+                s.wheel = Notches::default();
                 let tall = rows.iter().filter(|r| r.root == b.root).max_by(|a, c| a.rect[3].total_cmp(&c.rect[3])).copied().unwrap_or(b).clone();
                 log_input(|| format!("menu: wheel scroll {} ({}), frame {frame}", if dir < 0.0 { "up" } else { "down" }, tall.root));
                 queue_flick(s, frame, &tall, dir, WHEEL_ROWS * notches);
@@ -1868,7 +1869,7 @@ fn turn_map(h: &mut Host, c: &mut Cpu, s: &mut State, on: bool) {
     s.stale_keys = s.keys.clone();
     s.stale_pad = s.pad.clone();
     (s.press, s.released) = (None, None);
-    s.wheel = 0;
+    s.wheel = Notches::default();
     s.focus = None;
 }
 
@@ -1907,7 +1908,7 @@ fn map_input(s: &mut State, frame: u64, btns: &[lyt::Btn], now: f64) {
     s.map.rt_stale &= s.rt > MAP_TRIGGER;
     let trigger = |v: f32, stale: bool| if stale { 0.0 } else { ((v - MAP_TRIGGER) / (1.0 - MAP_TRIGGER)).max(0.0) };
     let mut zoom = trigger(s.rt, s.map.rt_stale) - trigger(s.lt, s.map.lt_stale) + zoom_keys(s);
-    let mut notches = std::mem::take(&mut s.wheel);
+    let mut notches = std::mem::take(&mut s.wheel).n;
     // A clicks where the controller's pointer is, once the right stick has
     // shown it: "?", "+" and "-", or it drags the map or the knob.
     let a = down(s, &[], &[Button::A]);
@@ -2153,9 +2154,12 @@ pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
             Scripted::Axis(a, v) => Input::Axis(a, v),
             Scripted::RightMouse(d) => Input::RightMouse(d),
             Scripted::MouseMove(x, y) => Input::MouseDelta(x, y),
-            Scripted::Wheel(n) => Input::Wheel(n),
             // These go through SDL's queue: the window reads them at the
             // next pass, as real ones.
+            Scripted::Wheel(y) => {
+                crate::window::fake::wheel(y);
+                continue;
+            }
             Scripted::Press(touch, phase, x, y) => {
                 let (px, py, w, h) = window.picture();
                 crate::window::fake::press(touch, phase, px + x / 480.0 * w, py + y / 320.0 * h);
@@ -2343,9 +2347,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 s.swipe.0 += x;
                 s.swipe.1 += y;
             }
-            Input::Wheel(n) => {
+            Input::Wheel(w) => {
                 notice::used(Scheme::Keyboard, now);
-                s.wheel = (s.wheel + n).clamp(-6, 6);
+                s.wheel.n = (s.wheel.n + w.n).clamp(-6, 6);
+                s.wheel.steps = (s.wheel.steps + w.steps).clamp(-6, 6);
             }
             Input::Mouse(p, x, y) => {
                 notice::used(Scheme::Keyboard, now);
@@ -2411,7 +2416,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     s.any_press = false;
                     (s.press, s.released) = (None, None);
                     let_go_pad(s);
-                    s.wheel = 0;
+                    s.wheel = Notches::default();
                     // A touch down now (a mouse button, a queued menu tap)
                     // would never be lifted: the game would ignore every
                     // other touch, so no button could be pressed any more.
@@ -2484,11 +2489,11 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         s.any_press = false;
         // The wheel steps a scope's zoom: away from the user in, towards
         // the user out (player.rs `zoom`).
-        if s.wheel != 0 && player::scoped() {
-            player::zoom(s.wheel);
-            log_input(|| format!("gameplay: wheel zoom {}, frame {frame}", if s.wheel > 0 { "in" } else { "out" }));
+        if s.wheel.n != 0 && player::scoped() {
+            player::zoom(s.wheel.n);
+            log_input(|| format!("gameplay: wheel zoom {}, frame {frame}", if s.wheel.n > 0 { "in" } else { "out" }));
         }
-        s.wheel = 0;
+        s.wheel = Notches::default();
         if !s.taps.is_empty() {
             play_taps(h, c, s, frame);
         }

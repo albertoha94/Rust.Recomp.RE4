@@ -163,7 +163,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, this: u32) {
     // The zoom's next sound counts from where the page came with it, or where
     // the knob was dragged to.
     let slider = h.rd32(this + SLIDER);
-    if slider != 0 && (doing != IN_USE || h.rd32(slider + SLIDER_TOUCH) != 0) {
+    if slider != 0 && (doing != IN_USE || held(h, slider)) {
         TICKED.store(h.rd32(slider + SLIDER_VALUE), Ordering::Relaxed);
     }
     if doing != IN_USE {
@@ -183,6 +183,11 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, this: u32) {
     }
 }
 
+/// A finger or the mouse holds the slider's knob.
+fn held(h: &Host, slider: u32) -> bool {
+    crate::touch::held_by(h, h.rd32(slider + SLIDER_TOUCH))
+}
+
 /// `pressed`: the zoom held began at this step.
 fn step(h: &Host, c: &mut Cpu, frame: u64, this: u32, a: Ask, pressed: bool) {
     let (main, slider) = (h.rd32(this + MAIN), h.rd32(this + SLIDER));
@@ -193,7 +198,7 @@ fn step(h: &Host, c: &mut Cpu, frame: u64, this: u32, a: Ask, pressed: bool) {
     let (min, max) = (h.rd32(slider + SLIDER_MIN) as i32, h.rd32(slider + SLIDER_MAX) as i32);
     let zoom = a.zoom * STEP_TIME / ZOOM_TIME + a.notch;
     // (Not while a finger or the mouse holds the knob.)
-    if zoom != 0.0 && max > min && h.rd32(slider + SLIDER_TOUCH) == 0 {
+    if zoom != 0.0 && max > min && !held(h, slider) {
         let was = h.rd32(slider + SLIDER_VALUE) as i32;
         let to = zoomed(was, min, max, zoom);
         crate::guest_call(c, SET_SLIDER, &[slider, to as u32]);

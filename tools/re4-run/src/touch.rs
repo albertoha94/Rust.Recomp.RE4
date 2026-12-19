@@ -143,6 +143,17 @@ pub fn is_down(h: &Host, id: usize) -> bool {
     h.touch.fingers.get(id).is_some_and(|f| f.down)
 }
 
+/// A finger that is down is touch object `by`: what a slider's "held by" field
+/// must be tested with. (The game never sets that field before the first touch:
+/// until then it is whatever was in memory.)
+pub fn held_by(h: &Host, by: u32) -> bool {
+    down_as(&h.touch.fingers, by)
+}
+
+fn down_as(fingers: &[Finger], by: u32) -> bool {
+    fingers.iter().any(|f| f.down && f.obj == by)
+}
+
 /// One finger event at a portrait screen point: phase 0 down, 1 move, 3 up.
 /// A down on a finger already down, a move or up on a finger that isn't, and
 /// a move to the same point are ignored.
@@ -454,5 +465,21 @@ pub fn lift_all(h: &mut Host, c: &mut Cpu) {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_only_by_a_finger_that_is_down() {
+        let finger = |obj, down| Finger { obj, down, ..Finger::default() };
+        let fingers = [finger(0x100, false), finger(0x200, true)];
+        assert!(down_as(&fingers, 0x200));
+        assert!(!down_as(&fingers, 0x100));
+        // Left over in memory, or let go.
+        assert!(!down_as(&fingers, 0x1c23c0));
+        assert!(!down_as(&fingers, 0));
     }
 }

@@ -366,11 +366,9 @@ fn placed(x: f32, bar: [f32; 4], knob_w: f32, min: i32, max: i32) -> i32 {
     min + (part.clamp(0.0, 1.0) * (max - min) as f32).round() as i32
 }
 
-/// A finger or the mouse holds the knob of slider `o`. (The game never clears
-/// the field before the first touch: until then it is whatever was in memory.)
+/// A finger or the mouse holds the knob of slider `o`.
 fn held(h: &Host, o: u32) -> bool {
-    let by = h.rd32(o + TOUCH);
-    h.touch.fingers.iter().any(|f| f.down && f.obj == by)
+    crate::touch::held_by(h, h.rd32(o + TOUCH))
 }
 
 /// The start of a step of the Sound or the Other settings page (`task`).

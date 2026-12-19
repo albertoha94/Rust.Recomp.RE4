@@ -61,6 +61,7 @@ mod touch;
 mod trackpad;
 mod uikit;
 mod watchdog;
+mod wheel;
 mod window;
 
 use re4_analyze::{image, macho};

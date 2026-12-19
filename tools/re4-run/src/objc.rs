@@ -183,7 +183,8 @@ pub struct Runtime {
     initialized: HashSet<u32>,
     missing: HashMap<String, Missing>,
     pub objs: HashMap<u32, Obj>,
-    utf8: HashMap<u32, u32>,
+    /// The characters given for a string (by object and whether as UTF-16).
+    chars: HashMap<(u32, bool), u32>,
     const_string_class: u32,
     nib: Option<Nib>,
     pub app: u32,
@@ -215,7 +216,7 @@ impl Runtime {
             initialized: HashSet::new(),
             missing: HashMap::new(),
             objs: HashMap::new(),
-            utf8: HashMap::new(),
+            chars: HashMap::new(),
             const_string_class: 0,
             nib: None,
             app: 0,
@@ -1281,17 +1282,10 @@ fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
             h.objc.objs.insert(m.this, Obj::Str(s));
             m.this
         },
-        ("NSString", false, "UTF8String" | "cString" | "cStringUsingEncoding:") => |h, _, m| {
-            if let Some(&p) = h.objc.utf8.get(&m.this) {
-                return p;
-            }
-            let s = string_of(h, m.this).unwrap_or_default();
-            let p = crate::os::alloc_zeroed(h, s.len() as u32 + 1);
-            for (k, b) in s.bytes().enumerate() {
-                h.wr8(p + k as u32, b);
-            }
-            h.objc.utf8.insert(m.this, p);
-            p
+        ("NSString", false, "UTF8String" | "cString") => |h, _, m| c_string(h, m.this, UTF8),
+        ("NSString", false, "cStringUsingEncoding:") => |h, c, m| {
+            let encoding = m.arg(h, c, 0);
+            c_string(h, m.this, encoding)
         },
         ("NSString", false, "length") => {
             |h, _, m| string_of(h, m.this).map_or(0, |s| s.encode_utf16().count() as u32)
@@ -1455,5 +1449,49 @@ pub fn report(h: &Host) {
     println!("Methods with no native version yet: {} (first-use order):", m.len());
     for (k, v) in m {
         println!("  {:>3} {:>8} calls  first from {:#x}  {k}  (receiver {})", v.order, v.calls, v.first_lr, v.receiver);
+    }
+}
+
+/// `NSUTF8StringEncoding`, and the two that are UTF-16 on the iPhone (the
+/// game's wide characters): `NSUnicodeStringEncoding`,
+/// `NSUTF16LittleEndianStringEncoding`.
+const UTF8: u32 = 4;
+const UTF16: [u32; 2] = [10, 0x9400_0100];
+
+/// A string's characters, with the 0 at their end. Any encoding but UTF-16 is
+/// given as UTF-8.
+fn encoded(s: &str, encoding: u32) -> Vec<u8> {
+    if UTF16.contains(&encoding) {
+        s.encode_utf16().chain([0]).flat_map(u16::to_le_bytes).collect()
+    } else {
+        s.bytes().chain([0]).collect()
+    }
+}
+
+/// String `o`'s characters in the game's memory, made once for each object.
+fn c_string(h: &mut Host, o: u32, encoding: u32) -> u32 {
+    let key = (o, UTF16.contains(&encoding));
+    if let Some(&p) = h.objc.chars.get(&key) {
+        return p;
+    }
+    let b = encoded(&string_of(h, o).unwrap_or_default(), encoding);
+    let p = crate::os::alloc_zeroed(h, b.len() as u32);
+    for (k, b) in b.into_iter().enumerate() {
+        h.wr8(p + k as u32, b);
+    }
+    h.objc.chars.insert(key, p);
+    p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_version_in_wide_characters() {
+        // What the game asks for (`GetVersionStr`): it read UTF-8 as three
+        // characters no font has, and the last 0.
+        assert_eq!(encoded("1.04", 0x9400_0100), [b'1', 0, b'.', 0, b'0', 0, b'4', 0, 0, 0]);
+        assert_eq!(encoded("1.04", UTF8), *b"1.04\0");
     }
 }

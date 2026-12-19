@@ -1,6 +1,8 @@
 //! The game's window (SDL3), with the small API the GLES layer expects
 //! (the same shape as touchHLE's window, see gles/gles1_on_gl2.rs).
 
+use crate::wheel::{Notches, Wheel};
+
 #[allow(dead_code)]
 pub enum GLVersion {
     GLES11,
@@ -23,8 +25,8 @@ pub enum Input {
     Tap(u32, f32, f32),
     /// Right mouse button down / up.
     RightMouse(bool),
-    /// The mouse wheel turned: notches, positive away from the user.
-    Wheel(i32),
+    /// The mouse wheel turned, or fingers swiped a trackpad.
+    Wheel(Notches),
     /// A key went down or up (key repeats are dropped); shift held.
     Key(Scancode, bool, bool),
     /// A controller button went down or up, and the kind of controller it
@@ -105,6 +107,7 @@ pub struct Window {
     steam_kbm: crate::steam_kbm::SteamKbm,
     /// A Steam Deck's trackpads (trackpad.rs).
     trackpad: crate::trackpad::Trackpad,
+    wheel: Wheel,
     /// When the window opened (steam_kbm's clock).
     opened: std::time::Instant,
 }
@@ -149,7 +152,7 @@ impl Window {
         let window = builder.build().map_err(|e| e.to_string())?;
         let events = sdl.event_pump().map_err(|e| e.to_string())?;
         let controllers = if child { None } else { sdl.gamepad().ok() };
-        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), opened: std::time::Instant::now() };
+        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), wheel: Wheel::default(), opened: std::time::Instant::now() };
         if !child && !WINDOWED.get().copied().unwrap_or(false) {
             w.toggle_fullscreen();
         }
@@ -313,11 +316,10 @@ impl Window {
                 Event::MouseButtonUp { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(3, x, y)),
                 Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } => out.push(Input::RightMouse(true)),
                 Event::MouseButtonUp { mouse_btn: MouseButton::Right, .. } => out.push(Input::RightMouse(false)),
-                Event::MouseWheel { y, direction, .. } if y != 0.0 => {
+                Event::MouseWheel { y, direction, timestamp, .. } if y != 0.0 => {
                     let flipped = direction == sdl3::mouse::MouseWheelDirection::Flipped;
-                    // Notches (a smooth wheel's part of one counts as one).
-                    let n = if y.abs() >= 1.0 { y as i32 } else { y.signum() as i32 };
-                    out.push(Input::Wheel(if flipped { -n } else { n }));
+                    let n = self.wheel.turn(if flipped { -y } else { y }, timestamp as f64 / 1e9);
+                    out.extend(n.map(Input::Wheel));
                 }
                 // Alt+Enter: full screen <-> window (not passed to the game).
                 Event::KeyDown { scancode: Some(k @ (Scancode::Return | Scancode::KpEnter)), keymod, .. }
@@ -595,6 +597,17 @@ pub mod fake {
             ev.motion.r#type = e::SDL_EVENT_MOUSE_MOTION;
             ev.motion.which = sdl3::sys::mouse::SDL_MouseID(1);
             (ev.motion.xrel, ev.motion.yrel) = (x, y);
+            e::SDL_PushEvent(&mut ev);
+        }
+    }
+
+    /// The mouse wheel turned by `y` notches.
+    pub fn wheel(y: f32) {
+        unsafe {
+            let mut ev: e::SDL_Event = std::mem::zeroed();
+            ev.wheel.r#type = e::SDL_EVENT_MOUSE_WHEEL;
+            ev.wheel.which = sdl3::sys::mouse::SDL_MouseID(1);
+            ev.wheel.y = y;
             e::SDL_PushEvent(&mut ev);
         }
     }
