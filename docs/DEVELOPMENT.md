@@ -1717,6 +1717,44 @@ The F1 / View picture for the Deck has a new row, "Aim (hold L2)", for the right
 **Checked by script** (hidden, muted, copied save, Windows with `RE4_DEVICE=deck`, in a mission): the picture at 960 x 640 and 1280 x 800
 against the mock, the crossfade to the keyboard picture, and the Xbox, PS5 and Switch pictures. **Not checked:** on the Deck itself.
 
+## 2026-12-18: no window, no silent exit
+
+Without a display (the Deck over ssh), the game went on for about 10 seconds drawing nothing and ended with exit code 0: the failed `Gfx::new`
+only went into the UI log, and the game carried on without its EAGLContext.
+
+**Now** (`no_window.rs`) the run stops at once when it can't draw, with **exit code 4**:
+
+- **No display:** SDL's video doesn't start.
+- **No window:** SDL's error isn't about OpenGL.
+- **No OpenGL 2.1:** SDL's window error names OpenGL, GLX, EGL or a pixel format, there is no context, or the driver's version is too old.
+  Windows without a driver gives its own OpenGL 1.1 and no error, so the version string is checked too, and that the framebuffer functions are there.
+
+The reason goes to stderr, with SDL's or the driver's own words on a last "Details:" line; `end of run: the game can't draw (...)` goes to
+stdout. Lines for RecompLauncher still go out first. The game hasn't written a save by then.
+
+- **Message box** (SDL's, made after SDL has closed the window): only when a person started the game. Not with `RE4_HIDDEN=1`, `--frames`,
+  `--screenshot`, `--watchdog`, `--key`, `--tap` or `--hold`, and not under RecompLauncher (`RECOMPLAUNCHER=1`), which shows the manifest's text for code 4.
+- **No window needed, so not affected:** `--extract-textures`, `--prepare-textures` (re4-prepare's step), the unit tests.
+- **The Mac app and the AppImage** pass the code on: `launcher.sh` runs the game with `exec`.
+
+| re4-run's exit code | Meaning |
+|---|---|
+| 0 | the game was quit, or the run reached its `--frames` |
+| 1 | the game's files are missing or don't fit, `--import-save` or `--prepare-textures` failed |
+| 2 | `--watchdog` stopped it |
+| 4 | it can't open a window or has no OpenGL 2.1 |
+
+3 is left out: the C runtime's `abort` gives it on Windows. 0, 1 and 4 are in `recomplauncher.json` ("exit_codes"); a unit test checks 4.
+
+**Tests:** `RE4_FAIL_WINDOW=video`, `window`, `gl` (no context) or `gl1` (a driver with OpenGL 1.1) makes each one happen; SDL's own
+`SDL_VIDEO_DRIVER=bogus` gives a real "no display" and `dummy` a real "no OpenGL".
+
+**Checked by script** (hidden, muted, copied saves). Windows: every failure gives 4 at once, the save folder stays the same, the launcher stand-in gets its
+lines and shows the manifest's text, the textures steps work without a window, a normal run gives 0; the box, for no display and no OpenGL. Mac
+(.app) and Deck (AppImage): every failure, also started as RecompLauncher does, and the Deck over ssh without a display.
+
+**Not checked:** the box on the Mac and on Linux, and a computer that really has no OpenGL 2.1.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).

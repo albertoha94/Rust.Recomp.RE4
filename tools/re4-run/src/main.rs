@@ -52,6 +52,7 @@ mod modal;
 mod movie;
 mod textures;
 mod net;
+mod no_window;
 mod os;
 mod player;
 mod quit;
@@ -452,6 +453,10 @@ fn main() {
     if frames.is_some() || std::env::var_os("RE4_HIDDEN").is_some_and(|v| v == "1") {
         input::scripted_run();
     }
+    // A person started it: say why in a box if the window can't open.
+    // RecompLauncher shows its own text for the exit code (no_window.rs).
+    let watched = frames.is_none() && screenshot.is_none() && watchdog.is_none() && !scripted && !std::env::var_os("RE4_HIDDEN").is_some_and(|v| v == "1");
+    let _ = no_window::BOX.set(watched && !launcher);
     // --shots=F1,F2,...: also save these frames, as <screenshot stem>_F.bmp.
     let shots: Vec<u64> = args
         .iter()

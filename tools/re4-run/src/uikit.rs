@@ -941,10 +941,7 @@ pub fn native_imp(class: &str, meta: bool, s: &str) -> Option<NativeImp> {
                         crate::app_icon(&h.objc.ipa, &mut g.window);
                         h.gfx = Some(g)
                     }
-                    Err(e) => {
-                        h.ui.log.push(format!("could not open the window: {e}"));
-                        return 0;
-                    }
+                    Err(e) => crate::no_window::stop(&e),
                 }
             }
             m.this

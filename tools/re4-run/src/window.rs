@@ -1,6 +1,7 @@
 //! The game's window (SDL3), with the small API the GLES layer expects
 //! (the same shape as touchHLE's window, see gles/gles1_on_gl2.rs).
 
+use crate::no_window::{forced, Cause, Failed};
 use crate::wheel::{Notches, Wheel};
 
 #[allow(dead_code)]
@@ -122,12 +123,16 @@ impl Window {
         AudioOut::open(&self._sdl, rate, channels)
     }
 
-    pub fn new(title: &str, w: u32, h: u32) -> Result<Window, String> {
+    pub fn new(title: &str, w: u32, h: u32) -> Result<Window, Failed> {
         // Without the keyboard focus SDL drops the controllers' presses (its
         // default; releases still come). RE:VS let them through, for two
         // windows of its Local Match on one computer: RE4 has no multiplayer.
-        let sdl = sdl3::init().map_err(|e| e.to_string())?;
-        let video_ctx = sdl.video().map_err(|e| e.to_string())?;
+        let no_display = |e| Failed::new(Cause::Display, e);
+        let sdl = sdl3::init().map_err(|e| no_display(e.to_string()))?;
+        if let Some(e) = forced("video") {
+            return Err(no_display(e));
+        }
+        let video_ctx = sdl.video().map_err(|e| no_display(e.to_string()))?;
         let player = PLAYER.get().copied().unwrap_or(1);
         let title = if player > 1 { format!("{title} - PLAYER {player}") } else { title.to_string() };
         // A split-screen child (split.rs) draws off screen for player 1's
@@ -152,8 +157,11 @@ impl Window {
         } else {
             builder.resizable();
         }
-        let window = builder.build().map_err(|e| e.to_string())?;
-        let events = sdl.event_pump().map_err(|e| e.to_string())?;
+        if let Some(e) = forced("window") {
+            return Err(Failed::window(e));
+        }
+        let window = builder.build().map_err(Failed::window)?;
+        let events = sdl.event_pump().map_err(Failed::window)?;
         let controllers = if child { None } else { sdl.gamepad().ok() };
         let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), wheel: Wheel::default(), opened: std::time::Instant::now() };
         if !child && !WINDOWED.get().copied().unwrap_or(false) {
@@ -163,6 +171,9 @@ impl Window {
     }
 
     pub fn create_gl_context(&self, version: GLVersion) -> Result<GLContext, String> {
+        if let Some(e) = forced("gl") {
+            return Err(e);
+        }
         let attr = self.video_ctx.gl_attr();
         match version {
             GLVersion::GLES11 => {

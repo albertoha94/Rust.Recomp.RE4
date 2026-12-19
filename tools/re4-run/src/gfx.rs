@@ -8,6 +8,7 @@
 
 use crate::gles::gles1_on_gl2::GLES1OnGL2Context;
 use crate::gles::{gl21compat_raw as gl21, gles11_raw as gles11, GLESContext, GLES};
+use crate::no_window::{Cause, Failed};
 use crate::window::Window;
 use crate::{Cpu, Host};
 use std::collections::HashMap;
@@ -737,7 +738,7 @@ unsafe fn draw_overlay(focus: Option<[f32; 4]>, badges: &[Badge]) {
 
 impl Gfx {
     /// Opens the window (landscape: the game's 480 x 320 screen, scaled).
-    pub fn new(rotation: f32) -> Result<Gfx, String> {
+    pub fn new(rotation: f32) -> Result<Gfx, Failed> {
         // RE4_WINDOW=WxH: another window size (tests of scaled output).
         let (ww, wh) = std::env::var("RE4_WINDOW").ok().and_then(|v| {
             let (a, b) = v.split_once('x')?;
@@ -751,11 +752,29 @@ impl Gfx {
         });
         let _ = RENDER_SCALE.set(scale.clamp(1, 8));
         println!("render scale: {}", render_scale());
-        let ctx = GLES1OnGL2Context::new(&mut window)?;
+        let ctx = GLES1OnGL2Context::new(&mut window).map_err(|e| Failed::new(Cause::Graphics, e))?;
         let mut g = Gfx { window, ctx, strings: HashMap::new(), present_fbo: 0, present_tex: 0, movie_tex: 0, movie_on: false, rotation, frames: 0, extra: false, extra_frames: 0, pointer: None, focus: None, badges: Vec::new(), ui: Vec::new(), capture_next: false, captured: None };
+        // Windows without a driver gives its own OpenGL 1.1 instead of an error.
+        let version = g.gl_version();
+        if !crate::no_window::is_gl21(&version) || !gl21::GenFramebuffersEXT::is_loaded() {
+            return Err(Failed::new(Cause::Graphics, format!("the driver has OpenGL {version}")));
+        }
         let desc = unsafe { g.gl().driver_description() };
         println!("OpenGL: {}", desc.replace('\n', ", "));
         Ok(g)
+    }
+
+    /// The driver's version string ("none" if it gives none).
+    fn gl_version(&mut self) -> String {
+        if crate::no_window::forced("gl1").is_some() {
+            return "1.1.0".into();
+        }
+        let _g = self.gl(); // makes the context current
+        let p = unsafe { gl21::GetString(gl21::VERSION) };
+        if p.is_null() {
+            return "none".into();
+        }
+        unsafe { std::ffi::CStr::from_ptr(p as *const _) }.to_string_lossy().into_owned()
     }
 
     pub fn gl(&mut self) -> Box<dyn GLES + '_> {
