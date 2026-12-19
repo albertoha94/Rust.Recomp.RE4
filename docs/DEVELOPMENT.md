@@ -1671,10 +1671,42 @@ Difficulty screen, map, achievements and weapons list still work.
 **Tested on all three systems** (Windows, Mac, Steam Deck; 2026-12-18, pictures in `out/full-test/2026-12-18`): the options pages and the
 fixes pass; the swipe was the one fault found. Not tested: the Deck's right trackpad as a pointer on these pages.
 
+## 2026-12-18: the Steam Deck's right trackpad clicks in menus
+
+The user's playtest of 1.2.1 on the Deck (Desktop Mode): the right trackpad moved the pointer, but couldn't click a slider's knob.
+
+**Cause:** the press reached nothing, in every menu. SDL reports it as a controller button (`Misc2`, window.rs's `Misc1`: the log has a row
+of "controller Misc1 down") that no menu used. Steam's left click for the same press is dropped as a copy of a controller button
+(`steam_kbm.rs`). The moves always pass, so the pointer moved. A does nothing on a slider by design.
+
+**Now, in menus only**
+
+- `Input::PadClick` is the press. input.rs `pad_click` holds a click at the pointer, the way the left mouse button does: buttons, a
+  slider's knob and track, the map, "+" and "-", lists, the achievements' scroll bar. The prompts stay the controller's. Nothing happens
+  while the pointer is hidden (a new screen, until it is moved), and a click never starts in gameplay.
+- **A on a slider** takes the knob the same way, if the pointer put the box there (`by_pointer`). After a direction, or with the pointer
+  hidden, A still does nothing there. On the Map page A also clicks when the trackpad moved the pointer (before: only the right stick).
+- **One press, one click:** Steam's left click is dropped while a finger is on the right trackpad, or was within the last 0.25 s,
+  also when the Valve keyboard / mouse devices have sent something before (`on_right_pad`).
+- **Gaming Mode** (Steam's pad, 28de:11ff; SDL sees no trackpads). Steam's layout files on the Deck (`controller_base/templates`): all
+  four gamepad layouts send the trackpad's press as **R3**, none as a mouse button; the desktop layout sends a left click. So R3 is the click there
+  (pressing the right stick itself too: the two can't be told apart). If a layout does send a left click, it is the click too, and the
+  prompts stay.
+- **Tests:** `RE4_PLUG_STEAM=N` plugs in Steam's pad; `TrackpadPress` (R3 on Steam's pad), `SteamPoint:x,y>x2,y2` (Steam's mouse at a
+  landscape point) and `SteamClick` (its left button). With one of the two pads plugged in, the Steam filter also works on Windows.
+
+**Checked by script** (hidden, muted, copied save). Windows: knob drag, track click and OK with Steam's copy early, late and after the
+release; A on a slider (pointer by trackpad and right stick, hidden pointer, after the D-pad); Steam's pad with R3, with a left click, with
+both; achievements button and scroll bar; "Quit game?"; the map dragged by trackpad and by A, "+" held, "-" once; a weapon's menu; the plain mouse.
+Aiming, walking and the knife held, with and without presses: the same aim log, no shot, no slash. On the Deck (AppImage): the sliders,
+A, Steam's pad and the map, the same pictures.
+
+**Not checked:** real fingers, and Gaming Mode on the Deck.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
-- The Deck's trackpad: check Gaming Mode. The Deck's F1 picture doesn't
+- The Deck's trackpad: check Gaming Mode, aim and menu clicks. The Deck's F1 picture doesn't
   name the trackpad yet (a picture change needs the user's yes).
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.

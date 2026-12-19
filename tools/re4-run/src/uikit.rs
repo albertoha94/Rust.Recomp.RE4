@@ -608,7 +608,7 @@ fn skips_movie(e: &crate::window::Input) -> bool {
             use crate::window::Scancode as S;
             matches!(k, S::Return | S::KpEnter | S::Space | S::Escape | S::E | S::Backspace)
         }
-        Input::Pad(_, true, _) => true,
+        Input::Pad(_, true, _) | Input::PadClick(true) => true,
         Input::Mouse(0, ..) | Input::Tap(0, ..) => true,
         _ => false,
     }

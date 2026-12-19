@@ -45,6 +45,9 @@
 //! `BtnOK`. A bar at the bottom left lists these for the screen (actions.rs).
 //! The inventory's Map page has no box: directions move the map, triggers,
 //! + / - and the wheel zoom (`map_input`, map.rs).
+//! Pressing a Steam Deck's right trackpad is a click of the pointer, held as
+//! long as the trackpad is (`pad_click`); A with the pointer on a slider holds
+//! its knob. Not while the controller's pointer is hidden, and not in gameplay.
 //! The options pages (options.rs, `page_input`): the box goes over rows, up and
 //! down; left and right (held too) and the wheel change a slider, arrows or a
 //! switch; a press on a slider's track takes its knob there; Back presses OK.
@@ -72,7 +75,8 @@
 //! button or a touchscreen finger down from F1 to F2 at a landscape point
 //! (`x,y>x2,y2` drags it there) / `Away` the window without the focus from F1 to F2 /
 //! `Trackpad:x,y>x2,y2` a finger on the right trackpad of RE4_PLUG_DECK's controller,
-//! 0 to 1 from the top left / `SteamMouse:dx,dy` as `MouseMove`, but through SDL) are
+//! 0 to 1 from the top left, `TrackpadPress` it is pressed / `SteamMouse:dx,dy` as `MouseMove`, but through
+//! SDL / `SteamPoint:x,y>x2,y2` Steam's mouse at a landscape point, `SteamClick` its left button) are
 //! replayed by presented frame.
 
 use crate::achievements;
@@ -189,6 +193,8 @@ struct State {
     /// Mouse wheel notches not yet played (positive: away from the user,
     /// the list scrolls up).
     wheel: Notches,
+    /// What holds the controller's click at the pointer (`pad_click`).
+    click: Option<ClickBy>,
     /// A left press that landed on the hidden back button: it and its moves
     /// and release are dropped.
     mouse_blocked: bool,
@@ -260,7 +266,7 @@ struct OnMap {
     stick_stale: bool,
     lt_stale: bool,
     rt_stale: bool,
-    /// The right stick has moved the pointer here: A clicks with it.
+    /// The right stick or the trackpad has moved the pointer here: A clicks with it.
     points: bool,
     /// A went down with the controller's pointer on "+" (1) or "-" (-1).
     a_on: i32,
@@ -282,6 +288,16 @@ struct OnPage {
     /// The slider a mouse button or a finger went down on: it keeps the box, and
     /// the release.
     drag: Option<String>,
+    /// The pointer put the box where it is (not a direction).
+    by_pointer: bool,
+}
+
+/// The controller's click at the pointer is held by the Steam Deck's right
+/// trackpad, or by A on a slider.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum ClickBy {
+    Trackpad,
+    A,
 }
 
 /// The port's windows over the main menu.
@@ -492,8 +508,11 @@ enum Scripted {
     MouseMove(f32, f32),
     /// A finger on the virtual Deck's right trackpad (None: lifted).
     Trackpad(Option<(f32, f32)>),
-    /// The mouse Steam makes of it.
+    TrackpadPress(bool),
+    /// The mouse Steam makes of it: by so much, to a landscape point, its button.
     SteamMouse(f32, f32),
+    SteamPoint(f32, f32),
+    SteamClick(bool),
     Wheel(f32),
     /// The left mouse button (false) or a touchscreen finger (true), phase 0
     /// down / 1 move / 3 up, at a landscape point.
@@ -545,6 +564,22 @@ pub fn parse_keys(args: &[String]) {
             match d.split_once(',').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) {
                 Some((Ok(x), Ok(y))) => v.extend((f1..f2).map(|f| (f, Scripted::SteamMouse(x, y)))),
                 _ => println!("--key: bad mouse move {d:?}"),
+            }
+        } else if name == "TrackpadPress" {
+            v.push((f1, Scripted::TrackpadPress(true)));
+            v.push((f2, Scripted::TrackpadPress(false)));
+        } else if name == "SteamClick" {
+            v.push((f1, Scripted::SteamClick(true)));
+            v.push((f2, Scripted::SteamClick(false)));
+        } else if let Some(d) = name.strip_prefix("SteamPoint:") {
+            let point = |p: &str| p.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)));
+            let (from, to) = d.split_once('>').unwrap_or((d, d));
+            match (point(from), point(to)) {
+                (Some(a), Some(b)) => v.extend((f1..=f2).map(|f| {
+                    let t = (f - f1) as f32 / (f2 - f1) as f32;
+                    (f, Scripted::SteamPoint(a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t))
+                })),
+                _ => println!("--key: bad point {d:?}"),
             }
         } else if let Some(d) = name.strip_prefix("Trackpad:") {
             let point = |p: &str| p.split_once(',').and_then(|(x, y)| Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)));
@@ -1233,6 +1268,10 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         // (A window opened just now: the finger or mouse that ended on it is spent.)
         s.released = None;
     }
+    // (What the pointer moved since: the mouse Steam makes, the right stick.)
+    if s.click.is_some() && c.halt == 0 {
+        click_phase(h, c, s, 1, frame);
+    }
     if c.halt != 0 {
         return;
     }
@@ -1467,6 +1506,7 @@ fn page_input(s: &mut State, frame: u64, page: &options::Page, list: &[&lyt::Btn
     let held = s.page.drag.clone();
     if let Some(b) = held.as_deref().and_then(row).or_else(|| hover.and_then(over)) {
         select_row(s, b);
+        s.page.by_pointer = true;
     }
     // Up and down, and left and right where the rows are in two columns.
     let (x, held_y) = menu_dir(s);
@@ -1480,6 +1520,7 @@ fn page_input(s: &mut State, frame: u64, page: &options::Page, list: &[&lyt::Btn
     if let Some((dx, dy)) = nav_to(s, to, now) {
         let cur = s.focus_name.clone().unwrap_or_default();
         let next = if page.which.in_order() { options::next_row(list, &cur, dy) } else { row(&cur).and_then(|b| step(list, b.centre(), dx, dy)) };
+        s.page.by_pointer = false;
         if let Some(b) = next {
             // (A direction that moved the box goes on moving it.)
             s.focus = Some(b.centre());
@@ -1546,6 +1587,51 @@ fn slider_touch(h: &Host, s: &mut State, phase: u32, at: Option<(f32, f32)>, win
         }
         _ => window,
     }
+}
+
+/// Where the pointer is, while it is drawn.
+fn pointer(s: &State) -> Option<(f32, f32)> {
+    let shown = !s.away && (s.pointer_on || s.scheme != Scheme::Controller);
+    shown.then(|| s.mouse_at.unwrap_or(POINTER_START))
+}
+
+/// The controller's click at the pointer goes down: as the left mouse button,
+/// but the prompts stay the controller's. Nothing while the pointer is hidden.
+fn pad_click(h: &mut Host, c: &mut Cpu, s: &mut State, by: ClickBy, frame: u64) {
+    let Some(at) = pointer(s).filter(|_| s.click.is_none() && !player::in_gameplay(frame)) else { return };
+    log_input(|| format!("click at ({:.0}, {:.0}) by the controller ({by:?}), menu, frame {frame}", at.0, at.1));
+    s.click = Some(by);
+    s.pointer_on = true;
+    s.mouse_at = Some(at);
+    s.hover = Some(at);
+    click_phase(h, c, s, 0, frame);
+}
+
+/// It is let go, if `by` holds it.
+fn pad_let_go(h: &mut Host, c: &mut Cpu, s: &mut State, by: ClickBy, frame: u64) {
+    if s.click == Some(by) {
+        s.click = None;
+        click_phase(h, c, s, 3, frame);
+    }
+}
+
+/// Down (0), moved to where the pointer is now (1), up (3).
+fn click_phase(h: &mut Host, c: &mut Cpu, s: &mut State, phase: u32, frame: u64) {
+    let at = s.mouse_at.unwrap_or(POINTER_START);
+    if own_press(s, false, phase, Some(at)) || blocked(s, phase, Some(at), frame) {
+        return;
+    }
+    let Some(window) = touch::landscape_to_window(h, at.0, at.1) else { return };
+    let (x, y) = slider_touch(h, s, phase, Some(at), window);
+    touch::mouse(h, c, phase, x, y);
+}
+
+/// A went down with the controller's pointer on the slider that has the box:
+/// it takes the knob, as on the Map page. (Not when a direction put the box
+/// there.)
+fn a_on_slider(s: &State, page: &options::Page) -> bool {
+    let at = pointer(s).filter(|_| s.page.by_pointer && s.scheme == Scheme::Controller);
+    at.and_then(|p| page.row_at(p)).is_some_and(|c| matches!(c.is, options::Is::Slider { .. }) && s.focus_name.as_ref() == Some(&c.name))
 }
 
 /// The menu's own input: the game's buttons, and the port's round one.
@@ -1745,6 +1831,10 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         open_over(h, c, s, frame, Over::Achievements);
         return;
     }
+    let a = down(s, &[], &[Button::A]);
+    if pressed(s, "slider_a", a) && on_page.is_some_and(|p| a_on_slider(s, p)) {
+        pad_click(h, c, s, ClickBy::A, frame);
+    }
     if confirm && !s.map.on {
         match cur {
             // (A slider and arrows have left and right; an options page that is
@@ -1912,7 +2002,7 @@ fn map_input(s: &mut State, frame: u64, btns: &[lyt::Btn], now: f64) {
     // A clicks where the controller's pointer is, once the right stick has
     // shown it: "?", "+" and "-", or it drags the map or the knob.
     let a = down(s, &[], &[Button::A]);
-    s.map.points |= dead_zone(s.rstick) != (0.0, 0.0);
+    s.map.points |= dead_zone(s.rstick) != (0.0, 0.0) || s.hover.is_some();
     let at = s.mouse_at.filter(|_| s.map.points && s.pointer_on && s.scheme == Scheme::Controller);
     if let (true, Some(p)) = (pressed(s, "map_click", a), at) {
         s.map.a_on = map::button_at(p);
@@ -2076,8 +2166,7 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         // (the system cursor is hidden: one pointer on screen). Keyboard and
         // mouse: always; controller: once the right stick has moved it.
         // Without the focus the system's own cursor shows instead.
-        let shown = !s.away && (s.pointer_on || s.scheme != Scheme::Controller);
-        g.pointer = shown.then(|| s.mouse_at.unwrap_or(POINTER_START));
+        g.pointer = pointer(s);
         g.window.set_cursor(s.away);
     }
 }
@@ -2167,6 +2256,19 @@ pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
             }
             Scripted::SteamMouse(x, y) => {
                 crate::window::fake::moved(x, y);
+                continue;
+            }
+            Scripted::SteamPoint(x, y) => {
+                let (px, py, w, h) = window.picture();
+                crate::window::fake::steam_point(px + x / 480.0 * w, py + y / 320.0 * h);
+                continue;
+            }
+            Scripted::SteamClick(down) => {
+                crate::window::fake::steam_click(down);
+                continue;
+            }
+            Scripted::TrackpadPress(down) => {
+                crate::window::fake::trackpad_press(down);
                 continue;
             }
             Scripted::Trackpad(at) => {
@@ -2313,10 +2415,26 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 s.pad.insert(b);
                 s.pad_kind.insert(b, d);
                 notice::used(Scheme::Controller, now);
+                // With Steam's pad in the Deck's place, the trackpad's press
+                // is the right stick's (Steam's gamepad layouts).
+                if b == Button::RightStick && trackpad::by_mouse() {
+                    pad_click(h, c, s, ClickBy::Trackpad, frame);
+                }
             }
             Input::Pad(b, false, _) => {
                 s.pad.remove(&b);
+                if b == Button::RightStick {
+                    pad_let_go(h, c, s, ClickBy::Trackpad, frame);
+                }
             }
+            Input::PadClick(true) => {
+                INPUT_LOG.lock().unwrap().buttons += 1;
+                log_input(|| format!("controller right trackpad pressed, frame {frame}"));
+                s.any_press = true;
+                notice::used(Scheme::Controller, now);
+                pad_click(h, c, s, ClickBy::Trackpad, frame);
+            }
+            Input::PadClick(false) => pad_let_go(h, c, s, ClickBy::Trackpad, frame),
             Input::Axis(a, v) => {
                 // A stick past the dead zone, a trigger past half way.
                 let trigger = matches!(a, Axis::TriggerLeft | Axis::TriggerRight);
@@ -2353,7 +2471,11 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 s.wheel.steps = (s.wheel.steps + w.steps).clamp(-6, 6);
             }
             Input::Mouse(p, x, y) => {
-                notice::used(Scheme::Keyboard, now);
+                // (The Deck's trackpad, when Steam has the controller: the
+                // prompts stay the controller's.)
+                if !(trackpad::by_mouse() && s.scheme == Scheme::Controller) {
+                    notice::used(Scheme::Keyboard, now);
+                }
                 if p == 0 {
                     let g = player::in_gameplay(frame);
                     log_input(|| format!("click at ({x:.0}, {y:.0}), {}, frame {frame}", if g { "gameplay (not passed on)" } else { "menu" }));
@@ -2422,6 +2544,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     // other touch, so no button could be pressed any more.
                     s.taps.clear();
                     s.page.drag = None;
+                    s.click = None;
                     touch::lift_all(h, c);
                     if let Some(g) = h.gfx.as_mut() {
                         g.window.set_relative(false);
@@ -2436,6 +2559,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 }
                 notice::disconnected(pads(h), now);
                 let_go_pad(s);
+                pad_let_go(h, c, s, ClickBy::Trackpad, frame);
             }
             _ => {}
         }
@@ -2452,6 +2576,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     }
     s.stale_keys.retain(|k| s.keys.contains(k));
     s.stale_pad.retain(|b| s.pad.contains(b));
+    if !down(s, &[], &[Button::A]) {
+        pad_let_go(h, c, s, ClickBy::A, frame);
+    }
     let in_game = player::in_gameplay(frame);
     if in_game != s.in_game {
         s.in_game = in_game;

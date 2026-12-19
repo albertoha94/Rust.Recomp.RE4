@@ -9,6 +9,11 @@
 //! pad with no trackpads, and mouse moves are all there is: then they aim while
 //! L2 is held (`by_mouse`).
 //!
+//! In menus the mouse Steam makes of it moves the pointer, and pressing the
+//! trackpad is the pointer's click (input.rs `pad_click`): the controller's own
+//! button, or, with Steam's pad in its place, what Steam's layout sends (its
+//! gamepad layouts: the right stick's press; others: a left click).
+//!
 //! `RE4_KBM_TRACE=1` prints the touches, and the moves of finger and mouse.
 
 use std::sync::atomic::{AtomicBool, Ordering};

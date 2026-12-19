@@ -28,6 +28,13 @@
 //! play and pass. Mouse moves (a trackpad as mouse) always pass: they don't
 //! change the control scheme.
 //!
+//! The press of the right trackpad is the pointer's click (input.rs
+//! `pad_click`), from the controller's own button (`PAD_CLICK`). Steam's copy
+//! of it, a left click, is dropped whatever the Valve devices sent before
+//! (`on_right_pad`). With Steam's own pad in the controller's place
+//! (`STEAMS_PAD`) there is no such button and no copy: a left click dropped
+//! there is the only sign of the press, and window.rs passes it on as one.
+//!
 //! `RE4_KBM_TRACE=1` prints every key, click and controller press with the
 //! device it came from (diagnosis on a Deck).
 //!
@@ -43,6 +50,12 @@ const WINDOW: f64 = 0.25;
 /// USB vendor id of Valve's controllers (Steam Deck, Steam Controller,
 /// Steam's virtual devices).
 pub const VALVE: u16 = 0x28de;
+/// USB product id of the pad Steam puts in a controller's place (Gaming Mode).
+pub const STEAMS_PAD: u16 = 0x11ff;
+
+/// SDL's button for the press of a Steam Deck's right trackpad (the left one's
+/// is `Touchpad`).
+pub const PAD_CLICK: sdl3::gamepad::Button = sdl3::gamepad::Button::Misc2;
 
 /// Linux key codes 0..127 -> SDL scancode numbers (SDL's own table,
 /// src/events/scancodes_linux.h).
@@ -89,6 +102,8 @@ pub struct SteamKbm {
     buttons: Vec<i32>,
     /// Fingers on its trackpads (trackpad, finger).
     fingers: Vec<(i32, i32)>,
+    /// When its right trackpad was last touched, pressed or let go.
+    right_at: Option<f64>,
     /// The time of the last `update`.
     now: f64,
     #[cfg(target_os = "linux")]
@@ -97,7 +112,9 @@ pub struct SteamKbm {
 
 impl SteamKbm {
     pub fn new() -> SteamKbm {
-        SteamKbm { enabled: cfg!(target_os = "linux"), ..Default::default() }
+        // (Scripted runs with a Deck's controller: on every system.)
+        let enabled = cfg!(target_os = "linux") || ["RE4_PLUG_DECK", "RE4_PLUG_STEAM"].iter().any(|v| std::env::var_os(v).is_some());
+        SteamKbm { enabled, ..Default::default() }
     }
 
     /// Reads what the Valve devices sent since the last call. `pad_open`: a
@@ -119,12 +136,16 @@ impl SteamKbm {
             self.buttons.clear();
             self.fingers.clear();
             self.axes = [false; 6];
+            self.right_at = None;
         }
     }
 
     /// A button of the Valve controller went down or up (SDL's number).
     pub fn pad_button(&mut self, b: i32, down: bool, now: f64) {
         self.pad_at = Some(now);
+        if b == PAD_CLICK as i32 {
+            self.right_at = Some(now);
+        }
         self.buttons.retain(|&h| h != b);
         if down {
             self.buttons.push(b);
@@ -149,6 +170,9 @@ impl SteamKbm {
     /// a trackpad of the Valve controller.
     pub fn pad_touch(&mut self, pad: i32, finger: i32, down: Option<bool>, now: f64) {
         self.pad_at = Some(now);
+        if pad == crate::trackpad::RIGHT {
+            self.right_at = Some(now);
+        }
         match down {
             Some(true) if !self.fingers.contains(&(pad, finger)) => {
                 trace(|| format!("{now:.3} controller trackpad {pad} touched"));
@@ -165,6 +189,13 @@ impl SteamKbm {
     /// The Valve controller is in use (or was a moment ago).
     fn in_use(&self) -> bool {
         !self.buttons.is_empty() || !self.fingers.is_empty() || self.axes.iter().any(|&a| a) || self.pad_at.is_some_and(|t| self.now - t <= WINDOW)
+    }
+
+    /// A finger is on the right trackpad, or presses it (or did a moment ago).
+    fn on_right_pad(&self) -> bool {
+        self.fingers.iter().any(|f| f.0 == crate::trackpad::RIGHT)
+            || self.buttons.contains(&(PAD_CLICK as i32))
+            || self.right_at.is_some_and(|t| self.now - t <= WINDOW)
     }
 
     /// Drop the window's key event? (`down`: pressed, else released.)
@@ -201,6 +232,15 @@ impl SteamKbm {
         }
         if !self.active {
             return false;
+        }
+        // The right trackpad's press is the controller's: never a click too.
+        if s == Sent::Button(0) && self.on_right_pad() {
+            if let Some(i) = self.pending.iter().position(|p| p.0 == s) {
+                self.pending.remove(i);
+            }
+            self.held.push(s);
+            self.count(what);
+            return true;
         }
         if !self.evdev_seen {
             // While the controller is in use.
@@ -455,6 +495,37 @@ mod tests {
         let mut f = with(&[Sent::Button(1)], 1.0);
         f.update(true, 2.0);
         assert!(!f.button(1, true));
+    }
+
+    /// Steam's click for the right trackpad's press: dropped with its release,
+    /// before, during or just after the press, also when the Valve devices
+    /// have sent keys before. A real mouse's click passes after it.
+    #[test]
+    fn right_trackpads_click_is_dropped() {
+        use crate::trackpad::RIGHT;
+        for evdev_seen in [false, true] {
+            let new = || SteamKbm { enabled: true, evdev_seen, ..Default::default() };
+            // The click comes first: the finger is there already.
+            let mut f = new();
+            f.pad_touch(RIGHT, 0, Some(true), 1.0);
+            f.update(true, 5.0);
+            assert!(f.button(0, true) && f.left_held());
+            f.pad_button(PAD_CLICK as i32, true, 5.0);
+            assert!(f.button(0, false) && !f.left_held());
+            // It comes after the press was let go.
+            let mut f = new();
+            f.pad_button(PAD_CLICK as i32, true, 1.0);
+            f.pad_button(PAD_CLICK as i32, false, 1.1);
+            f.update(true, 1.2);
+            assert!(f.button(0, true));
+            f.update(true, 3.0);
+            assert!(f.button(0, false));
+            assert!(!f.button(0, true));
+        }
+        // The left trackpad: as before, only what the Valve devices sent.
+        let mut f = with(&[], 1.0);
+        f.pad_touch(0, 0, Some(true), 1.0);
+        assert!(!f.button(0, true));
     }
 
     #[test]

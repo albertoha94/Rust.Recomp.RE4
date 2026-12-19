@@ -111,6 +111,11 @@ whichever side it sits (Nintendo's A is the right-hand button).
 - **Right trackpad (2026-12-16, user):** while L2 is held or the knife is out it turns the aim (gun, knife, scope) as far
   as the finger moves, like the mouse: no speed, no rolling on, and touching down or lifting moves nothing. The sticks
   work as before and the prompts don't change. The left trackpad does nothing. Details: `HANDOFF-THIRD-PERSON-SHOOTER.md` 4.
+- **Right trackpad in menus (2026-12-18, user):** it moves the pointer, and pressing it is a click, held as long as it is pressed:
+  buttons, sliders (knob and track), the map, lists, the achievements' scroll bar. One press is one click, and the prompts don't
+  change. With the pointer on a slider, holding A holds the knob too (trackpad or right stick); after the D-pad or left stick moved the box, or
+  with the pointer hidden, A does nothing on a slider. In Gaming Mode Steam sends the press as R3, so R3 clicks there. In
+  gameplay the press does nothing.
 
 ## Leaving the game, the title and right click (2026-12-15, user)
 
@@ -155,7 +160,7 @@ Sound, Controls, Control settings, Other settings, Language and Test, from the m
   Transparency, on Test on OK. Up and down go through the rows in order and don't wrap. The pause menu's Options starts on Sound.
 - **Left / right** (arrows, A / D, D-pad, left stick) change the row. A slider: 5 % a press, to the next multiple of 5 %; held, after
   0.22 s, every 0.055 s; it stops at the ends. Arrows: one step a press. A switch: either direction flips it, once a press.
-- **Enter / A** flips a switch and presses buttons; on a slider or arrows it does nothing.
+- **Enter / A** flips a switch and presses buttons; on a slider or arrows it does nothing (A holds the knob if the controller's pointer put the box there, "Steam Deck" above).
 - **Moving never changes a value:** up / down win when both are held, and a left / right held while the box moves, or since before
   the page came, does nothing until let go.
 - **Mouse:** the box follows it; the wheel changes the slider under it (5 % a notch, up is more), else the row with the box; a press
