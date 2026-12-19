@@ -331,7 +331,7 @@ fn pass(h: &mut Host, c: &mut Cpu, poll: bool) -> Option<(f64, f64, bool)> {
             if events.iter().any(skips_movie) {
                 if let Some(m) = h.ui.movie.as_ref() {
                     let f = h.gfx.as_ref().map_or(0, |g| g.frames);
-                    h.ui.log.push(format!("movie {} skipped at {:.1} s, frame {f}", m.name, h.ui.now() - m.start));
+                    h.ui.log.push(format!("movie {} skipped at {:.1} s, frame {f}", m.name, m.clock.time().max(0.0)));
                 }
                 end_movie(h);
             }
@@ -567,7 +567,7 @@ fn start_movie(h: &mut Host, p: u32) {
         h.ui.movie_done.push(p);
         return;
     }
-    let opened = h.fs.read_all(&url).ok_or_else(|| format!("{url}: not found")).and_then(|d| crate::movie::open(p, &name, d, h.ui.now()));
+    let opened = h.fs.read_all(&url).ok_or_else(|| format!("{url}: not found")).and_then(|d| crate::movie::open(p, &name, d));
     match opened {
         Ok((mut m, sound)) => {
             let f = h.gfx.as_ref().map_or(0, |g| g.frames);
@@ -577,10 +577,7 @@ fn start_movie(h: &mut Host, p: u32) {
             }
             // Decoding the sound took a moment, and what is queued is heard
             // first: the picture starts with the movie's sound.
-            // (Windows starts it when the file was asked for, as it did.)
-            if !cfg!(windows) {
-                m.start = h.ui.now() + crate::audio::queued(h);
-            }
+            m.begin(h.ui.now(), crate::audio::movie_heard(h, p));
             end_movie(h); // one at a time
             h.ui.movie = Some(m);
             if let Some(g) = h.gfx.as_mut() {
@@ -622,9 +619,23 @@ fn skips_movie(e: &crate::window::Input) -> bool {
 
 /// Shows the movie's frame due now; ends it after its last frame.
 fn movie_frame(h: &mut Host) {
+    if let Some(secs) = h.ui.movie.as_ref().and_then(|m| stall_due(h.ui.now() - m.start)) {
+        println!("movie sync: stalled for {secs} s");
+        std::thread::sleep(std::time::Duration::from_secs_f64(secs));
+    }
     let now = h.ui.now();
+    let Some(player) = h.ui.movie.as_ref().map(|m| m.player) else { return };
+    let heard = crate::audio::movie_heard(h, player);
     let Some(m) = h.ui.movie.as_mut() else { return };
-    let t = now - m.start;
+    let t = m.clock.step(now, heard);
+    if m.clock.stuck() {
+        crate::audio::set_movie_sound(h, player, t);
+        let heard = crate::audio::movie_heard(h, player);
+        if let Some(m) = h.ui.movie.as_mut() {
+            m.clock.moved(heard);
+        }
+    }
+    let Some(m) = h.ui.movie.as_mut() else { return };
     if m.done(t) {
         let name = m.name.clone();
         let shown = m.frames_shown;
@@ -655,10 +666,28 @@ fn movie_frame(h: &mut Host) {
     after_present(h);
 }
 
+/// "at:seconds,..." of RE4_MOVIE_STALL.
+fn stalls(v: &str) -> Vec<(f64, f64)> {
+    let num = |s: &str| s.trim().parse::<f64>().ok().filter(|n| (0.0..=600.0).contains(n));
+    v.split(',').filter_map(|e| e.split_once(':')).filter_map(|(a, b)| Some((num(a)?, num(b)?))).collect()
+}
+
+/// The stall RE4_MOVIE_STALL asks for by `t` seconds into the movie (each once).
+fn stall_due(t: f64) -> Option<f64> {
+    MOVIE_STALL.with(|s| {
+        let mut s = s.borrow_mut();
+        let i = s.iter().position(|&(at, _)| at <= t)?;
+        Some(s.remove(i).1)
+    })
+}
+
 thread_local! {
     /// RE4_MOVIE_SYNC=1: for each movie frame shown, the time, the frame's own
     /// time and how far its sound is.
     static MOVIE_SYNC: bool = std::env::var("RE4_MOVIE_SYNC").is_ok_and(|v| v == "1");
+    /// RE4_MOVIE_STALL=3:1.4,8:0.6: the game stands still for 1.4 s at 3 s
+    /// into a movie and for 0.6 s at 8 s (as a busy computer does).
+    static MOVIE_STALL: std::cell::RefCell<Vec<(f64, f64)>> = std::cell::RefCell::new(stalls(&std::env::var("RE4_MOVIE_STALL").unwrap_or_default()));
     /// RE4_HEAP=N: heap report every N presented frames (default 600).
     static HEAP_EVERY: u64 = std::env::var("RE4_HEAP").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(600);
 }

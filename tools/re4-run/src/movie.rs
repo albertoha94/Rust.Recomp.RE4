@@ -13,7 +13,8 @@
 //!
 //! The sound is turned into 16-bit PCM at once, played as an AVAudioPlayer-like
 //! player in audio.rs (keyed by the movie player object); the frames come one
-//! at a time as playback time passes. uikit.rs's run loop shows each new frame
+//! at a time as playback time passes (`Clock`: the picture follows the sound
+//! that is heard). uikit.rs's run loop shows each new frame
 //! full screen (gfx.rs `show_movie`) instead of the game's frames, and posts
 //! `MPMoviePlayerPlaybackDidFinishNotification` at the end or when the player
 //! skips it (a click, a tap, Enter, Space, Esc or a controller button). A file
@@ -65,6 +66,68 @@ fn decode(_data: Vec<u8>) -> Result<Decoded, String> {
     Err("no video decoder on this system yet".into())
 }
 
+/// The sound this far from the picture (seconds): the picture goes straight
+/// to it, or waits for it. Nearer, it gets there little by little (`SLEW`).
+const FAR: f64 = 0.1;
+const SLEW: f64 = 0.2;
+/// A sound that stands still this long (seconds) isn't waited for: the sound
+/// device is stuck.
+const STUCK: f64 = 0.5;
+
+/// How far into the movie the picture is, in seconds. It follows the sound
+/// that is heard, so a computer that stands still for a moment (the sound
+/// runs out then) doesn't leave the sound behind for the rest of the movie;
+/// evenly, as what is heard moves on in steps. Without a sound (none, over,
+/// no device, a stuck one) it is the computer's time that passes. Never
+/// backwards.
+pub struct Clock {
+    t: f64,
+    /// Host time of the last step.
+    now: f64,
+    /// What was heard then, and how long it has stood still.
+    heard: Option<f64>,
+    still: f64,
+}
+
+impl Clock {
+    /// `heard`: how far the sound is, negative while what was queued before it
+    /// still plays (None: no sound).
+    pub fn new(now: f64, heard: Option<f64>) -> Clock {
+        Clock { t: heard.unwrap_or(0.0).min(0.0), now, heard, still: 0.0 }
+    }
+
+    pub fn step(&mut self, now: f64, heard: Option<f64>) -> f64 {
+        let passed = (now - self.now).max(0.0);
+        let free = self.t + passed;
+        // One long step says little about the sound: the game stood still too.
+        self.still = if heard != self.heard { 0.0 } else { self.still + passed.min(0.1) };
+        (self.now, self.heard) = (now, heard);
+        self.t = match heard {
+            Some(s) if self.still < STUCK => {
+                let off = s - free;
+                let t = if off.abs() > FAR { s } else { free + off * (1.0 - (-passed / SLEW).exp()) };
+                t.max(self.t)
+            }
+            _ => free,
+        };
+        self.t
+    }
+
+    pub fn time(&self) -> f64 {
+        self.t
+    }
+
+    /// The sound device is stuck: the sound's place is to be set to `time`, so
+    /// that it is in step when the device goes on. `moved` says where it is then.
+    pub fn stuck(&self) -> bool {
+        self.heard.is_some() && self.still >= STUCK
+    }
+
+    pub fn moved(&mut self, heard: Option<f64>) {
+        self.heard = heard;
+    }
+}
+
 pub struct Movie {
     /// The MPMoviePlayerController.
     pub player: u32,
@@ -77,6 +140,7 @@ pub struct Movie {
     pub duration: f64,
     /// Host time when it started.
     pub start: f64,
+    pub clock: Clock,
     pub frames_shown: u64,
     /// When the newest frame is shown, in seconds into the movie.
     pub frame_time: f64,
@@ -84,17 +148,24 @@ pub struct Movie {
 }
 
 /// Reads a movie file: its picture stream and its decoded sound.
-pub fn open(player: u32, name: &str, data: Vec<u8>, now: f64) -> Result<(Movie, Result<Sound, String>), String> {
+/// Its time starts with `begin`.
+pub fn open(player: u32, name: &str, data: Vec<u8>) -> Result<(Movie, Result<Sound, String>), String> {
     let (video, sound) = decode(data)?;
     let duration = sound.as_ref().map_or(0.0, |(p, r, c)| p.len() as f64 / (*c).max(1) as f64 / (*r).max(1) as f64);
-    Ok((Movie::new(player, name, video, duration, now), sound))
+    Ok((Movie::new(player, name, video, duration), sound))
 }
 
 impl Movie {
-    fn new(player: u32, name: &str, video: Box<dyn Video>, duration: f64, now: f64) -> Movie {
+    fn new(player: u32, name: &str, video: Box<dyn Video>, duration: f64) -> Movie {
         let size = video.size();
         let rgb = vec![0; (size.0 * size.1 * 3) as usize];
-        Movie { player, name: name.to_string(), rgb, size, duration, start: now, frames_shown: 0, frame_time: 0.0, video }
+        Movie { player, name: name.to_string(), rgb, size, duration, start: 0.0, clock: Clock::new(0.0, None), frames_shown: 0, frame_time: 0.0, video }
+    }
+
+    /// It starts now: with its sound, if it has one (as in `Clock::new`).
+    pub fn begin(&mut self, now: f64, heard: Option<f64>) {
+        self.start = now;
+        self.clock = Clock::new(now, heard);
     }
 
     /// Takes every frame due at `t` seconds into the movie; keeps the last
@@ -128,9 +199,9 @@ impl Movie {
         self.video.next_time().is_none().then(|| self.video.end().max(self.duration))
     }
 
-    /// Host time of the next frame (or of the end).
+    /// Host time of the next frame (or of the end), as far as known now.
     pub fn next_at(&self) -> Option<f64> {
-        self.video.next_time().or_else(|| self.end()).map(|t| self.start + t)
+        self.video.next_time().or_else(|| self.end()).map(|t| self.clock.now + t - self.clock.t)
     }
 
     pub fn done(&self, t: f64) -> bool {
@@ -392,7 +463,9 @@ mod tests {
     }
 
     fn movie(left: usize, sound: f64, fail: bool) -> Movie {
-        Movie::new(1, "test", Box::new(Fake { at: 0, left, fail }), sound, 10.0)
+        let mut m = Movie::new(1, "test", Box::new(Fake { at: 0, left, fail }), sound);
+        m.begin(10.0, None);
+        m
     }
 
     #[test]
@@ -428,6 +501,130 @@ mod tests {
         assert!(m.failed().is_none() && !m.done(0.05));
         m.advance(0.2);
         assert!(m.failed().is_some() && m.done(0.2));
+    }
+
+    /// A movie's sound as audio.rs plays it: passes every 5 ms top a queue up
+    /// to 0.14 s once it is under 0.07 s; the device takes 23 ms at a time.
+    struct Sound {
+        now: f64,
+        len: f64,
+        /// Sent to the queue so far; the queue; taken by the device.
+        pos: f64,
+        queue: f64,
+        ticks: u64,
+        /// The device takes nothing from .. to.
+        dead: (f64, f64),
+    }
+
+    const TICK: f64 = 1024.0 / 44100.0;
+
+    impl Sound {
+        fn new(len: f64) -> Sound {
+            let mut s = Sound { now: 0.0, len, pos: 0.0, queue: 0.1, ticks: 0, dead: (9e9, 9e9) };
+            s.fill();
+            s
+        }
+        fn fill(&mut self) {
+            if self.queue < 0.07 {
+                self.pos += 0.14 - self.queue;
+                self.queue = 0.14;
+            }
+        }
+        /// The next pass, `dt` later.
+        fn pass(&mut self, dt: f64) {
+            self.now += dt;
+            while (self.ticks + 1) as f64 * TICK <= self.now {
+                self.ticks += 1;
+                let at = self.ticks as f64 * TICK;
+                if !(self.dead.0..self.dead.1).contains(&at) {
+                    self.queue = (self.queue - TICK).max(0.0);
+                }
+            }
+            self.fill();
+        }
+        fn heard(&self) -> Option<f64> {
+            (self.pos < self.len).then_some(self.pos - self.queue)
+        }
+    }
+
+    /// Runs the clock to `until` (host time) with 5 ms passes; every step must
+    /// move on, and by about the time that passed unless `steps_ok`.
+    fn run(c: &mut Clock, s: &mut Sound, until: f64, even: bool) {
+        while s.now < until {
+            s.pass(0.005);
+            let before = c.time();
+            let t = c.step(s.now, s.heard());
+            assert!(t >= before, "back from {before} to {t}");
+            assert!(!even || (t - before - 0.005).abs() < 0.0015, "{} in one step at {}", t - before, s.now);
+        }
+    }
+
+    fn off(c: &Clock, s: &Sound) -> f64 {
+        (c.time() - s.heard().expect("sound")).abs()
+    }
+
+    #[test]
+    fn clock_follows_the_sound() {
+        let mut s = Sound::new(60.0);
+        let mut c = Clock::new(0.0, s.heard());
+        assert!((c.time() + 0.1).abs() < 1e-9);
+        run(&mut c, &mut s, 10.0, true);
+        assert!(off(&c, &s) < 0.03);
+        // Stalls: a short one (nothing lost), and longer than the queue.
+        for stall in [0.05, 0.15, 0.2, 0.6, 1.4, 5.0] {
+            s.pass(stall);
+            c.step(s.now, s.heard());
+            let at = s.now;
+            run(&mut c, &mut s, at + 0.3, false);
+            assert!(off(&c, &s) < 0.03, "{} s off after {stall} s", off(&c, &s));
+            run(&mut c, &mut s, at + 3.0, true);
+        }
+    }
+
+    #[test]
+    fn clock_without_a_sound() {
+        let mut c = Clock::new(5.0, None);
+        assert_eq!(c.time(), 0.0);
+        assert!((c.step(5.5, None) - 0.5).abs() < 1e-9);
+        assert!((c.step(7.0, None) - 2.0).abs() < 1e-9);
+        assert!((c.step(6.0, None) - 2.0).abs() < 1e-9);
+        assert!(!c.stuck());
+    }
+
+    #[test]
+    fn clock_goes_on_after_the_sound() {
+        // Over at 3 s: what is queued then is still heard, at the same pace.
+        let mut s = Sound::new(3.0);
+        let mut c = Clock::new(0.0, s.heard());
+        run(&mut c, &mut s, 6.0, true);
+        assert!(s.heard().is_none() && (c.time() - 5.9).abs() < 0.03, "{}", c.time());
+    }
+
+    #[test]
+    fn clock_with_a_stuck_device() {
+        let mut s = Sound::new(60.0);
+        s.dead = (2.0, 5.0);
+        let mut c = Clock::new(0.0, s.heard());
+        run(&mut c, &mut s, 2.4, false);
+        assert!(!c.stuck());
+        while s.now < 4.9 {
+            s.pass(0.005);
+            c.step(s.now, s.heard());
+            if c.stuck() {
+                s.pos = c.time() + s.queue;
+                c.moved(s.heard());
+            }
+        }
+        // It went on without the sound, and is in step with it when it is back.
+        assert!(c.stuck() && c.time() > 4.2, "{}", c.time());
+        run(&mut c, &mut s, 5.3, false);
+        assert!(!c.stuck() && off(&c, &s) < 0.03);
+        // Stuck from the first moment: the movie still passes.
+        let mut c = Clock::new(0.0, Some(-0.1));
+        for i in 1..1000 {
+            c.step(i as f64 * 0.01, Some(-0.1));
+        }
+        assert!(c.time() > 9.0);
     }
 
     #[test]
@@ -474,7 +671,7 @@ mod tests {
         std::fs::create_dir_all(&out).unwrap();
         let data = std::fs::read(path).unwrap();
         let t0 = std::time::Instant::now();
-        let (mut m, sound) = open(1, "dump", data, 0.0).expect("open");
+        let (mut m, sound) = open(1, "dump", data).expect("open");
         println!("opened in {:.0} ms, {:?}, sound {:.4} s", t0.elapsed().as_secs_f64() * 1e3, m.size, m.duration);
         match sound {
             Ok((pcm, rate, ch)) => {

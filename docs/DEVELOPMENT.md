@@ -1768,13 +1768,37 @@ is new, and nothing is written to disk.
   gives the whole sound as 16-bit PCM. Each call has its own autorelease pool: the run loop has none.
 - **`mp4.rs`**: VideoToolbox reads no files, so this finds the frames in the MP4. Every offset and count is checked.
 - **Colors:** the files don't name a matrix. BT.601, video range, nearest chroma is what Windows shows.
-- **Start:** the picture starts when the movie's sound is heard (after decoding it, and after the sound already queued).
-  Windows still starts its clock before decoding.
+- **Start:** the picture starts when the movie's sound is heard (after decoding it, and after the sound already queued);
+  on Windows too since the next section.
 - **Damaged files:** a file that can't be opened is skipped at once; on macOS a frame that can't be decoded ends the movie
   there ("can't play on" in the log). The game gets its finish notification either way.
 - **Tests:** `RE4_MOVIE_SYNC=1` prints, for each movie frame shown, the time, the frame's own time and how far its sound is.
   `RE4_MOVIE=../Documents/x.m4v` plays a file of the home folder. `movie_dump` (an ignored unit test, see `movie.rs`)
   writes a movie's frames and sound, to compare two systems' decoders.
+
+## 2026-12-19: a movie's picture follows its sound
+
+- **Was:** the picture ran on the computer's clock. Windows started that clock before decoding the sound (200 ms behind for
+  the whole movie), and on every system a moment in which the game stood still left the sound behind for good: the output
+  queue holds 70-140 ms, and what doesn't play in time isn't skipped. Stalls of 1.4 s and 0.6 s: 2.0 s behind on Windows,
+  and the movie ended before its sound.
+- **Now:** `Clock` in `movie.rs`, the same on every system. While there is a sound, the picture is where the sound that is
+  heard is (`audio::movie_heard`): less than 0.1 s off, it gets there little by little (what is heard moves on in steps,
+  the picture mustn't); further off, at once, or it waits. It never goes back. Without a sound, after it, or without
+  a sound device, the computer's clock counts. A sound that stands still for 0.5 s (a stuck device) isn't waited for: its
+  place is moved along, so that it is in step when the device goes on.
+- **Measured** (sound behind the picture, opening movie and ending; stalls of 1.4 s at 5 s and 0.6 s at 12 s):
+
+  | | usual | furthest | after a stall |
+  |---|---|---|---|
+  | Windows before | 204 ms | 210 ms | 1.5 s, then 2.0 s, for good |
+  | Windows | -3 to -7 ms | -70 ms (one frame) | in step with the first picture |
+  | macOS | -11 to -13 ms | -37 ms | in step with the first picture |
+
+- **Tests:** `RE4_MOVIE_STALL=5:1.4,12:0.6` makes the game stand still for 1.4 s at 5 s into a movie and 0.6 s at 12 s;
+  with `RE4_MOVIE_SYNC=1` the lines after it show how far the sound is. `SDL_AUDIO_DRIVER=none` runs without a sound device.
+  Unit tests (`clock_...` in `movie.rs`) play a sound through a queue as the game's: stalls, no sound, a sound shorter than
+  the picture, a stuck device.
 
 ### Next
 
@@ -1782,4 +1806,4 @@ is new, and nothing is written to disk.
 - The Deck's trackpad: check Gaming Mode, aim and menu clicks.
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.
-- Movies: Linux and the Deck (a decoder in `movie.rs`). On Windows the sound is 130-180 ms behind the picture: start the clock as macOS does (`start_movie`).
+- Movies: Linux and the Deck (a decoder in `movie.rs`).

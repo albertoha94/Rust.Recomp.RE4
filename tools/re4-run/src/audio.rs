@@ -471,10 +471,20 @@ pub fn queued(h: &Host) -> f64 {
     h.audio.out.as_ref().map_or(0.0, |q| q.size() as f64 / 4.0 / OUT_RATE as f64)
 }
 
-/// How far into a movie its sound is heard now (None: it ended or has none).
+/// How far into a movie its sound is heard now (None: it ended, or there is
+/// none or nothing to hear it with).
 pub fn movie_heard(h: &Host, obj: u32) -> Option<f64> {
+    h.audio.out.as_ref()?;
     let p = h.audio.players.iter().find(|p| p.obj == obj && p.playing)?;
     Some(p.pos / p.rate as f64 - queued(h))
+}
+
+/// Moves a movie's sound so that `t` seconds into it are heard now.
+pub fn set_movie_sound(h: &mut Host, obj: u32, t: f64) {
+    let t = t + queued(h);
+    if let Some(p) = player(h, obj) {
+        p.pos = (t.max(0.0) * p.rate as f64).floor();
+    }
 }
 
 /// Drops a movie's sound (it ended or was skipped).
