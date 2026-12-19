@@ -569,11 +569,17 @@ fn start_movie(h: &mut Host, p: u32) {
     }
     let opened = h.fs.read_all(&url).ok_or_else(|| format!("{url}: not found")).and_then(|d| crate::movie::open(p, &name, d, h.ui.now()));
     match opened {
-        Ok((m, sound)) => {
+        Ok((mut m, sound)) => {
             let f = h.gfx.as_ref().map_or(0, |g| g.frames);
-            h.ui.log.push(format!("movie {name}: {}x{}, {:.1} s{}, from frame {f}", m.size.0, m.size.1, m.duration, if sound.is_some() { ", sound" } else { "" }));
-            if let Some(snd) = sound {
+            h.ui.log.push(format!("movie {name}: {}x{}, {:.1} s{}, from frame {f}", m.size.0, m.size.1, m.duration, match &sound { Ok(_) => ", sound".into(), Err(e) => format!(", no sound ({e})") }));
+            if let Ok(snd) = sound {
                 crate::audio::play_movie_sound(h, p, snd);
+            }
+            // Decoding the sound took a moment, and what is queued is heard
+            // first: the picture starts with the movie's sound.
+            // (Windows starts it when the file was asked for, as it did.)
+            if !cfg!(windows) {
+                m.start = h.ui.now() + crate::audio::queued(h);
             }
             end_movie(h); // one at a time
             h.ui.movie = Some(m);
@@ -623,7 +629,10 @@ fn movie_frame(h: &mut Host) {
         let name = m.name.clone();
         let shown = m.frames_shown;
         let f = h.gfx.as_ref().map_or(0, |g| g.frames);
-        h.ui.log.push(format!("movie {name} ended at frame {f} ({shown} frames shown)"));
+        h.ui.log.push(match m.failed() {
+            Some(e) => format!("movie {name}: can't play on ({e}), skipped at frame {f} ({shown} frames shown)"),
+            None => format!("movie {name} ended at frame {f} ({shown} frames shown)"),
+        });
         end_movie(h);
         return;
     }
@@ -639,10 +648,17 @@ fn movie_frame(h: &mut Host) {
     if let Some(m) = h.ui.movie.as_mut() {
         m.rgb = rgb;
     }
+    if let Some(m) = h.ui.movie.as_ref().filter(|_| MOVIE_SYNC.with(|s| *s)) {
+        let heard = crate::audio::movie_heard(h, m.player).map_or("-".into(), |s| format!("{s:.4}"));
+        println!("movie sync: shown at {:.4} s, frame of {:.4} s, sound heard {heard} s", h.ui.now() - m.start, m.frame_time);
+    }
     after_present(h);
 }
 
 thread_local! {
+    /// RE4_MOVIE_SYNC=1: for each movie frame shown, the time, the frame's own
+    /// time and how far its sound is.
+    static MOVIE_SYNC: bool = std::env::var("RE4_MOVIE_SYNC").is_ok_and(|v| v == "1");
     /// RE4_HEAP=N: heap report every N presented frames (default 600).
     static HEAP_EVERY: u64 = std::env::var("RE4_HEAP").ok().and_then(|v| v.parse().ok()).filter(|&n| n > 0).unwrap_or(600);
 }

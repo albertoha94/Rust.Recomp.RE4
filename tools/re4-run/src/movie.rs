@@ -2,24 +2,68 @@
 //! `buki.m4v`, `ending.m4v` in the app bundle, H.264 Baseline 480 x 320 at
 //! 30 fps with AAC sound, in an MP4 file.
 //!
-//! Windows decodes them (Media Foundation, the system's own H.264 and AAC
-//! decoders; nothing is bundled). Two source readers read the file from
-//! memory: one turns the sound into 16-bit PCM at once, played as an
-//! AVAudioPlayer-like player in audio.rs (keyed by the movie player object);
-//! the other gives RGB32 frames one at a time as playback time passes.
-//! uikit.rs's run loop shows each new frame full screen (gfx.rs `show_movie`)
-//! instead of the game's frames, and posts
-//! `MPMoviePlayerPlaybackDidFinishNotification` at the end or when the player
-//! skips it (a click, a tap, Enter, Space, Esc or a controller button).
+//! The system's own H.264 and AAC decoders decode them, from memory; nothing
+//! is bundled:
+//! - Windows: Media Foundation (`mf` below). Two source readers: one for the
+//!   sound, one for RGB32 frames.
+//! - macOS: VideoToolbox and AudioToolbox (movie_mac.rs; mp4.rs finds the
+//!   frames in the file), with NV12 frames.
+//! - Elsewhere there is none yet: `open` fails and the movie is skipped
+//!   (finished at once). Another decoder is a `Video` and a `decode`.
 //!
-//! Other systems have no decoder here yet: `open` fails and the movie is
-//! skipped (finished at once), as before.
+//! The sound is turned into 16-bit PCM at once, played as an AVAudioPlayer-like
+//! player in audio.rs (keyed by the movie player object); the frames come one
+//! at a time as playback time passes. uikit.rs's run loop shows each new frame
+//! full screen (gfx.rs `show_movie`) instead of the game's frames, and posts
+//! `MPMoviePlayerPlaybackDidFinishNotification` at the end or when the player
+//! skips it (a click, a tap, Enter, Space, Esc or a controller button). A file
+//! that can't be decoded is skipped the same way, on macOS from its middle too.
 //!
 //! `--no-movies` skips them at once on every system (scripted runs: a movie's
 //! frames count as presented frames, so they move every scripted frame number).
 
 /// Sound of a movie: interleaved i16, rate, channels.
 pub type Sound = (Vec<i16>, u32, u32);
+
+/// A movie's pictures from a system's decoder, read one frame ahead.
+pub trait Video {
+    fn size(&self) -> (u32, u32);
+    /// When the frame read ahead is shown, in seconds (None: no more).
+    fn next_time(&self) -> Option<f64>;
+    /// The end of the last frame read so far, in seconds.
+    fn end(&self) -> f64;
+    /// The frame read ahead, as the decoder gave it.
+    fn take(&mut self) -> Vec<u8>;
+    /// Reads the next frame ahead.
+    fn read_next(&mut self);
+    /// A frame from `take` -> RGB rows top down.
+    fn to_rgb(&self, src: &[u8], out: &mut Vec<u8>);
+    /// Why the decoder gave up before the end, if it did.
+    fn failed(&self) -> Option<&str> {
+        None
+    }
+}
+
+/// A file's pictures, and its whole sound (or why there is none).
+type Decoded = (Box<dyn Video>, Result<Sound, String>);
+
+/// The system's decoder.
+#[cfg(windows)]
+fn decode(data: Vec<u8>) -> Result<Decoded, String> {
+    let sound = mf::sound(&data);
+    Ok((Box::new(mf::Video::open(&data)?), sound))
+}
+
+#[cfg(target_os = "macos")]
+fn decode(data: Vec<u8>) -> Result<Decoded, String> {
+    let sound = crate::movie_mac::sound(&data);
+    Ok((Box::new(crate::movie_mac::Video::open(data)?), sound))
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn decode(_data: Vec<u8>) -> Result<Decoded, String> {
+    Err("no video decoder on this system yet".into())
+}
 
 pub struct Movie {
     /// The MPMoviePlayerController.
@@ -34,76 +78,59 @@ pub struct Movie {
     /// Host time when it started.
     pub start: f64,
     pub frames_shown: u64,
-    #[cfg(windows)]
-    video: mf::Video,
+    /// When the newest frame is shown, in seconds into the movie.
+    pub frame_time: f64,
+    video: Box<dyn Video>,
 }
 
 /// Reads a movie file: its picture stream and its decoded sound.
-#[cfg(windows)]
-pub fn open(player: u32, name: &str, data: Vec<u8>, now: f64) -> Result<(Movie, Option<Sound>), String> {
-    let sound = mf::sound(&data).ok();
-    let video = mf::Video::open(&data)?;
-    let size = video.size;
-    let sound_len = sound.as_ref().map_or(0.0, |(p, r, c)| p.len() as f64 / (*c).max(1) as f64 / (*r).max(1) as f64);
-    let duration = sound_len;
-    let movie = Movie {
-        player,
-        name: name.to_string(),
-        rgb: vec![0; (size.0 * size.1 * 3) as usize],
-        size,
-        duration,
-        start: now,
-        frames_shown: 0,
-        video,
-    };
-    Ok((movie, sound))
-}
-
-#[cfg(not(windows))]
-pub fn open(_player: u32, _name: &str, _data: Vec<u8>, _now: f64) -> Result<(Movie, Option<Sound>), String> {
-    Err("no video decoder on this system yet".into())
+pub fn open(player: u32, name: &str, data: Vec<u8>, now: f64) -> Result<(Movie, Result<Sound, String>), String> {
+    let (video, sound) = decode(data)?;
+    let duration = sound.as_ref().map_or(0.0, |(p, r, c)| p.len() as f64 / (*c).max(1) as f64 / (*r).max(1) as f64);
+    Ok((Movie::new(player, name, video, duration, now), sound))
 }
 
 impl Movie {
+    fn new(player: u32, name: &str, video: Box<dyn Video>, duration: f64, now: f64) -> Movie {
+        let size = video.size();
+        let rgb = vec![0; (size.0 * size.1 * 3) as usize];
+        Movie { player, name: name.to_string(), rgb, size, duration, start: now, frames_shown: 0, frame_time: 0.0, video }
+    }
+
     /// Takes every frame due at `t` seconds into the movie; keeps the last
     /// one. Returns whether a new one came out.
     pub fn advance(&mut self, t: f64) -> bool {
-        #[cfg(windows)]
-        {
-            let mut got = false;
-            while let Some(f) = self.video.pending.take_if(|f| f.0 <= t) {
-                self.video.read_next();
-                // Only the last one due is converted.
-                if self.video.pending.as_ref().is_none_or(|n| n.0 > t) {
-                    self.video.to_rgb(&f.1, &mut self.rgb);
-                    got = true;
-                }
+        let mut got = false;
+        while let Some(time) = self.video.next_time().filter(|&n| n <= t) {
+            let f = self.video.take();
+            self.video.read_next();
+            // Only the last one due is converted.
+            if self.video.next_time().is_none_or(|n| n > t) {
+                self.video.to_rgb(&f, &mut self.rgb);
+                self.frame_time = time;
+                got = true;
             }
-            got
         }
-        #[cfg(not(windows))]
-        {
-            let _ = t;
-            false
-        }
+        got
+    }
+
+    /// Why the decoder gave up in the middle: the movie is over then.
+    pub fn failed(&self) -> Option<&str> {
+        self.video.failed()
     }
 
     /// Seconds into the movie when it ends: after the last frame and the
     /// sound (None while frames are still to come).
     fn end(&self) -> Option<f64> {
-        #[cfg(windows)]
-        return self.video.pending.is_none().then(|| self.video.end.max(self.duration));
-        #[cfg(not(windows))]
-        Some(self.duration)
+        if self.failed().is_some() {
+            return Some(0.0);
+        }
+        self.video.next_time().is_none().then(|| self.video.end().max(self.duration))
     }
 
     /// Host time of the next frame (or of the end).
     pub fn next_at(&self) -> Option<f64> {
-        #[cfg(windows)]
-        if let Some(f) = &self.video.pending {
-            return Some(self.start + f.0);
-        }
-        self.end().map(|e| self.start + e)
+        self.video.next_time().or_else(|| self.end()).map(|t| self.start + t)
     }
 
     pub fn done(&self, t: f64) -> bool {
@@ -111,8 +138,40 @@ impl Movie {
     }
 }
 
+/// Bytes of an NV12 picture with packed rows.
+#[cfg(any(target_os = "macos", test))]
+pub fn nv12_len(w: usize, h: usize) -> usize {
+    w * h + w.div_ceil(2) * 2 * h.div_ceil(2)
+}
+
+/// NV12 (a plane of Y, then one of Cb, Cr pairs at half size; packed rows) ->
+/// RGB rows top down. BT.601, video range, as Windows shows the movies (the
+/// files don't say which they are).
+#[cfg(any(target_os = "macos", test))]
+pub fn nv12_to_rgb(src: &[u8], (w, h): (u32, u32), out: &mut Vec<u8>) {
+    let (w, h) = (w as usize, h as usize);
+    out.resize(w * h * 3, 0);
+    if src.len() < nv12_len(w, h) {
+        return;
+    }
+    let (luma, chroma) = src.split_at(w * h);
+    for (y, row) in out.chunks_exact_mut(w * 3).enumerate() {
+        let c = &chroma[y / 2 * w.div_ceil(2) * 2..];
+        for (x, o) in row.chunks_exact_mut(3).enumerate() {
+            // 16.16 fixed point: 255 / 219, and BT.601's factors x 255 / 224.
+            let l = (luma[y * w + x] as i32 - 16) * 76309 + 32768;
+            let (u, v) = (c[x / 2 * 2] as i32 - 128, c[x / 2 * 2 + 1] as i32 - 128);
+            let px = [l + 104597 * v, l - 25675 * u - 53279 * v, l + 132201 * u];
+            for (o, p) in o.iter_mut().zip(px) {
+                *o = (p >> 16).clamp(0, 255) as u8;
+            }
+        }
+    }
+}
+
 #[cfg(windows)]
 mod mf {
+    use super::Video as _;
     use windows::core::{Interface, GUID};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
@@ -209,13 +268,13 @@ mod mf {
 
     pub struct Video {
         reader: IMFSourceReader,
-        pub size: (u32, u32),
+        size: (u32, u32),
         /// Bytes per row of the RGB32 frames; negative: rows bottom up.
         stride: i32,
         /// The end of the last frame read so far (seconds).
-        pub end: f64,
+        end: f64,
         /// The next frame (time in seconds, RGB32 bytes), read ahead.
-        pub pending: Option<(f64, Vec<u8>)>,
+        pending: Option<(f64, Vec<u8>)>,
     }
 
     impl Video {
@@ -236,9 +295,27 @@ mod mf {
                 Ok(v)
             }
         }
+    }
+
+    impl super::Video for Video {
+        fn size(&self) -> (u32, u32) {
+            self.size
+        }
+
+        fn next_time(&self) -> Option<f64> {
+            self.pending.as_ref().map(|f| f.0)
+        }
+
+        fn end(&self) -> f64 {
+            self.end
+        }
+
+        fn take(&mut self) -> Vec<u8> {
+            self.pending.take().map(|f| f.1).unwrap_or_default()
+        }
 
         /// Reads the next frame into `pending` (None at the end).
-        pub fn read_next(&mut self) {
+        fn read_next(&mut self) {
             unsafe {
                 loop {
                     let (mut flags, mut sample) = (0u32, None);
@@ -261,7 +338,7 @@ mod mf {
         }
 
         /// RGB32 (B, G, R, x) -> RGB rows top down.
-        pub fn to_rgb(&self, src: &[u8], out: &mut Vec<u8>) {
+        fn to_rgb(&self, src: &[u8], out: &mut Vec<u8>) {
             let (w, h) = (self.size.0 as usize, self.size.1 as usize);
             out.resize(w * h * 3, 0);
             let pitch = self.stride.unsigned_abs() as usize;
@@ -273,5 +350,163 @@ mod mf {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `left` frames at 30 fps, each one byte: its number.
+    struct Fake {
+        at: usize,
+        left: usize,
+        fail: bool,
+    }
+
+    impl Video for Fake {
+        fn size(&self) -> (u32, u32) {
+            (2, 2)
+        }
+        fn next_time(&self) -> Option<f64> {
+            (self.left > 0).then_some(self.at as f64 / 30.0)
+        }
+        fn end(&self) -> f64 {
+            (self.at + 1) as f64 / 30.0
+        }
+        fn take(&mut self) -> Vec<u8> {
+            vec![self.at as u8]
+        }
+        fn read_next(&mut self) {
+            self.left -= 1;
+            if self.left > 0 {
+                self.at += 1;
+            }
+        }
+        fn to_rgb(&self, src: &[u8], out: &mut Vec<u8>) {
+            *out = src.to_vec();
+        }
+        fn failed(&self) -> Option<&str> {
+            (self.fail && self.left == 0).then_some("broken")
+        }
+    }
+
+    fn movie(left: usize, sound: f64, fail: bool) -> Movie {
+        Movie::new(1, "test", Box::new(Fake { at: 0, left, fail }), sound, 10.0)
+    }
+
+    #[test]
+    fn frames_by_time() {
+        let mut m = movie(30, 0.5, false);
+        assert_eq!(m.next_at(), Some(10.0));
+        assert!(m.advance(0.0));
+        assert_eq!(m.rgb, [0]);
+        // Nothing new yet; then the newest of several due.
+        assert!(!m.advance(0.03));
+        assert!(m.advance(0.21));
+        assert_eq!(m.rgb, [6]);
+        assert!(!m.done(0.9));
+        assert!(m.advance(0.99));
+        assert_eq!(m.rgb, [29]);
+        // The last frame stays for its own time.
+        assert!(!m.done(0.99) && m.done(1.0));
+        assert_eq!(m.next_at(), Some(11.0));
+    }
+
+    #[test]
+    fn waits_for_the_sound() {
+        let mut m = movie(3, 2.0, false);
+        m.advance(1.0);
+        assert!(!m.done(1.9) && m.done(2.0));
+        assert_eq!(m.next_at(), Some(12.0));
+    }
+
+    #[test]
+    fn a_failure_ends_it() {
+        let mut m = movie(3, 2.0, true);
+        assert!(m.advance(0.04));
+        assert!(m.failed().is_none() && !m.done(0.05));
+        m.advance(0.2);
+        assert!(m.failed().is_some() && m.done(0.2));
+    }
+
+    #[test]
+    fn colors() {
+        let rgb = |y: u8, u: u8, v: u8| {
+            let mut out = Vec::new();
+            nv12_to_rgb(&[y, y, y, y, u, v], (2, 2), &mut out);
+            assert!(out.chunks(3).all(|p| p == &out[..3]));
+            [out[0], out[1], out[2]]
+        };
+        assert_eq!(rgb(16, 128, 128), [0, 0, 0]);
+        assert_eq!(rgb(235, 128, 128), [255, 255, 255]);
+        assert_eq!(rgb(0, 128, 128), [0, 0, 0]);
+        assert_eq!(rgb(255, 128, 128), [255, 255, 255]);
+        // BT.601's red, green and blue.
+        for (yuv, want) in [((81, 90, 240), [255, 0, 0]), ((145, 54, 34), [0, 255, 0]), ((41, 240, 110), [0, 0, 255])] {
+            let got = rgb(yuv.0, yuv.1, yuv.2);
+            assert!(got.iter().zip(want).all(|(&g, w): (&u8, i32)| (g as i32 - w).abs() <= 2), "{yuv:?}: {got:?}");
+        }
+    }
+
+    #[test]
+    fn rows_and_columns() {
+        // 4 x 2: the top row is the brighter one, the right half redder.
+        let mut out = Vec::new();
+        nv12_to_rgb(&[200, 200, 200, 200, 50, 50, 50, 50, 128, 128, 128, 200], (4, 2), &mut out);
+        let p = |x: usize, y: usize| out[(y * 4 + x) * 3..][..3].to_vec();
+        assert!(p(0, 0)[0] > p(0, 1)[0] && p(0, 0) == p(1, 0) && p(2, 0) == p(3, 0));
+        assert!(p(2, 1)[0] > p(1, 1)[0] + 50);
+        // A short picture: no panic.
+        nv12_to_rgb(&[1, 2, 3], (4, 2), &mut out);
+        assert_eq!(out.len(), 24);
+    }
+
+    /// Not a check: decodes the file RE4_MOVIE_FILE with the system's decoder
+    /// into the folder RE4_MOVIE_OUT (sound.wav, every 10th frame and the last
+    /// one as .ppm, times.txt), to compare two systems' decoders.
+    ///   cargo test --release -p re4-run --features dll -- --ignored --nocapture movie_dump
+    #[test]
+    #[ignore]
+    fn movie_dump() {
+        let path = std::env::var("RE4_MOVIE_FILE").expect("RE4_MOVIE_FILE");
+        let out = std::path::PathBuf::from(std::env::var("RE4_MOVIE_OUT").expect("RE4_MOVIE_OUT"));
+        std::fs::create_dir_all(&out).unwrap();
+        let data = std::fs::read(path).unwrap();
+        let t0 = std::time::Instant::now();
+        let (mut m, sound) = open(1, "dump", data, 0.0).expect("open");
+        println!("opened in {:.0} ms, {:?}, sound {:.4} s", t0.elapsed().as_secs_f64() * 1e3, m.size, m.duration);
+        match sound {
+            Ok((pcm, rate, ch)) => {
+                let n = pcm.len() as u32 * 2;
+                println!("sound: {rate} Hz, {ch} channels, {} frames, peak {}", pcm.len() as u32 / ch, pcm.iter().map(|s| s.unsigned_abs()).max().unwrap());
+                let mut w = b"RIFF".to_vec();
+                w.extend((n + 36).to_le_bytes());
+                w.extend(b"WAVEfmt \x10\0\0\0\x01\0");
+                w.extend((ch as u16).to_le_bytes());
+                w.extend(rate.to_le_bytes());
+                w.extend((rate * ch * 2).to_le_bytes());
+                w.extend((ch as u16 * 2).to_le_bytes());
+                w.extend(b"\x10\0data");
+                w.extend(n.to_le_bytes());
+                w.extend(pcm.iter().flat_map(|s| s.to_le_bytes()));
+                std::fs::write(out.join("sound.wav"), w).unwrap();
+            }
+            Err(e) => println!("no sound: {e}"),
+        }
+        let (mut times, mut n, mut t) = (String::new(), 0, 0.0);
+        while let Some(next) = m.video.next_time() {
+            t = next;
+            m.advance(t);
+            times += &format!("{n} {t:.5}\n");
+            if n % 10 == 0 || m.video.next_time().is_none() {
+                let mut ppm = format!("P6 {} {} 255\n", m.size.0, m.size.1).into_bytes();
+                ppm.extend(&m.rgb);
+                std::fs::write(out.join(format!("{n:04}.ppm")), ppm).unwrap();
+            }
+            n += 1;
+        }
+        println!("{n} frames, last at {t:.4} s, end {:?}, failed {:?}, {:.2} s in all", m.end(), m.failed(), t0.elapsed().as_secs_f64());
+        std::fs::write(out.join("times.txt"), times).unwrap();
     }
 }

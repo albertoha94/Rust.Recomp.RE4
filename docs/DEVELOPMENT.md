@@ -230,7 +230,7 @@ Scripted runs: the boot movie's ~1,200 frames move every scripted frame number, 
 `--no-movies` (skip at once, as before). Scripted `--key` presses now go through the same path as window events
 (`input::due_script`), so they skip movies too.
 
-Linux / macOS: movies are skipped until a system decoder is wired there (GStreamer / AVFoundation).
+macOS plays them since 2026-12-19 ("movies on macOS" below). Linux skips them until a system decoder is wired there.
 
 ## 2026-12-04: controls checked
 
@@ -1755,9 +1755,31 @@ lines and shows the manifest's text, the textures steps work without a window, a
 
 **Not checked:** the box on the Mac and on Linux, and a computer that really has no OpenGL 2.1.
 
+## 2026-12-19: movies on macOS
+
+The Mac plays the four movies now, with the system's own decoders, from the file in memory. Nothing is bundled, no crate
+is new, and nothing is written to disk.
+
+- **`movie.rs`** keeps what every system shares: the timing (`Movie`), NV12 to RGB, and the `Video` trait a decoder fills in
+  (`size`, `next_time`, `end`, `take`, `read_next`, `to_rgb`, `failed`). `decode` picks the system's one. Linux has none yet:
+  its decoder goes in there, beside the others.
+- **`movie_mac.rs`** (plain C functions, macOS 10.10 or later; the app asks for 11): VideoToolbox gives video-range NV12, one
+  frame at a time, the callback done before the call returns. AudioToolbox (`AudioFileOpenWithCallbacks`, `ExtAudioFile`)
+  gives the whole sound as 16-bit PCM. Each call has its own autorelease pool: the run loop has none.
+- **`mp4.rs`**: VideoToolbox reads no files, so this finds the frames in the MP4. Every offset and count is checked.
+- **Colors:** the files don't name a matrix. BT.601, video range, nearest chroma is what Windows shows.
+- **Start:** the picture starts when the movie's sound is heard (after decoding it, and after the sound already queued).
+  Windows still starts its clock before decoding.
+- **Damaged files:** a file that can't be opened is skipped at once; on macOS a frame that can't be decoded ends the movie
+  there ("can't play on" in the log). The game gets its finish notification either way.
+- **Tests:** `RE4_MOVIE_SYNC=1` prints, for each movie frame shown, the time, the frame's own time and how far its sound is.
+  `RE4_MOVIE=../Documents/x.m4v` plays a file of the home folder. `movie_dump` (an ignored unit test, see `movie.rs`)
+  writes a movie's frames and sound, to compare two systems' decoders.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
 - The Deck's trackpad: check Gaming Mode, aim and menu clicks.
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.
+- Movies: Linux and the Deck (a decoder in `movie.rs`). On Windows the sound is 130-180 ms behind the picture: start the clock as macOS does (`start_movie`).

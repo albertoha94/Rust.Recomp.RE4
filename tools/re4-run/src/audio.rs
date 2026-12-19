@@ -466,6 +466,17 @@ pub fn play_movie_sound(h: &mut Host, obj: u32, (pcm, rate, channels): crate::mo
     h.audio.players.push(Player { obj, pcm, rate, channels, pos: 0.0, playing: true, volume: 1.0, loops: 0, delegate: 0 });
 }
 
+/// Seconds of sound sent to the output but not played yet.
+pub fn queued(h: &Host) -> f64 {
+    h.audio.out.as_ref().map_or(0.0, |q| q.size() as f64 / 4.0 / OUT_RATE as f64)
+}
+
+/// How far into a movie its sound is heard now (None: it ended or has none).
+pub fn movie_heard(h: &Host, obj: u32) -> Option<f64> {
+    let p = h.audio.players.iter().find(|p| p.obj == obj && p.playing)?;
+    Some(p.pos / p.rate as f64 - queued(h))
+}
+
 /// Drops a movie's sound (it ended or was skipped).
 pub fn stop_movie_sound(h: &mut Host, obj: u32) {
     h.audio.players.retain(|p| p.obj != obj);

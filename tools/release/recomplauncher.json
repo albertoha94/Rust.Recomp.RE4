@@ -73,7 +73,7 @@
     {
       "id": "movies",
       "label": "Movies",
-      "help": "The game's video scenes. They can be skipped while they play, too. Only the Windows version plays them for now.",
+      "help": "The game's video scenes. They can be skipped while they play, too. The Linux version skips them for now.",
       "in": "args",
       "choices": [
         { "label": "On", "args": [] },
