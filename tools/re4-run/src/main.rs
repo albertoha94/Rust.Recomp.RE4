@@ -33,6 +33,7 @@ mod gfx;
 mod gles;
 mod nsfile;
 mod objc;
+mod options;
 mod palette;
 mod systext;
 mod import;
@@ -923,7 +924,7 @@ fn trace_setup() {
     let list = std::env::var("RE4_TRACE_FN").unwrap_or_default();
     let traced: std::collections::HashSet<u32> =
         list.split(',').filter_map(|v| u32::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()).collect();
-    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW, LASER_MOVE_Z, OPTION_CLEARED].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()).chain(map::hooks().iter()).chain([achievements::SAVE].iter()) {
+    for &a in traced.iter().chain([RENDER, lyt::DRAW].iter()).chain(STEP_ONLY.iter()).chain([MIS_DRAW, APP_MAIN, LASER_DRAW, LASER_MOVE_Z, OPTION_CLEARED].iter()).chain(font::HOOKS.iter()).chain(player::hooks().iter()).chain(map::hooks().iter()).chain(options::hooks().iter()).chain([achievements::SAVE].iter()) {
         add_hook(a);
     }
     let _ = TRACED.set(traced);
@@ -1034,6 +1035,12 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
         let this = (*c).r[0];
         map::on_enter(h, &mut *c, frame, addr, this);
+    }
+    if options::hooks().contains(&addr) {
+        let h = host();
+        let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
+        let this = (*c).r[0];
+        options::on_enter(h, &mut *c, frame, addr, this);
     }
     // The mouse is turning the aim: no lock-on (the function's "no").
     if addr == aim::LOCK_ON && !aim::takes_lock_on() {

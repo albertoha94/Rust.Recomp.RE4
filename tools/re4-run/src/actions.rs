@@ -153,6 +153,10 @@ pub enum Act {
     Move,
     /// Looking through a scope: zoom in and out.
     Zoom,
+    /// The options pages: left and right on a slider, and on a switch or a
+    /// value between arrows.
+    Adjust,
+    Change,
 }
 
 impl Act {
@@ -175,6 +179,8 @@ impl Act {
             Act::Discard => "Discard",
             Act::Move => "Move",
             Act::Zoom => "Zoom",
+            Act::Adjust => "Adjust",
+            Act::Change => "Change",
         }
     }
 
@@ -192,6 +198,7 @@ impl Act {
             Act::Move => Pad::Dpad,
             Act::MoveMap => Pad::LeftStick,
             Act::Zoom => Pad::RightStick,
+            Act::Adjust | Act::Change => Pad::DpadSides,
         }
     }
 
@@ -213,6 +220,7 @@ impl Act {
             Act::MoveMap => &["W", "A", "S", "D"],
             // The mouse wheel: `WHEEL`, not a key.
             Act::Zoom => &[WHEEL],
+            Act::Adjust | Act::Change => &["A", "D"],
         }
     }
 }
@@ -231,6 +239,8 @@ pub(crate) enum Pad {
     Pill(&'static str),
     /// The D-pad, up and down lit.
     Dpad,
+    /// The D-pad, left and right lit.
+    DpadSides,
     /// The right stick, with an up and a down arrow.
     RightStick,
     /// The left stick.
@@ -397,15 +407,17 @@ fn stick(ui: &mut Vec<Ui>, x: f32, cy: f32, name: &str) {
     ui.push(Ui::Label((c.0 - label_width(name, 9.0) / 2.0, cy), name.into(), 9.0, rgba(ACCENT_HI, 1.0)));
 }
 
-/// The D-pad with up and down lit, centred on `c`.
-fn dpad(ui: &mut Vec<Ui>, c: (f32, f32)) {
+/// The D-pad with up and down lit (`sides`: left and right), centred on `c`.
+fn dpad(ui: &mut Vec<Ui>, c: (f32, f32), sides: bool) {
     let k = PROMPT / 14.0;
     let (q, e, half) = (4.62 * k, 4.99 * k, PROMPT / 2.0);
     let (grey, hi) = (rgba(GREY, 1.0), rgba(ACCENT_HI, 1.0));
     ui.push(Ui::RoundRect([c.0 - half, c.1 - q / 2.0, PROMPT, q], 1.2, grey, grey));
     ui.push(Ui::RoundRect([c.0 - q / 2.0, c.1 - half, q, PROMPT], 1.2, grey, grey));
-    ui.push(Ui::RoundRect([c.0 - q / 2.0, c.1 - half, q, e], 1.0, hi, hi));
-    ui.push(Ui::RoundRect([c.0 - q / 2.0, c.1 + half - e, q, e], 1.0, hi, hi));
+    for start in [-half, half - e] {
+        let arm = if sides { [c.0 + start, c.1 - q / 2.0, e, q] } else { [c.0 - q / 2.0, c.1 + start, q, e] };
+        ui.push(Ui::RoundRect(arm, 1.0, hi, hi));
+    }
     ui.push(Ui::Rect([c.0 - q / 2.0, c.1 - q / 2.0, q, q], grey));
 }
 
@@ -413,8 +425,8 @@ fn dpad(ui: &mut Vec<Ui>, c: (f32, f32)) {
 /// (the controller in use's: PS5 shapes, Create / Options, Minus / Plus).
 pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
     use crate::controls_art as art;
-    if matches!(p, Pad::Dpad) {
-        dpad(ui, c);
+    if matches!(p, Pad::Dpad | Pad::DpadSides) {
+        dpad(ui, c, matches!(p, Pad::DpadSides));
         return;
     }
     let own = match (device(), p) {
@@ -454,7 +466,7 @@ pub(crate) fn pad_prompt(ui: &mut Vec<Ui>, p: Pad, c: (f32, f32)) {
                 ui.push(Ui::Rect([c.0 - 2.4, c.1 + dy - 0.4, 4.8, 0.8], hi));
             }
         }
-        Pad::Bumpers | Pad::Pill(_) | Pad::Dpad | Pad::RightStick | Pad::LeftStick => {}
+        Pad::Bumpers | Pad::Pill(_) | Pad::Dpad | Pad::DpadSides | Pad::RightStick | Pad::LeftStick => {}
     }
 }
 

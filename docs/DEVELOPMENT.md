@@ -1613,6 +1613,44 @@ a launcher that never answers, and one without `quiet` -> our notice at the main
 under `quiet`. Not checked live: a dropped connection (the reset runs at each connection's end, seen in the log; the unit
 test for it is Unix only). Mac and Deck: same code, not run.
 
+## 2026-12-18: the options pages with keys, controller and mouse
+
+They only had an OK button to leave, and sliders that only a finger or the mouse could drag. The user approved the mock and the
+rules (`DESIGN-CONTROLS.md`, "Options pages").
+
+**Found in the game**
+
+- **Which page:** the layouts have no names; the Draw call returns to 0x511e0 (Sound), 0xd558 (Controls), 0xc1d8 (Control settings),
+  0xc740 (Other settings), 0x45010 (Language), 0x5f430 and 0x5f454 (Test). The difficulty screen's OK isn't one of them.
+- **Slider** (`LYT_Cmp_Slider`): +0x90 knob, +0x94 bar, +0x98 its touch area, +0x9c / +0xa0 largest and smallest value, +0xa8 value,
+  +0xb0 the touch that holds it. Let go outside the touch area, it puts the old value back. **+0xb0 is never set before the first
+  touch**: until then it is whatever was in memory, so "not 0" doesn't mean held (`options.rs` `held` compares it with the fingers).
+- **A change** is `SetVal` (0x37728) and the page's own handler with (task, slider, 2). Sound's OK saves the copies its handlers keep.
+- A page's `Frame` hands out the touches after the hook at its start, and `SetVal` moves the knob's touch area at once. So a press on
+  the track only sets the value first; the same press then lands on the knob and the game drags it on.
+- Sound can still be used while it fades out after OK.
+- `save6.dat`: 0x54 icon layout, 0x55 BGM, 0x56 SFX, 0x6c transparency and 0x6e shake (16 bits), 0x70 inverted, 0x72 firearm, 0x73 knife.
+
+**Built**
+
+- `options.rs` (new): the pages, their rows, the 5 % steps, the held repeat, and the changes at the start of the page's step.
+- `lyt.rs` reads the page as it is drawn and names its root. `input.rs`: `page_input` (box, directions, wheel), `slider_touch`
+  (track, release), Back as OK, the pause menu's Options starting on Sound. Presses on these pages wait their turn, as on the
+  difficulty screen. OK spends a left / right that is held, or it would go on changing the value after the save.
+- `actions.rs`: "Adjust", "Change", and the D-pad with left and right lit.
+
+`RE4_OPTLOG=1` prints each slider change with its sound.
+
+**"Get more" removed** (user: it crashed the game). Main menu > Options > Get more (`BtnWebTo`, `OnWebTo` 0x55c90) goes to task 3,
+`Bio4_CTTask_Cloudia`: Capcom's app store page. It stops for good at `CACurrentMediaTime` (called from 0x10b658), an iOS function the
+port doesn't have. Nothing else in the game goes to task 3. `lyt.rs` `title_options` hides the button, switches it off and puts
+Language, with its touch areas, in its place before each draw (Draw return address 0x55b28; the page's animation moves them back).
+
+**Checked** (Windows, hidden runs on copies of a save): every page with the keyboard and a Steam Deck controller, the bar with PS5,
+Switch and Xbox labels, steps, hold, ends, wheel, track press, drag, release outside, right click, touch, 60 fps, the pause menu in a
+mission, and the saved bytes; Options without "Get more" (keys, mouse, touch, Deck labels).
+Difficulty screen, map, achievements and weapons list still work. Not tried on the Mac or the Deck.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).

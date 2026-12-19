@@ -24,7 +24,8 @@
 //! the event button's picture goes under the action message window with the
 //! key next to it (`event_prompt`); the title's "Tap" is hidden for the
 //! port's "Press any key" (`title_press`); the back button's pictures are
-//! hidden (`BACK`: the button still works, B / Esc press it); the gameplay
+//! hidden (`BACK`: the button still works, B / Esc press it); the main menu's
+//! Options has no "Get more" (`title_options`); the gameplay
 //! HUD's touch controls and the action button's red ring aren't drawn
 //! (`hide_hud`).
 //!
@@ -32,7 +33,7 @@
 //! every N); RE4_LYT=2 also the
 //! visible trees; RE4_LYT=3 also each root walked, every frame.
 
-use crate::Host;
+use crate::{options, Host};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -50,6 +51,10 @@ pub enum Kind {
     /// LYT_Cmp_PageControl: pages side by side, changed by a sideways swipe
     /// (the inventory's categories). Not focusable; input.rs swipes it.
     Page,
+    /// A slider that sets a value, and a value between two arrows: rows of the
+    /// options pages (options.rs makes them; the walk doesn't list them).
+    Level,
+    Arrows,
 }
 
 /// `doMsgProc` of each button class (vtable slot 11).
@@ -94,11 +99,14 @@ struct Lists {
     /// What is drawn where the achievement notice goes (`top_parts`).
     current_top: Vec<[f32; 4]>,
     last_top: Vec<[f32; 4]>,
+    /// The options page drawn (options.rs).
+    current_page: Option<options::Page>,
+    last_page: Option<options::Page>,
 }
 
 static LISTS: Mutex<Option<Lists>> = Mutex::new(None);
 
-fn name_of(h: &Host, o: u32) -> String {
+pub fn name_of(h: &Host, o: u32) -> String {
     let node = h.rd32(o + 8);
     if node == 0 || node < 0x1000 {
         return String::new();
@@ -118,11 +126,11 @@ fn kind_of(h: &Host, l: &mut Lists, o: u32) -> Option<Kind> {
     })
 }
 
-fn rect_of(h: &Host, o: u32) -> [f32; 4] {
+pub fn rect_of(h: &Host, o: u32) -> [f32; 4] {
     [0, 4, 8, 12].map(|k| h.rd32(o + 0x3c + k) as i32 as f32)
 }
 
-fn children(h: &Host, o: u32) -> Vec<u32> {
+pub fn children(h: &Host, o: u32) -> Vec<u32> {
     let (n, kids) = (h.rd32(o + 0x18), h.rd32(o + 0xc));
     if kids == 0 || n >= 256 {
         return Vec::new();
@@ -167,6 +175,13 @@ pub const STORE: &str = "BtnDate";
 /// address of the Draw call in `Bio4_CTTask_DiffTop::Render` (0xdfd8).
 pub const DIFFICULTY: &str = "DiffTop";
 const DIFFICULTY_LR: u32 = 0xe020;
+/// The main menu's Options (`Bio4_CTTask_TitleOption::Render`'s Draw call).
+const TITLE_OPTIONS_LR: u32 = 0x55b28;
+/// Its "Get more": Capcom's app store page (Cloudia), which needs parts of iOS
+/// the port doesn't have and servers that are gone. Pressing it froze the
+/// game.
+const GET_MORE: &str = "BtnWebTo";
+const LANGUAGE: &str = "BtnLanguage";
 /// Buttons the menu focus skips.
 pub const OFF_FOCUS: [&str; 2] = [MODE, STORE];
 
@@ -297,6 +312,7 @@ pub fn on_draw(h: &Host, this: u32, lr: u32) {
         l.last = std::mem::take(&mut l.current);
         l.last_roots = std::mem::take(&mut l.current_roots);
         l.last_top = std::mem::take(&mut l.current_top);
+        l.last_page = l.current_page.take();
         l.seen.clear();
         l.frame = frame;
         if lyt_log() > 0 && frame % lyt_every() == 0 {
@@ -309,12 +325,23 @@ pub fn on_draw(h: &Host, this: u32, lr: u32) {
     if hidden_part(h, this) || l.seen.contains(&this) || h.rd8(this + 0x51) == 0 {
         return;
     }
-    let root = if lr == DIFFICULTY_LR { DIFFICULTY.into() } else { name_of(h, this) };
+    let page = options::page_of(lr);
+    let root = match page {
+        Some(p) => p.root().into(),
+        None if lr == DIFFICULTY_LR => DIFFICULTY.into(),
+        None => name_of(h, this),
+    };
+    if let Some(p) = page {
+        l.current_page = Some(options::read(h, this, p));
+    }
     if root == "MesWinAct" {
         MES_WIN.store(this, Ordering::Relaxed);
     }
     event_prompt(h, this);
     title_press(h, this, frame);
+    if lr == TITLE_OPTIONS_LR {
+        title_options(h, this);
+    }
     if let Some(board) = find(h, this, BAG_BOARD, 0) {
         clear_board(h, board);
     }
@@ -368,6 +395,11 @@ pub fn taken() -> Vec<[f32; 4]> {
 /// The buttons on screen in the last presented frame.
 pub fn buttons() -> Vec<Btn> {
     LISTS.lock().unwrap().as_ref().map_or(Vec::new(), |l| l.last.clone())
+}
+
+/// The options page on screen in the last presented frame.
+pub fn options_page() -> Option<options::Page> {
+    LISTS.lock().unwrap().as_ref().and_then(|l| l.last_page.clone())
 }
 
 /// A cutscene's or message window's Next / Skip is on screen (in the last
@@ -502,6 +534,22 @@ fn set_touch(h: &Host, o: u32, r: [f32; 4], dx: i32, dy: i32) {
         let off = if off.0.abs() <= TOUCH_SLACK && off.1.abs() <= TOUCH_SLACK { off } else { def };
         h.wr32(o + xo, (x + off.0) as u32);
         h.wr32(o + yo, (y + off.1) as u32);
+    }
+}
+
+/// The main menu's Options without "Get more": hidden and switched off, with
+/// Language in its place. Before each draw: the page's animation puts the
+/// buttons back.
+fn title_options(h: &Host, root: u32) {
+    let Some(more) = find(h, root, GET_MORE, 0) else { return };
+    h.wr8(more + 0x50, 0);
+    h.wr8(more + 0x51, 0);
+    let Some(language) = find(h, root, LANGUAGE, 0) else { return };
+    let (to, r) = (rect_of(h, more), rect_of(h, language));
+    let (dx, dy) = ((to[0] - r[0]) as i32, (to[1] - r[1]) as i32);
+    if dx != 0 || dy != 0 {
+        shift_xy(h, language, dx, dy, 0);
+        set_touch(h, language, r, dx, dy);
     }
 }
 

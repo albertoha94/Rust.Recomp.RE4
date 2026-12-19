@@ -45,6 +45,9 @@
 //! `BtnOK`. A bar at the bottom left lists these for the screen (actions.rs).
 //! The inventory's Map page has no box: directions move the map, triggers,
 //! + / - and the wheel zoom (`map_input`, map.rs).
+//! The options pages (options.rs, `page_input`): the box goes over rows, up and
+//! down; left and right (held too) and the wheel change a slider, arrows or a
+//! switch; a press on a slider's track takes its knob there; Back presses OK.
 //! A right click goes back as Esc does, but never skips a cutscene or message
 //! and never quits. The title's "Press any key" takes any key or button
 //! (`title_key`) and taps the screen. Touchscreen taps press what they touch
@@ -80,6 +83,7 @@ use crate::controls;
 use crate::lyt;
 use crate::map;
 use crate::notice;
+use crate::options;
 use crate::player;
 use crate::quit;
 use crate::touch;
@@ -197,12 +201,14 @@ struct State {
     /// Game step (onTick) count when finger 3 last went down: a release
     /// straight after it waits until TAP_STEPS steps have run.
     tap_down_step: Option<u64>,
-    /// The difficulty screen: presses waiting for the one being played.
+    /// The difficulty screen and the options pages: presses waiting for the one being played.
     presses: Vec<lyt::Btn>,
     /// The device of the last input: the prompts are drawn for it.
     scheme: Scheme,
     /// The inventory's Map page.
     map: OnMap,
+    /// The options page.
+    page: OnPage,
     /// The right stick's zoom direction held while scoped (+1 in, -1 out)
     /// and when it steps again.
     zoom_dir: i32,
@@ -261,6 +267,20 @@ struct OnMap {
     a_drags: bool,
     /// When "+" or "-" went down.
     since: Option<f64>,
+}
+
+/// The options page's own input (options.rs).
+#[derive(Default)]
+struct OnPage {
+    /// The page the box was last on.
+    which: Option<options::Which>,
+    /// Up or down has been held since before it came: nothing until let go.
+    stale: bool,
+    /// Left or right held.
+    hold: options::Hold,
+    /// The slider a mouse button or a finger went down on: it keeps the box, and
+    /// the release.
+    drag: Option<String>,
 }
 
 /// The port's windows over the main menu.
@@ -1015,6 +1035,13 @@ fn is_primary(btns: &[lyt::Btn], b: &lyt::Btn) -> bool {
     b.enabled && (b.name == "BtnNext" || (b.root == lyt::TAKE_WINDOW && (b.name == lyt::TAKE_GET || only())))
 }
 
+/// The pause menu's Options: its box starts on Sound, the top row (the game
+/// lists Retry first).
+fn pause_options<'l, 'a>(list: &'l [&'a lyt::Btn]) -> Option<&'l &'a lyt::Btn> {
+    let has = |n: &str| list.iter().find(|b| b.name == n);
+    has("BtnRetry").and(has("BtnSound"))
+}
+
 /// The button a new screen's box starts on, when there is one: OK, Start,
 /// Yes, a chapter's Select, a cutscene's Next (Skip has its own key, B /
 /// Esc), "Take ...?"'s checkmark.
@@ -1068,10 +1095,15 @@ fn difficulty_arrows(btns: &[lyt::Btn]) -> Option<[&lyt::Btn; 2]> {
     Some([button("Dec")?, button("Inc")?])
 }
 
-/// `queue_press`, but on the difficulty screen a press that comes while
+/// `queue_press`, but on the difficulty screen and the options pages a press that comes while
 /// another is being played waits for it: quick ones all count, in order.
 fn press_in_turn(s: &mut State, frame: u64, b: &lyt::Btn) {
-    if b.root == lyt::DIFFICULTY && !(s.taps.is_empty() && s.presses.is_empty()) {
+    // (OK saves the page, which can still be used while it fades: a left or
+    // right still held would change a value after that.)
+    if options::on_page(b) && b.name == "BtnOK" {
+        s.page.hold.spend();
+    }
+    if (b.root == lyt::DIFFICULTY || options::on_page(b)) && !(s.taps.is_empty() && s.presses.is_empty()) {
         s.presses.push(b.clone());
     } else {
         queue_press(s, frame, b);
@@ -1182,6 +1214,11 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     if s.over_open && !main {
         close_over(s, now, frame);
     }
+    // An options page: its rows instead of its buttons.
+    let page = lyt::options_page();
+    if let Some(p) = &page {
+        btns = p.rows(&btns);
+    }
     let on_map = map::shown(frame);
     if on_map != s.map.on {
         turn_map(h, c, s, on_map);
@@ -1191,7 +1228,7 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     if s.over_open {
         over_input(h, c, s, frame, now);
     } else {
-        menu_input(h, c, s, frame, &btns, waits);
+        menu_input(h, c, s, frame, &btns, page.as_ref(), waits);
         // (A window opened just now: the finger or mouse that ended on it is spent.)
         s.released = None;
     }
@@ -1242,6 +1279,10 @@ fn close_over(s: &mut State, now: f64, frame: u64) {
 /// A held direction that moves now: at its press, then repeated.
 fn nav(s: &mut State, now: f64) -> Option<(i32, i32)> {
     let dir = menu_dir(s);
+    nav_to(s, dir, now)
+}
+
+fn nav_to(s: &mut State, dir: (i32, i32), now: f64) -> Option<(i32, i32)> {
     if dir == (0, 0) {
         s.nav_dir = dir;
         return None;
@@ -1404,8 +1445,110 @@ fn settling(s: &mut State, list: &[&lyt::Btn], now: f64) -> bool {
     now - *s.settle_since.get_or_insert(now) < if help { HELP_ALONE } else { SETTLE }
 }
 
+/// The box goes to a row of an options page. Left or right held is spent: it
+/// never changes the row it finds.
+fn select_row(s: &mut State, b: &lyt::Btn) {
+    if s.focus_name.as_ref() != Some(&b.name) {
+        s.page.hold.spend();
+    }
+    s.focus = Some(b.centre());
+    s.focus_name = Some(b.name.clone());
+}
+
+/// An options page that can be used: the pointer, the wheel and the directions
+/// (the presses are `menu_input`'s). `list` its rows.
+fn page_input(s: &mut State, frame: u64, page: &options::Page, list: &[&lyt::Btn], now: f64) {
+    use options::{Is, Which};
+    let row = |name: &str| list.iter().find(|b| b.name == name).copied();
+    // The pointer over a row; a slider that is held keeps the box.
+    let hover = s.hover.take();
+    let over = |p| page.row_at(p).and_then(|c| row(&c.name)).or_else(|| list.iter().find(|b| inside(b.rect, p)).copied());
+    let held = s.page.drag.clone();
+    if let Some(b) = held.as_deref().and_then(row).or_else(|| hover.and_then(over)) {
+        select_row(s, b);
+    }
+    // Up and down, and left and right where the rows are in two columns.
+    let (x, held_y) = menu_dir(s);
+    s.page.stale &= held_y != 0;
+    let y = if s.page.stale { 0 } else { held_y };
+    if held_y != 0 && x != 0 {
+        s.page.hold.spend();
+    }
+    let columns = page.which == Which::Language;
+    let to = (if columns { s.page.hold.fresh(x) } else { 0 }, y);
+    if let Some((dx, dy)) = nav_to(s, to, now) {
+        let cur = s.focus_name.clone().unwrap_or_default();
+        let next = if page.which.in_order() { options::next_row(list, &cur, dy) } else { row(&cur).and_then(|b| step(list, b.centre(), dx, dy)) };
+        if let Some(b) = next {
+            // (A direction that moved the box goes on moving it.)
+            s.focus = Some(b.centre());
+            s.focus_name = Some(b.name.clone());
+            if !columns {
+                s.page.hold.spend();
+            }
+        }
+    }
+    // Left and right on a slider, arrows or a switch.
+    let (n, press) = s.page.hold.go(if columns { 0 } else { x }, now, NAV_DELAY, NAV_REPEAT);
+    if let Some(control) = s.focus_name.as_deref().filter(|_| n != 0).and_then(|f| page.control(f)) {
+        if press {
+            log_input(|| format!("menu: {} {}, frame {frame}", control.name, if n > 0 { "right" } else { "left" }));
+        }
+        match &control.is {
+            Is::Slider { .. } => options::step(&control.name, n, press),
+            Is::Arrows(arrows) if press => press_in_turn(s, frame, &arrows[(n > 0) as usize]),
+            Is::Switch if press => row(&control.name).into_iter().for_each(|b| press_in_turn(s, frame, b)),
+            _ => {}
+        }
+    }
+    // The wheel: the slider under the mouse, else the row with the box.
+    let notches = std::mem::take(&mut s.wheel);
+    if notches != 0 && held.is_none() {
+        let under = s.mouse_at.and_then(|p| page.row_at(p)).filter(|c| matches!(c.is, Is::Slider { .. }));
+        if let Some(control) = under.or_else(|| page.control(s.focus_name.as_deref()?)) {
+            log_input(|| format!("menu: wheel {notches} on {}, frame {frame}", control.name));
+            match &control.is {
+                Is::Slider { .. } => {
+                    row(&control.name).into_iter().for_each(|b| select_row(s, b));
+                    options::step(&control.name, notches, true);
+                }
+                Is::Arrows(arrows) => (0..notches.abs()).for_each(|_| press_in_turn(s, frame, &arrows[(notches > 0) as usize])),
+                Is::Switch => {}
+            }
+        }
+    }
+}
+
+/// A mouse button or a finger on an options page's slider: down on its track, the
+/// knob comes under it (and the game drags it on); let go anywhere, it ends where
+/// the game keeps the value (outside the slider it put the old one back).
+/// Returns where the game gets the touch, in window points.
+fn slider_touch(h: &Host, s: &mut State, phase: u32, at: Option<(f32, f32)>, window: (f32, f32)) -> (f32, f32) {
+    let Some(at) = at.filter(|_| phase == 0 || phase == 3) else { return window };
+    let held = s.page.drag.take().filter(|_| phase == 3);
+    let Some(page) = lyt::options_page() else { return window };
+    if phase == 0 {
+        let control = page.row_at(at).filter(|_| options::ok(&lyt::buttons()).is_some());
+        if let Some(options::Control { name, is: options::Is::Slider { knob, .. }, .. }) = control {
+            s.page.drag = Some(name.clone());
+            if !inside(*knob, at) {
+                options::place(name, at.0);
+            }
+        }
+        return window;
+    }
+    match held.and_then(|name| page.control(&name).map(|c| c.is.clone())) {
+        Some(options::Is::Slider { area, .. }) => {
+            let x = at.0.clamp(area[0] + 1.0, area[0] + area[2] - 1.0);
+            let y = at.1.clamp(area[1] + 1.0, area[1] + area[3] - 1.0);
+            touch::landscape_to_window(h, x, y).unwrap_or(window)
+        }
+        _ => window,
+    }
+}
+
 /// The menu's own input: the game's buttons, and the port's round one.
-fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt::Btn], waits: bool) {
+fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt::Btn], page: Option<&options::Page>, waits: bool) {
     let now = h.ui.now();
     let mut list = focus_list(btns, s);
     if waits {
@@ -1419,7 +1562,14 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         names.push("#list");
     }
     let sig = names.join(",");
-    if sig != s.signature {
+    // An options page that opened (it can be used once it has rows).
+    let opened = page.filter(|p| !list.is_empty() && s.page.which != Some(p.which));
+    if page.is_none() || opened.is_some() {
+        options::forget();
+        s.page = OnPage { which: page.map(|p| p.which), stale: true, ..OnPage::default() };
+        s.page.hold.spend();
+    }
+    if sig != s.signature || opened.is_some() {
         // A cutscene or message window (Skip / Next) came up: every touch
         // still pending is let go first (cancelled, and the queued presses
         // dropped), so none of its buttons is left holding an old touch and
@@ -1450,6 +1600,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
             .iter()
             .find(|b| b.kind == lyt::Kind::Item)
             .or_else(|| list.iter().find(|b| preferred(b)))
+            .or_else(|| pause_options(&list))
             .or(list.first())
             .copied();
         // A menu over a list (the inventory's item menu: the game disables
@@ -1474,7 +1625,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         // The difficulty screen's Auto-aim switch comes and goes with the
         // difficulty: no popup, the box stays.
         let popup = popup.filter(|b| b.root != lyt::DIFFICULTY || keep.is_none());
-        let chosen = primary.or(popup).or(back_to_row).or(keep).or(first);
+        let chosen = opened.and_then(|p| p.first(&list)).or(primary).or(popup).or(back_to_row).or(keep).or(first);
         s.focus = chosen.map(|b| b.centre());
         s.focus_name = chosen.filter(|b| b.kind != lyt::Kind::Item).map(|b| b.name.clone());
         s.box_hidden = chosen.is_some_and(|b| is_primary(btns, b));
@@ -1491,6 +1642,10 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     if s.map.on {
         map_input(s, frame, btns, now);
     }
+    let on_page = page.filter(|_| !list.is_empty());
+    if let Some(p) = on_page {
+        page_input(s, frame, p, &list, now);
+    }
     // The pointer moved over a button: the box goes there.
     if let Some(p) = s.hover.take() {
         if let Some(b) = list.iter().find(|b| inside(b.rect, p)) {
@@ -1501,7 +1656,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     }
     let cur = s.focus.and_then(|f| resolve(&list, f));
     // Direction: a press moves once, holding repeats.
-    if let Some(dir) = nav(s, now) {
+    if let Some(dir) = if on_page.is_some() { None } else { nav(s, now) } {
         s.focus_name = None;
         // With the box hidden the first press only shows it where it is.
         let reveal = std::mem::take(&mut s.box_hidden);
@@ -1571,8 +1726,8 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     } else {
         s.title_go = false;
     }
-    // The difficulty screen: the next press waiting.
-    if difficulty_arrows(btns).is_none() {
+    // The difficulty screen, the options pages: the next press waiting.
+    if difficulty_arrows(btns).is_none() && options::ok(btns).is_none() {
         s.presses.clear();
     } else if s.taps.is_empty() && !s.presses.is_empty() {
         let b = s.presses.remove(0);
@@ -1591,6 +1746,10 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     }
     if confirm && !s.map.on {
         match cur {
+            // (A slider and arrows have left and right; an options page that is
+            // coming or going has nothing.)
+            Some(b) if matches!(b.kind, lyt::Kind::Level | lyt::Kind::Arrows) => {}
+            None if page.is_some() => {}
             Some(b) => {
                 log_input(|| format!("menu: press {} ({}), frame {frame}", b.name, b.root));
                 let b = b.clone();
@@ -1633,7 +1792,11 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
             let game = if b.name == lyt::MESSAGE_SKIP { format!(", {}", player::skip_state(h)) } else { String::new() };
             log_input(|| format!("menu: back {} ({}), frame {frame}, {} queued, fingers down {held:?}{game}", b.name, b.root, s.taps.len()));
             let b = b.clone();
-            queue_press(s, frame, &b);
+            if options::on_page(&b) {
+                press_in_turn(s, frame, &b);
+            } else {
+                queue_press(s, frame, &b);
+            }
         }
     }
     // OK: Menu presses the screen's OK.
@@ -1819,7 +1982,12 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         acts.push(Act::MoveMap);
     }
     if !list.is_empty() {
-        acts.push(if cur.is_some_and(|b| b.name == "BtnNext") { Act::Next } else { Act::Select });
+        acts.push(match cur {
+            Some(b) if b.name == "BtnNext" => Act::Next,
+            Some(b) if b.kind == lyt::Kind::Level => Act::Adjust,
+            Some(b) if b.kind == lyt::Kind::Arrows || b.name == "SwtFlip" => Act::Change,
+            _ => Act::Select,
+        });
     }
     if quit {
         acts.push(Act::Quit);
@@ -1829,7 +1997,8 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     if has("BtnHelp") {
         acts.push(Act::Help);
     }
-    if has("BtnOK") {
+    // (On the options pages it is what Back does.)
+    if has("BtnOK") && options::ok(btns).is_none() {
         acts.push(Act::Ok);
     }
     for (act, _, _, name) in ITEM_ACTS {
@@ -1914,12 +2083,13 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
 
 /// What B / Esc presses: the back button, else a dialog's No, else a
 /// cutscene's Skip, else the "Take ...?" window's cancel (its button that
-/// isn't the checkmark `ActBtn_Get`).
+/// isn't the checkmark `ActBtn_Get`), else an options page's OK.
 fn back_button(btns: &[lyt::Btn]) -> Option<&lyt::Btn> {
     ["BtnBack", "BtnNo", "BtnSkip"]
         .iter()
         .find_map(|n| btns.iter().find(|b| b.name == *n && b.enabled))
         .or_else(|| btns.iter().find(|b| b.root == lyt::TAKE_WINDOW && b.enabled && b.name != lyt::TAKE_GET))
+        .or_else(|| options::ok(btns))
 }
 
 /// Controllers connected.
@@ -2204,6 +2374,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     // release always goes on: its press may have been in the
                     // menu before; the finger would stay down.)
                 } else {
+                    let (x, y) = slider_touch(h, s, p, at, (x, y));
                     touch::mouse(h, c, p, x, y);
                 }
             }
@@ -2223,6 +2394,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 if p != 3 {
                     s.hover = at;
                 }
+                let (x, y) = slider_touch(h, s, p, at, (x, y));
                 touch::mouse(h, c, p, x, y);
             }
             Input::Focus(on) => {
@@ -2244,6 +2416,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     // would never be lifted: the game would ignore every
                     // other touch, so no button could be pressed any more.
                     s.taps.clear();
+                    s.page.drag = None;
                     touch::lift_all(h, c);
                     if let Some(g) = h.gfx.as_mut() {
                         g.window.set_relative(false);

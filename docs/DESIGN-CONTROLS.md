@@ -143,6 +143,27 @@ whichever side it sits (Nintendo's A is the right-hand button).
 - **Held since before the page came** (or its help closed): does nothing until let go.
 - **Labels:** "Move" first on the bar (left stick, or W A S D), and the trigger, or the wheel with an arrow, beside "+" and "-".
 
+## Options pages (2026-12-18, user)
+
+Sound, Controls, Control settings, Other settings, Language and Test, from the main menu and the pause menu.
+
+- **The main menu's Options** has Sound, Controls and Language. "Get more" (Capcom's app store page) is gone, with Language in its place.
+
+- **Back** (Esc, Backspace, B, right click) presses the page's OK: it saves and returns. "Back" is on the bar instead of "OK"; Menu still
+  presses OK.
+- **One box per row**: a slider, a pair of arrows or a switch is one row. The box starts on the first row, on Other settings on Icon
+  Transparency, on Test on OK. Up and down go through the rows in order and don't wrap. The pause menu's Options starts on Sound.
+- **Left / right** (arrows, A / D, D-pad, left stick) change the row. A slider: 5 % a press, to the next multiple of 5 %; held, after
+  0.22 s, every 0.055 s; it stops at the ends. Arrows: one step a press. A switch: either direction flips it, once a press.
+- **Enter / A** flips a switch and presses buttons; on a slider or arrows it does nothing.
+- **Moving never changes a value:** up / down win when both are held, and a left / right held while the box moves, or since before
+  the page came, does nothing until let go.
+- **Mouse:** the box follows it; the wheel changes the slider under it (5 % a notch, up is more), else the row with the box; a press
+  on a slider's track brings the knob there and goes on as a drag. Let go anywhere, the value stays.
+- **Sound:** the lists' scroll sound at each press and notch, held about 7 times a second, silent at the ends. Arrows, switch and the
+  dragged knob keep the game's own.
+- **Bar:** "Adjust" on a slider, "Change" on arrows and switches (A / D, or the D-pad with left and right lit), "Select" on a button.
+
 ## macOS (2026-12-13, user)
 
 - **Green window button:** native full screen, in its own Space. The game keeps running while the green
