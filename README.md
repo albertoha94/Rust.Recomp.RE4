@@ -84,7 +84,7 @@ it yet, please report what you find.
 | Touchscreen (Steam Deck): taps press what they touch in menus, the prompts stay on the device you play with; in gameplay they do nothing | ✅ Tested |
 | Actions bar (bottom left): what each key or button does on the screen | ✅ Tested |
 | Lists scroll with the keys past the edge, and with the **mouse wheel** (with momentum, like a drag) | ✅ Tested |
-| Inventory: Q / E (LB / RB) change page; item menu on 1 / 2 / 3 (Equip or Use, Combine, Discard) | ✅ Tested |
+| Inventory: Q / E (LB / RB) change page; item menu: Use on 1 (RT), Combine on 2 (X) | ✅ Tested |
 | Difficulty screen: Q / E (LB / RB) change the difficulty, shown beside the arrows | ✅ Tested on Windows |
 | Map page: W A S D, arrows, the left stick or the D-pad move the map; the mouse wheel, + / - or RT / LT zoom, shown beside the painted + and - (which take clicks). Dragging works as before | ✅ Tested on Windows |
 | Options pages (Sound, Control settings, Other settings): left / right change the sliders, arrows and switches; the mouse wheel and a click on a slider's track too. Back saves, as OK does | ✅ Tested on Windows |

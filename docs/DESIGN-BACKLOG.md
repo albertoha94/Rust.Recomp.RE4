@@ -33,7 +33,7 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 | 10 | Documentation and release text | - | small | chores | no | next |
 | 11 | Achievements shown by RecompLauncher | all | medium | built 2026-12-16; the list on its site is the user's | no | - |
 | 12 | Movies on macOS and Linux | macOS, Linux | large | built 2026-12-19 | no | - |
-| 13 | Actions bar in the agreed order | all | small | Rule | **yes** | later |
+| 13 | Actions bar in the agreed order | all | small | built 2026-12-20 | approved | - |
 | 14 | Settings screen inside the game | all | large | needs a yes | **yes** | later |
 | - | Combine on Switch controllers | - | - | - | - | no change |
 
@@ -241,11 +241,12 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 
 ### 13. Actions bar in the agreed order (mock)
 
-- **Now:** Select, Back, Help, OK, item actions, Page / Mode (`input.rs:1117-1141`). Rule 5 says Move, Change / Adjust,
+- **Built 2026-12-20** (variant A of the mock, the user: order only, no Move added; `DEVELOPMENT.md` "the order of the
+  button hints").
+- **Before:** Select, Back, Help, OK, item actions, Page / Mode (`input.rs:1117-1141`). Rule 5 said Move, Change / Adjust,
   Select, Details, Back / Quit last, and there is no Move.
 - **Proposed:** Move, Page / Mode, Select / Next, OK, item actions, Help, then Back / Skip / Quit. Check that the
   longest bar (inventory item menu) still fits.
-- **Why later:** players are used to the current one, and it's cosmetic.
 
 ### 14. Settings screen inside the game (mock)
 

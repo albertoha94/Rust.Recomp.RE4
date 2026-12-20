@@ -421,11 +421,11 @@ const WHEEL_FLICK_FRAMES: u64 = 3;
 
 /// The inventory item menu's commands: the action on the bar, its key, its
 /// controller button (None: RT, an axis), the game's button.
-const ITEM_ACTS: [(Act, K, Option<Button>, &str); 4] = [
-    (Act::Equip, K::_1, None, "BtnEquip"),
+/// Equip and Discard have none: the menu's own buttons only (the user,
+/// 2026-12-20).
+const ITEM_ACTS: [(Act, K, Option<Button>, &str); 2] = [
     (Act::Use, K::_1, None, "BtnUse"),
     (Act::Combine, K::_2, Some(Button::X), "BtnComb"),
-    (Act::Discard, K::_3, Some(Button::LeftShoulder), "BtnThrow"),
 ];
 
 /// The menu pointer before the mouse has moved: the screen's centre.
@@ -2098,7 +2098,7 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     if !waits {
         s.box_on = cur.map(|b| part(b).to_string());
     }
-    // The actions bar: what this screen really has.
+    // The actions bar: what this screen really has (actions.rs puts it in order).
     let has = |n: &str| btns.iter().any(|b| b.name == n && b.enabled);
     let mut acts = Vec::new();
     let arrows = difficulty_arrows(btns);
@@ -2150,7 +2150,7 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     if !take.is_empty() {
         acts.clear();
     }
-    lyt::keep_clear(actions::rect(s.scheme, &acts));
+    lyt::keep_clear(actions::rect(s.scheme, &acts), actions::whole(&acts));
     // The port's window: the menu's own bar and box give way to its.
     let over = s.over_fade.go(now, s.over_open);
     if over <= 0.0 && !s.over_open {
@@ -2233,7 +2233,7 @@ fn header(h: &Host) -> Vec<crate::gfx::Ui> {
 /// action icon under its message window, lyt.rs `event_prompt`), the
 /// controls picture (F1 / View) and the scheme notice.
 fn gameplay_ui(h: &mut Host, s: &mut State) {
-    lyt::keep_clear(None);
+    lyt::keep_clear(None, false);
     if let Some(g) = h.gfx.as_mut() {
         g.pointer = None;
     }

@@ -1893,6 +1893,25 @@ a cut-short title file, another edition's title in its place, no upscaled files,
 **Not checked:** biohazard and Lite in the running game (the game can't be switched to them), macOS and the Steam Deck, sheets upscaled by another
 graphics card.
 
+## 2026-12-20: the order of the button hints
+
+Rule 5 of `DESIGN-CONTROLS.md`, variant A of the mock (the user, 2026-12-19): the same hints, sorted.
+
+- **Order** (`actions.rs` `Act::place`): Move, Page / Mode / Difficulty, Adjust / Change, Select / Next, OK, Use, Combine, Help, then Back / Skip /
+  Quit. `shown` sorts every bar, so a new action only needs its place. Widths are as before. Move stays on the map and the achievements list only.
+- **The strip with the case, count and money** (`lyt.rs` `clear_board`) only ever moved right: after an item menu closed, it stayed where
+  the longer bar had pushed it. Now the port remembers how far it moved each part and measures from the game's own places, so it goes back.
+- **No jumping:** it goes back only when the bar has something to choose, set or move (`actions::whole`). While an item menu opens or a page
+  slides, the bar has just Help, Back or Page for a few frames, and the strip waits.
+- **No Equip or Discard shortcuts** (the user, after playing it, 2026-12-20): their keys (1 / 3, RT / LB) and hints are gone (`input.rs`
+  `ITEM_ACTS`, `Act::Equip` / `Act::Discard` removed). A weapon's menu shows Select, Help, Back; an herb's Select, Use, Combine, Help, Back.
+  The popup's buttons are unchanged and are pressed with Enter / A, the mouse or a tap.
+
+**Checked** (hidden, muted, Beginner): main menu, difficulty, chapter list, chapter, shop, cutscene, inventory, item menu open and closed, map, with keyboard, Xbox, PS5
+and Deck prompts (keyboard and Xbox against 1.3.1 too); Options and the achievements list with keyboard and Xbox; the strip's place in every frame.
+
+**Not checked:** a Switch controller's bar (same code as the others), a weapon's item menu.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).

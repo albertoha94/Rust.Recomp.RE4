@@ -35,7 +35,7 @@
 
 use crate::{options, Host};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// `LYT_CmpProduct::Draw()`.
@@ -555,10 +555,14 @@ fn title_options(h: &Host, root: u32) {
 
 /// The port's actions bar (actions.rs), x, y, w, h: buttons under it move up.
 static KEEP_CLEAR: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+/// The bar is whole, not a page's on its way in or out (actions.rs `whole`).
+static BAR_WHOLE: AtomicBool = AtomicBool::new(false);
 
-/// Sets the area the game's buttons must leave free (None: none).
-pub fn keep_clear(r: Option<[f32; 4]>) {
+/// Sets the area the game's buttons must leave free (None: none), and
+/// whether it is the whole bar.
+pub fn keep_clear(r: Option<[f32; 4]>, whole: bool) {
     *KEEP_CLEAR.lock().unwrap() = r;
+    BAR_WHOLE.store(whole, Ordering::Relaxed);
 }
 
 /// A button in the lower half under the actions bar moves up above it (with
@@ -583,14 +587,30 @@ const BAG_BOARD: &str = "BagBoard";
 /// and the money (points).
 const BOARD_GAP: f32 = 8.0;
 
+/// The strip's parts as the port left them: part, where it is now (x), how
+/// far that is from the game's own place.
+static BOARD: Mutex<Vec<(u32, i32, i32)>> = Mutex::new(Vec::new());
+const BOARD_PARTS: usize = 64;
+
 /// The bottom strip's case and count (and then the money) move right, past
-/// the actions bar's end, when the bar covers them; the strip's frame stays.
-/// Measured from where they are now, so moving them again does nothing.
+/// the actions bar's end, when the bar covers them, and back when it is
+/// shorter again (once it is whole: a page change doesn't move it back and
+/// forth); the strip's frame stays. Measured from the game's own places: a
+/// part that isn't where the port left it was placed by the game.
 fn clear_board(h: &Host, board: u32) {
     let Some(bar) = *KEEP_CLEAR.lock().unwrap() else { return };
-    let parts: Vec<(u32, [f32; 4])> =
-        children(h, board).into_iter().map(|k| (k, rect_of(h, k))).filter(|(_, r)| r[2] > 0.0 && r[2] < 400.0).collect();
-    let Some(money_x) = find(h, board, "MyMoney", 0).map(|m| rect_of(h, m)[0]) else { return };
+    let mut left_at = BOARD.lock().unwrap();
+    let moved = |k: u32, x: f32| left_at.iter().find(|m| (m.0, m.1) == (k, x as i32)).map_or(0, |m| m.2);
+    // The game's own places.
+    let home = |k: u32| {
+        let mut r = rect_of(h, k);
+        r[0] -= moved(k, r[0]) as f32;
+        (k, r)
+    };
+    let kids = children(h, board);
+    let Some((money, its)) = kids.iter().find_map(|&k| Some((find(h, k, "MyMoney", 0)?, k))) else { return };
+    let money_x = rect_of(h, money)[0] - moved(its, rect_of(h, its)[0]) as f32;
+    let parts: Vec<(u32, [f32; 4])> = kids.iter().map(|&k| home(k)).filter(|(_, r)| r[2] > 0.0 && r[2] < 400.0).collect();
     let (case, money): (Vec<_>, Vec<_>) = parts.into_iter().partition(|(_, r)| r[0] < money_x);
     let (Some(left), Some(right)) = (
         case.iter().map(|(_, r)| r[0]).reduce(f32::min),
@@ -599,21 +619,38 @@ fn clear_board(h: &Host, board: u32) {
         return;
     };
     let over_y = case.iter().any(|(_, r)| r[1] < bar[1] + bar[3] && bar[1] < r[1] + r[3]);
-    let dx = (bar[0] + bar[2] + BOARD_GAP - left).ceil();
-    if !over_y || dx <= 0.0 {
-        return;
-    }
-    for &(k, _) in &case {
-        shift_xy(h, k, dx as i32, 0, 0);
-    }
-    // The money keeps its distance from the count, inside the screen.
     let money_right = money.iter().map(|(_, r)| r[0] + r[2]).reduce(f32::max).unwrap_or(money_x);
-    let dm = (right + dx + BOARD_GAP - money_x).ceil().clamp(0.0, (476.0 - money_right).max(0.0));
-    if dm > 0.0 {
-        for &(k, _) in &money {
-            shift_xy(h, k, dm as i32, 0, 0);
+    let (dx, dm) = if over_y { board_shift(bar[0] + bar[2], left, right, money_x, money_right) } else { (0, 0) };
+    let whole = BAR_WHOLE.load(Ordering::Relaxed);
+    let mut now = Vec::new();
+    for (parts, d) in [(&case, dx), (&money, dm)] {
+        for &(k, r) in parts {
+            let x = rect_of(h, k)[0] as i32;
+            let d = if whole { d } else { d.max(x - r[0] as i32) };
+            let to = r[0] as i32 + d;
+            if x != to {
+                shift_xy(h, k, to - x, 0, 0);
+            }
+            now.push((k, to, d));
         }
     }
+    // (Each screen has a strip of its own.)
+    left_at.retain(|m| !now.iter().any(|n| n.0 == m.0));
+    left_at.extend(now);
+    let old = left_at.len().saturating_sub(BOARD_PARTS);
+    left_at.drain(..old);
+}
+
+/// How far right the case and count go, and the money, for a bar ending at
+/// `bar_end`; the rest: the game's own places. The money keeps its distance
+/// from the count, inside the screen.
+fn board_shift(bar_end: f32, left: f32, right: f32, money_x: f32, money_right: f32) -> (i32, i32) {
+    let dx = (bar_end + BOARD_GAP - left).ceil();
+    if dx <= 0.0 {
+        return (0, 0);
+    }
+    let dm = (right + dx + BOARD_GAP - money_x).ceil().clamp(0.0, (476.0 - money_right).max(0.0));
+    (dx as i32, dm as i32)
 }
 
 /// The action message window (`MesWinAct`: "Open", "Examine", "Take"...), as
@@ -720,4 +757,21 @@ fn title_press(h: &Host, root: u32, frame: u64) {
 pub fn title_tap(frame: u64) -> Option<([f32; 4], f32)> {
     let t = (*TITLE_TAP.lock().unwrap())?;
     (t.0 + 1 >= frame).then(|| (t.2, t.3 as f32 / 255.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::board_shift;
+
+    #[test]
+    fn strip_clears_the_bar() {
+        // The case from x 120 to the count's end at 230, the money 300 to 380.
+        let at = |bar_end| board_shift(bar_end, 120.0, 230.0, 300.0, 380.0);
+        // A short bar moves nothing; a longer one the case, then the money.
+        assert_eq!(at(90.0), (0, 0));
+        assert_eq!(at(150.0), (38, 0));
+        assert_eq!(at(200.0), (88, 26));
+        // The money stops at the screen's edge.
+        assert_eq!(at(330.0), (218, 96));
+    }
 }

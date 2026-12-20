@@ -17,7 +17,10 @@ here with its date. Anything visual needs a designer-ui-ux mock the user approve
 4. **Select / back:** A / Enter / Space / left click select; B / Esc / Backspace / right click go back; on the top
    menu Back becomes Quit through a confirm dialog. Every action plays the game's own sound.
 5. **Actions bar** bottom left: only what works on the current screen, for the device used last, in the order
-   Move, Change/Adjust, Select, Details, Back/Quit.
+   Move, Page / Mode, Change / Adjust, Select / Next, OK, item actions, Help, then Back / Skip / Quit last; the same on every
+   screen and device. Move appears only in the achievements list and on the map (user, 2026-12-19).
+   The inventory's item menu has no Equip or Discard key or hint (a weapon's menu: Select, Help, Back): the menu's
+   own buttons only. Use and Combine keep 1 / RT and 2 / X (user, 2026-12-20).
 6. **Keyboard and mouse:** W A S D move, Shift + W A S D move while aiming (dodges, step), mouse aims and fires.
 7. **Controller menus:** held D-pad / left stick repeats after 0.22 s, then every 0.055 s; past a list's edge a
    held direction scrolls a row every 8 frames. The pointer is hidden when a screen opens with the controller and

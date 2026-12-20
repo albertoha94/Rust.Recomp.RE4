@@ -142,13 +142,11 @@ pub enum Act {
     Next,
     /// Cutscenes and message windows: skip (`BtnSkip`).
     Skip,
-    /// The inventory's item menu (RE:VS's shortcuts, without Give): Equip
-    /// (`BtnEquip`), Use (`BtnUse`), Combine (`BtnComb`), Discard
-    /// (`BtnThrow`).
-    Equip,
+    /// The inventory's item menu: Use (`BtnUse`), Combine (`BtnComb`).
+    /// Equip and Discard have no key of their own: the menu's buttons only
+    /// (the user, 2026-12-20).
     Use,
     Combine,
-    Discard,
     /// The achievements list: up and down a row.
     Move,
     /// Looking through a scope: zoom in and out.
@@ -160,6 +158,22 @@ pub enum Act {
 }
 
 impl Act {
+    /// Its place on the bar, the same on every screen: what moves and turns
+    /// pages, then what is chosen and done there, Help, the way out last.
+    fn place(self) -> u8 {
+        match self {
+            Act::Move | Act::MoveMap => 0,
+            Act::Page | Act::Mode | Act::Difficulty => 1,
+            Act::Adjust | Act::Change | Act::Zoom => 2,
+            Act::Select | Act::Next => 3,
+            Act::Ok => 4,
+            Act::Use => 5,
+            Act::Combine => 6,
+            Act::Help => 8,
+            Act::Back | Act::Skip | Act::Quit => 9,
+        }
+    }
+
     fn label(self) -> &'static str {
         match self {
             Act::Select => "Select",
@@ -173,10 +187,8 @@ impl Act {
             Act::Difficulty => "Difficulty",
             Act::Next => "Next",
             Act::Skip => "Skip",
-            Act::Equip => "Equip",
             Act::Use => "Use",
             Act::Combine => "Combine",
-            Act::Discard => "Discard",
             Act::Move => "Move",
             Act::Zoom => "Zoom",
             Act::Adjust => "Adjust",
@@ -192,9 +204,8 @@ impl Act {
             Act::Help => Pad::View,
             Act::Ok => Pad::Menu,
             Act::Page | Act::Mode | Act::Difficulty => Pad::Bumpers,
-            Act::Equip | Act::Use => Pad::Pill("RT"),
+            Act::Use => Pad::Pill("RT"),
             Act::Combine => Pad::Face("X"),
-            Act::Discard => Pad::Pill("LB"),
             Act::Move => Pad::Dpad,
             Act::MoveMap => Pad::LeftStick,
             Act::Zoom => Pad::RightStick,
@@ -213,9 +224,8 @@ impl Act {
             Act::Help => &["F1"],
             Act::Ok => &[],
             Act::Page | Act::Mode | Act::Difficulty => &["Q", "E"],
-            Act::Equip | Act::Use => &["1"],
+            Act::Use => &["1"],
             Act::Combine => &["2"],
-            Act::Discard => &["3"],
             Act::Move => &["W", "S"],
             Act::MoveMap => &["W", "A", "S", "D"],
             // The mouse wheel: `WHEEL`, not a key.
@@ -314,9 +324,17 @@ fn key_w(k: &str) -> f32 {
     (label_width(k, key_text(k)) + 6.0).max(PROMPT)
 }
 
-/// The actions the scheme has a button for.
+/// The actions the scheme has a button for, in the bar's order.
 fn shown(scheme: Scheme, acts: &[Act]) -> Vec<Act> {
-    acts.iter().copied().filter(|a| scheme == Scheme::Controller || !a.keys().is_empty()).collect()
+    let mut acts: Vec<Act> = acts.iter().copied().filter(|a| scheme == Scheme::Controller || !a.keys().is_empty()).collect();
+    acts.sort_by_key(|a| a.place());
+    acts
+}
+
+/// The screen is there and can be used: something to choose, set or move (a
+/// page or an item menu on its way in or out has Back, Help or Page only).
+pub fn whole(acts: &[Act]) -> bool {
+    acts.iter().any(|a| matches!(a, Act::Select | Act::Next | Act::Adjust | Act::Change | Act::MoveMap))
 }
 
 /// The bar's rectangle (x, y, w, h) for these actions.
@@ -532,6 +550,45 @@ mod tests {
         assert!(three[2] > one[2]);
         assert_eq!(one[1] + one[3], 320.0 - MARGIN);
         assert!(rect(Scheme::Keyboard, &[]).is_none());
+    }
+
+    #[test]
+    fn whole_bars() {
+        assert!(whole(&[Act::Select, Act::Back]) && whole(&[Act::MoveMap, Act::Page, Act::Help, Act::Back]));
+        assert!(!whole(&[Act::Help, Act::Back]) && !whole(&[Act::Page]) && !whole(&[]));
+    }
+
+    /// Every kind of screen, whatever order input.rs finds its actions in.
+    #[test]
+    fn bar_order() {
+        use Act::*;
+        let screens: &[&[Act]] = &[
+            &[Select, Quit],                              // main menu
+            &[Mode, Select, Help, Back],                  // chapter lists
+            &[Page, Select, Back],                        // inventory
+            &[Select, Use, Combine, Help, Back],          // item menu
+            &[Select, Help, Back],                        // a weapon's
+            &[MoveMap, Page, Help, Back],                 // map
+            &[Page, Select, Help, Back],                  // options in a pause
+            &[Page, Adjust, Back],                        // a slider
+            &[Change, Back],                              // a switch
+            &[Difficulty, Select, Ok, Back],              // difficulty
+            &[Next, Skip],                                // cutscene
+            &[Move, Page, Back],                          // achievements
+        ];
+        for want in screens {
+            for turn in 0..want.len() {
+                let mut found = want.to_vec();
+                found.rotate_left(turn);
+                for found in [found.clone(), found.into_iter().rev().collect()] {
+                    assert_eq!(shown(Scheme::Controller, &found), *want);
+                    // The keyboard: the same, without the OK button's.
+                    let keys: Vec<Act> = want.iter().copied().filter(|&a| a != Ok).collect();
+                    assert_eq!(shown(Scheme::Keyboard, &found), keys);
+                    assert_eq!(rect(Scheme::Controller, &found), rect(Scheme::Controller, want));
+                }
+            }
+        }
     }
 }
 
