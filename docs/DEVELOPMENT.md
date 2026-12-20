@@ -1912,6 +1912,52 @@ and Deck prompts (keyboard and Xbox against 1.3.1 too); Options and the achievem
 
 **Not checked:** a Switch controller's bar (same code as the others), a weapon's item menu.
 
+## 2026-12-20: Recomp settings
+
+The port's own settings page in the game's Options, from the main menu and the pause menu (backlog item 14, design and reasons in
+`DESIGN-SETTINGS.md`, mocks approved by the user 2026-12-19).
+
+- **`settings.rs`**: the six values, where each came from, and `settings.json` in the save folder (`--home`), beside `Documents`. A start option wins and is
+  never written to the file. Only values that aren't the default are written, a second after the last change, on closing the page and at the end; to a
+  second file, then renamed. A damaged file counts as empty, an unknown value as the default, and what another version wrote stays.
+- **New start options:** `--fullscreen`, `--scale=auto`, `--fps=60`, `--laser=red`, `--textures=upscaled`: each default can be asked for, so a
+  launcher choice can win over the page.
+- **At once:** full screen, frame rate, laser color, volume. **After a restart:** graphics (images already loaded would stay) and sharpness (the picture's
+  buffers are made once).
+  - **Frame rate:** `interp::setup` can run again between steps. At 20 fps the blending is off and its state dropped, or the picture would be a step late.
+  - **Laser:** the recolored copies of the dot's sheet are deleted on a change (`laser.rs` `choose`).
+  - **Full screen:** `window.rs` `full` is the state for the page, Alt+Enter and the Mac's green button; `note_full_screen` saves each change.
+- **The entry** (`lyt.rs` `draw`, `draw_entry`): the game has no fifth button, so one of its own is drawn twice. The port runs the game's Draw
+  (0x2f184) itself, then Draw once more on one button, moved, with its strings' text pointer (+0x94, 2-byte characters) swapped for "Recomp settings", and puts
+  everything back. Main menu: the hidden "Get more" button lends its looks, the place is y 237. Pause menu (`StatusOption::Render`, return address 0x53e88):
+  the buttons are 45 apart instead of 54, with their touch areas. Only the areas' height is set: the page slides in from the left, but its touch areas
+  are at the final place from the start. Moved to where the picture was at the first step, they stayed off screen, and no button but the entry took a press.
+- **The entry goes with the menu's own buttons** (the Deck tester, 2026-12-20: the main menu's "?" window had it drawn on top, at the bottom). The extra Draw comes
+  after the whole tree, so it is over anything the game puts in that tree. It is drawn and pressable only while its neighbour is shown and on: Language in the main
+  menu (the "?" window hides the buttons), the first wide button in the pause menu. The pause menu's "?" window (`Sub_WinHelp2`) leaves the buttons shown and only
+  turns their group off, as it does while the page slides in, so a shown help window (`Sub_WinHelp2`, `WinHelp`) hides the entry too. Presses were already refused
+  there (the button list counts the group); only the picture was wrong.
+- **The page** (`settings_ui.rs`, `input.rs` `Over::Settings`): one of the port's windows, as the achievements list. It is the first one that lives over the pause menu, so it
+  closes when the entry's screen goes, not the main menu. The bottom strip's case, count and money fade out under it (`hide_strip`).
+- **Steam's Gaming Mode** (`actions::gaming_mode`): `XDG_CURRENT_DESKTOP` has `gamescope`. Full screen is dimmed, and a window chosen in Desktop Mode doesn't count.
+- **RecompLauncher keeps a choice by its place in the list** (its public source, `picks`: setting id to index). So "As set in the game" took the place of the
+  default, which passed nothing too; the others stay where they were, and each default, passed openly, is at the end. **Never insert or reorder choices.** A volume slider
+  once moved always passes its value.
+- **`launcher.sh`** no longer makes an `options.txt`. An existing one is read as before, its options between `--options-txt` and `--options-txt-end`, so the page can
+  say "Set in options.txt".
+- **Tests:** scripted and `RE4_HIDDEN=1` runs don't read or write `settings.json`; `RE4_SETTINGS=1` makes them. `RE4_GAMING_MODE=1`: as in Gaming Mode.
+
+**Checked** (hidden, muted, Windows, each run on a fresh copy of a save folder): every row by keyboard, mouse and Xbox from the main menu; the page from the pause menu by
+keyboard, mouse and Xbox; touch; the controller's pointer; focus lost and a controller unplugged with the page open; values kept after a restart; Reset; the same values
+set by the command line, `options.txt` and the launcher stand-in, with the saved ones untouched; all rows set outside; a damaged file; a file that can't be
+written; Gaming Mode by its switch; Deck, PS5 and Switch prompts; every other button of the pause menu's Options; the "?" window in both menus (no entry, clicks / Enter / A / a tap where it was do nothing, back after Back), the
+Retry and Retire questions and the Sound and Controls pages (no entry); the achievements list and the quit question. In a mission: 60 > 20 > 40
+> 60 fps gives 2, 0, 1 and 2 in-between pictures a step, at full speed; the beam and the dot change color (chapter 5, the dot on an enemy: red, then blue in the same mission). Pictures against the mocks: the same, but for the name and the values shown.
+The Mac compiles it and passes the unit tests.
+
+**Not checked:** the page on a real Mac and Steam Deck (Option+Return, the green button, real Gaming Mode, the trackpads), Alt+Enter with real keys (the same code as the
+row), the volume by ear, the real RecompLauncher.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).

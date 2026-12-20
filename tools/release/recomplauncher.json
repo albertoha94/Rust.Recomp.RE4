@@ -27,47 +27,53 @@
     {
       "id": "graphics",
       "label": "Graphics",
-      "help": "AI-upscaled: every image of the game (stages, characters, menus, HUD) as upscaled 4x with Real-ESRGAN by the setup. Original: the game's own images, as on the iPhone.",
+      "help": "AI-upscaled: every image of the game (stages, characters, menus, HUD) as upscaled 4x with Real-ESRGAN by the setup. Original: the game's own images, as on the iPhone. As set in the game: what its Options > Recomp settings says.",
       "in": "args",
       "choices": [
-        { "label": "AI-upscaled", "args": [] },
-        { "label": "Original", "args": ["--textures=original"] }
+        { "label": "As set in the game", "args": [] },
+        { "label": "Original", "args": ["--textures=original"] },
+        { "label": "AI-upscaled", "args": ["--textures=upscaled"] }
       ]
     },
     {
       "id": "scale",
       "label": "Render Scale",
-      "help": "How many times the iPhone's 480 x 320 the game draws at. Auto picks it from your screen (1080p: 4x).",
+      "help": "How many times the iPhone's 480 x 320 the game draws at. Auto picks it from your screen (1080p: 4x). As set in the game: what its Options > Recomp settings says.",
       "in": "args",
       "choices": [
-        { "label": "Auto", "args": [] },
+        { "label": "As set in the game", "args": [] },
         { "label": "1x (original)", "args": ["--scale=1"] },
         { "label": "2x", "args": ["--scale=2"] },
         { "label": "3x", "args": ["--scale=3"] },
         { "label": "4x", "args": ["--scale=4"] },
         { "label": "6x", "args": ["--scale=6"] },
-        { "label": "8x", "args": ["--scale=8"] }
+        { "label": "8x", "args": ["--scale=8"] },
+        { "label": "Auto", "args": ["--scale=auto"] },
+        { "label": "5x", "args": ["--scale=5"] },
+        { "label": "7x", "args": ["--scale=7"] }
       ]
     },
     {
       "id": "fps",
       "label": "Frame Rate",
-      "help": "60 and 40 blend the camera, models and animation between the game's own steps; the game itself runs at the same speed.",
+      "help": "60 and 40 blend the camera, models and animation between the game's own steps; the game itself runs at the same speed. As set in the game: what its Options > Recomp settings says.",
       "in": "args",
       "choices": [
-        { "label": "60 fps", "args": [] },
+        { "label": "As set in the game", "args": [] },
         { "label": "40 fps", "args": ["--fps=40"] },
-        { "label": "20 fps (original)", "args": ["--fps=20"] }
+        { "label": "20 fps (original)", "args": ["--fps=20"] },
+        { "label": "60 fps", "args": ["--fps=60"] }
       ]
     },
     {
       "id": "window",
       "label": "Display Mode",
-      "help": "Alt+Enter switches between them while you play.",
+      "help": "How the game starts. Alt+Enter switches while you play. As set in the game: as you last left it.",
       "in": "args",
       "choices": [
-        { "label": "Full Screen", "args": [] },
-        { "label": "Windowed", "args": ["--windowed"] }
+        { "label": "As set in the game", "args": [] },
+        { "label": "Windowed", "args": ["--windowed"] },
+        { "label": "Full Screen", "args": ["--fullscreen"] }
       ]
     },
     {
@@ -83,19 +89,20 @@
     {
       "id": "laser",
       "label": "Laser Sight Color",
-      "help": "The color of the laser sight's beam and dot when you aim.",
+      "help": "The color of the laser sight's beam and dot when you aim. As set in the game: what its Options > Recomp settings says.",
       "in": "args",
       "choices": [
-        { "label": "Red (original)", "args": [] },
+        { "label": "As set in the game", "args": [] },
         { "label": "Blue", "args": ["--laser=blue"] },
         { "label": "Green", "args": ["--laser=green"] },
-        { "label": "Yellow", "args": ["--laser=yellow"] }
+        { "label": "Yellow", "args": ["--laser=yellow"] },
+        { "label": "Red (original)", "args": ["--laser=red"] }
       ]
     },
     {
       "id": "volume",
       "label": "Volume",
-      "help": "The volume of the game's music, sound effects and movies. 0 is silent, 100 is the game's own level.",
+      "help": "The volume of the game's music, sound effects and movies. 0 is silent, 100 is the game's own level. Once moved, it is used instead of the one in the game's Options > Recomp settings.",
       "in": "args",
       "slider": { "min": 0, "max": 100, "step": 1, "format": "%d", "args": ["--volume={value}"] }
     }

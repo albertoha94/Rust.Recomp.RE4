@@ -92,6 +92,8 @@ use crate::notice;
 use crate::options;
 use crate::player;
 use crate::quit;
+use crate::settings::{self, Key};
+use crate::settings_ui;
 use crate::touch;
 use crate::trackpad;
 use crate::wheel::Notches;
@@ -236,6 +238,10 @@ struct State {
     list: achievements_ui::Place,
     /// Its scroll bar is held.
     bar: Option<achievements_ui::Hold>,
+    /// The Recomp settings page.
+    set: OnSettings,
+    /// The window was full screen at the last pass.
+    full: Option<bool>,
     /// The frame of the last `move_sound` (+1).
     move_sound: u64,
     /// What the box was on (`part`), and since when the screen is between two
@@ -298,6 +304,25 @@ struct OnPage {
     by_pointer: bool,
 }
 
+/// The Recomp settings page's own input (settings_ui.rs).
+#[derive(Default)]
+struct OnSettings {
+    /// The row with the box (None: not one can be changed).
+    sel: Option<usize>,
+    /// What Auto sharpness gives on this screen.
+    auto: i32,
+    /// Up or down has been held since before it came: nothing until let go.
+    stale: bool,
+    /// Left or right held.
+    hold: options::Hold,
+    /// The pointer put the box where it is (not a direction).
+    by_pointer: bool,
+    /// When the volume last sounded.
+    sounded: f64,
+    /// Its entry in the Options menu looks pressed until then.
+    entry_down: f64,
+}
+
 /// The controller's click at the pointer is held by the Steam Deck's right
 /// trackpad, or by A on a slider.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -306,11 +331,13 @@ enum ClickBy {
     A,
 }
 
-/// The port's windows over the main menu.
+/// The port's windows: over the main menu, and the settings over both Options
+/// menus.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Over {
     Quit,
     Achievements,
+    Settings,
 }
 
 /// A press that is the port's own (its round button, its windows).
@@ -1284,9 +1311,12 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     // (Under a dialog of the game's it stays, disabled, as the wrench does.)
     let under_dialog = wrench.is_some() && btns.iter().any(|b| b.name == "BtnNo") && btns.iter().any(|b| b.name == "BtnCoinShoot");
     s.button_fade.go(now, s.button_on || under_dialog);
-    if s.over_open && !main {
+    let entry = btns.iter().find(|b| b.name == lyt::SETTINGS).map(|b| b.rect);
+    if s.over_open && !(if s.over == Some(Over::Settings) { entry.is_some() } else { main }) {
         close_over(s, now, frame);
     }
+    let held = s.press.is_some_and(|p| !s.over_open && entry.is_some_and(|r| inside(r, p.from) && inside(r, p.at)));
+    lyt::ENTRY_DOWN.store(held || now < s.set.entry_down, std::sync::atomic::Ordering::Relaxed);
     // An options page: its rows instead of its buttons.
     let page = lyt::options_page();
     if let Some(p) = &page {
@@ -1341,6 +1371,9 @@ fn open_over(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, which: Over) 
 /// Closes it (it fades out); the press that did is spent too.
 fn close_over(s: &mut State, now: f64, frame: u64) {
     log_input(|| format!("menu: {:?} closed, frame {frame}", s.over));
+    if s.over == Some(Over::Settings) {
+        settings::write_now();
+    }
     s.over_open = false;
     s.bar = None;
     s.stale_keys = s.keys.clone();
@@ -1390,11 +1423,184 @@ fn stick_pointer(s: &mut State, now: f64, from: Option<(f32, f32)>) {
     }
 }
 
+/// The settings as the page shows them now.
+fn settings_view(h: &Host, s: &State) -> settings_ui::View {
+    let full = h.gfx.as_ref().is_some_and(|g| g.window.fullscreen());
+    settings_ui::View::now(full, actions::gaming_mode(), s.set.auto)
+}
+
+/// A setting gets another value, used at once where it can be. False: it has
+/// it already.
+fn choose(h: &mut Host, key: Key, value: i32, now: f64) -> bool {
+    if key == Key::FullScreen {
+        // (`note_full_screen` keeps it, as for Alt+Enter.)
+        let Some(g) = h.gfx.as_mut().filter(|g| g.window.fullscreen() != (value != 0)) else { return false };
+        g.window.set_fullscreen(value != 0);
+        return true;
+    }
+    if !settings::set(key, value, now) {
+        return false;
+    }
+    match key {
+        Key::FrameRate => {
+            crate::set_fps(value as u32);
+            crate::interp::setup(h);
+            h.ui.extra_at.clear();
+        }
+        Key::Laser => crate::laser::choose(value),
+        Key::Volume => h.audio.volume = value as u32,
+        Key::FullScreen | Key::Graphics | Key::Sharpness => {}
+    }
+    true
+}
+
+/// The window went to full screen or back, however it was asked: the settings
+/// keep it (not when a start option has it, nor in Gaming Mode).
+fn note_full_screen(h: &Host, s: &mut State, now: f64) {
+    let Some(full) = h.gfx.as_ref().map(|g| g.window.fullscreen()) else { return };
+    if s.full.is_some_and(|was| was != full) && !actions::gaming_mode() {
+        settings::set(Key::FullScreen, full as i32, now);
+    }
+    s.full = Some(full);
+}
+
+/// The Recomp settings page.
+fn settings_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
+    use settings_ui::{Part, RESET, VOLUME};
+    let view = settings_view(h, s);
+    if !s.set.sel.is_some_and(|r| view.enabled(r)) {
+        s.set.sel = view.first();
+        s.set.hold.spend();
+    }
+    let box_at = s.set.sel.map(settings_ui::box_rect).map(|r| (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0));
+    stick_pointer(s, now, box_at);
+    let hover = s.hover.take();
+    let released = s.released.take();
+    let (x, held_y) = menu_dir(s);
+    let confirm = down(s, &[K::Return, K::KpEnter, K::Space], &[Button::A]);
+    let confirm = pressed(s, "over_confirm", confirm);
+    let a = down(s, &[], &[Button::A]);
+    let a = pressed(s, "slider_a", a);
+    let back = down(s, &[K::Escape, K::Backspace], &[Button::B]);
+    let back = pressed(s, "over_back", back) | std::mem::take(&mut s.right_back);
+    let Notches { n: notches, steps } = std::mem::take(&mut s.wheel);
+    // What to do: a row to another value, with the sound of a press or of a
+    // slider (which always sounds at a press, not while it is held).
+    let mut to: Option<(usize, i32, bool)> = None;
+    // The knob, from its press on the track until it is let go.
+    let track = |p: &Press| view.enabled(VOLUME) && settings_ui::part_at(p.from) == Some((VOLUME, Part::Track));
+    if let Some(p) = s.press.filter(track).or(released.filter(track)) {
+        s.set.sel = Some(VOLUME);
+        s.set.by_pointer = true;
+        s.set.hold.spend();
+        to = Some((VOLUME, settings_ui::volume_at(p.at.0), false));
+    } else {
+        // The pointer over a row that can be changed.
+        if let Some(r) = hover.and_then(settings_ui::row_at).filter(|&r| view.enabled(r)) {
+            if s.set.sel != Some(r) {
+                s.set.sel = Some(r);
+                s.set.hold.spend();
+            }
+            s.set.by_pointer = true;
+        }
+        // Up and down win over left and right.
+        s.set.stale &= held_y != 0;
+        if held_y != 0 && x != 0 {
+            s.set.hold.spend();
+        }
+        let y = if s.set.stale { 0 } else { held_y };
+        if let Some((_, dy)) = nav_to(s, (0, y), now) {
+            s.set.by_pointer = false;
+            s.set.hold.spend();
+            if let Some(r) = s.set.sel.and_then(|r| view.next(r, dy)) {
+                s.set.sel = Some(r);
+                move_sound(s, frame);
+            }
+        }
+        let (n, press) = s.set.hold.go(x, now, NAV_DELAY, NAV_REPEAT);
+        match s.set.sel {
+            Some(VOLUME) if n != 0 => to = Some((VOLUME, view.stepped(VOLUME, n), press)),
+            Some(r) if r != RESET && press => to = Some((r, view.stepped(r, n), true)),
+            _ => {}
+        }
+        // The wheel: the slider under the mouse, else the row with the box.
+        if notches != 0 {
+            let on_slider = s.mouse_at.and_then(settings_ui::row_at) == Some(VOLUME) && view.enabled(VOLUME);
+            match if on_slider { Some(VOLUME) } else { s.set.sel } {
+                Some(VOLUME) => {
+                    s.set.sel = Some(VOLUME);
+                    to = Some((VOLUME, view.stepped(VOLUME, notches), true));
+                }
+                Some(r) if r != 0 && r != RESET && steps != 0 => to = Some((r, view.stepped(r, steps), true)),
+                _ => {}
+            }
+        }
+        // A click or a tap: let go on what it began on.
+        let clicked = released.and_then(|p| settings_ui::part_at(p.at).filter(|&b| settings_ui::part_at(p.from) == Some(b)));
+        let mut reset = false;
+        if let Some((r, part)) = clicked.filter(|b| view.enabled(b.0)) {
+            s.set.sel = Some(r);
+            match part {
+                Part::Arrow(n) => to = Some((r, view.stepped(r, n), true)),
+                Part::Side(v) => to = Some((r, v, true)),
+                Part::Reset => reset = true,
+                Part::Track => {}
+            }
+        }
+        // A clicks what the controller's pointer is on; Enter and A flip the
+        // switch and press Reset.
+        let at = pointer(s).filter(|_| s.set.by_pointer && s.scheme == Scheme::Controller);
+        let on = at.and_then(settings_ui::part_at).filter(|(r, p)| view.enabled(*r) && matches!(p, Part::Arrow(_) | Part::Track));
+        if a && on.is_some() {
+            pad_click(h, c, s, ClickBy::A, frame);
+        } else if confirm {
+            match s.set.sel {
+                Some(0) => to = Some((0, view.stepped(0, 1), true)),
+                Some(RESET) => reset = true,
+                _ => {}
+            }
+        }
+        if reset {
+            log_input(|| format!("settings: reset to defaults, frame {frame}"));
+            press_sound(s, frame);
+            for (r, key) in settings::KEYS.into_iter().enumerate() {
+                if view.resets(r) {
+                    choose(h, key, key.default(), now);
+                }
+            }
+            s.set.sel = view.first();
+            s.set.by_pointer = false;
+            to = None;
+        }
+    }
+    if let Some((r, v, press)) = to.filter(|t| t.1 != view.values[t.0]) {
+        if choose(h, settings::KEYS[r], v, now) {
+            log_input(|| format!("settings: {:?} {v}, frame {frame}", settings::KEYS[r]));
+            if r != VOLUME {
+                press_sound(s, frame);
+            } else if press || now - s.set.sounded >= VOLUME_SOUND {
+                s.set.sounded = now;
+                move_sound(s, frame);
+            }
+        }
+    }
+    let outside = released.is_some_and(|p| !inside(settings_ui::PANEL, p.from) && !inside(settings_ui::PANEL, p.at));
+    if back || outside {
+        press_sound(s, frame);
+        close_over(s, now, frame);
+    }
+    play_taps(h, c, s, frame);
+}
+
+/// The volume sounds at most this often while it is held or dragged (s).
+const VOLUME_SOUND: f64 = 0.15;
+
 /// The input of the port's window that is open.
 fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
     let Some(which) = s.over else { return };
     s.any_press = false;
     let box_at = match which {
+        Over::Settings => return settings_input(h, c, s, frame, now),
         Over::Quit => (if s.quit_yes { 285.0 } else { 195.0 }, 176.0),
         Over::Achievements => {
             let r = s.list.rect();
@@ -1414,6 +1620,7 @@ fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
     let wheel = std::mem::take(&mut s.wheel).n;
     let released = s.released.take();
     match which {
+        Over::Settings => {}
         Over::Quit => {
             if let Some(yes) = hover.and_then(quit::button_at) {
                 s.quit_yes = yes;
@@ -1858,7 +2065,8 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         queue_press(s, frame, &b);
     }
     let confirm = down(s, &[K::Return, K::KpEnter, K::Space], &[Button::A]);
-    let clicked = s.released.take().is_some_and(|p| inside(achievements_ui::BUTTON_RECT, p.from) && inside(achievements_ui::BUTTON_RECT, p.at));
+    let clicked_at = s.released.take();
+    let clicked = clicked_at.is_some_and(|p| inside(achievements_ui::BUTTON_RECT, p.from) && inside(achievements_ui::BUTTON_RECT, p.at));
     let confirm = pressed(s, "confirm", confirm);
     if s.button_on && (clicked || confirm && cur.is_some_and(|b| b.name == achievements_ui::BUTTON)) {
         press_sound(s, frame);
@@ -1866,6 +2074,24 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         s.focus = list.iter().find(|b| b.name == achievements_ui::BUTTON).map(|b| b.centre());
         s.focus_name = None;
         open_over(h, c, s, frame, Over::Achievements);
+        return;
+    }
+    // The entry of the Recomp settings, in both Options menus.
+    let entry = list.iter().find(|b| b.name == lyt::SETTINGS).map(|b| b.rect);
+    let clicked = clicked_at.zip(entry).is_some_and(|(p, r)| inside(r, p.from) && inside(r, p.at));
+    if entry.is_some() && (clicked || confirm && cur.is_some_and(|b| b.name == lyt::SETTINGS)) {
+        press_sound(s, frame);
+        // The box is on it when the page closes.
+        s.focus = entry.map(|r| (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0));
+        s.focus_name = Some(lyt::SETTINGS.into());
+        let auto = h.gfx.as_ref().map_or(1, |g| {
+            let (w, h) = g.window.desktop_size();
+            crate::gfx::auto_scale(w, h)
+        });
+        s.set = OnSettings { auto, stale: true, entry_down: now + ENTRY_DOWN, ..OnSettings::default() };
+        s.set.hold.spend();
+        s.set.sel = settings_view(h, s).first();
+        open_over(h, c, s, frame, Over::Settings);
         return;
     }
     let a = down(s, &[], &[Button::A]);
@@ -1984,6 +2210,9 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     map_drag(h, c, s);
     play_taps(h, c, s, frame);
 }
+
+/// The entry looks pressed this long when a key or button presses it (s).
+const ENTRY_DOWN: f64 = 0.12;
 
 /// The Map page comes or goes (its help over it too): what is held then does
 /// nothing until it is let go.
@@ -2156,6 +2385,8 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     if over <= 0.0 && !s.over_open {
         s.over = None;
     }
+    // (The pause menu's case, count and money would show under the page.)
+    lyt::hide_strip(if s.over == Some(Over::Settings) { over } else { 0.0 });
     let under = 1.0 - over;
     let mut ui: Vec<crate::gfx::Ui> = actions::frame(s.scheme, &acts).into_iter().map(|u| u.faded(under)).collect();
     for b in take {
@@ -2188,11 +2419,12 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         use crate::gfx::Ui;
         ui.extend(focus.take().map(|r| Ui::Select(r, under)));
         ui.push(Ui::Rect([0.0, 0.0, 480.0, 320.0], crate::palette::rgba(crate::palette::INK, 0.6 * over)));
-        let (window, acts): (_, &[Act]) = match which {
-            Over::Quit => (quit::ui(s.quit_yes), &[Act::Select, Act::Back]),
-            Over::Achievements => (achievements_ui::list(&achievements::rows(), s.list, s.bar), &[Act::Move, Act::Page, Act::Back]),
+        let (window, acts) = match which {
+            Over::Quit => (quit::ui(s.quit_yes), vec![Act::Select, Act::Back]),
+            Over::Achievements => (achievements_ui::list(&achievements::rows(), s.list, s.bar), vec![Act::Move, Act::Page, Act::Back]),
+            Over::Settings => (settings_ui::ui(&settings_view(h, s), s.set.sel, s.scheme), settings_ui::acts(s.set.sel)),
         };
-        ui.extend(window.into_iter().chain(actions::frame(s.scheme, acts)).map(|u| u.faded(over)));
+        ui.extend(window.into_iter().chain(actions::frame(s.scheme, &acts)).map(|u| u.faded(over)));
     }
     ui.extend(header(h));
     if let Some(g) = h.gfx.as_mut() {
@@ -2343,13 +2575,14 @@ fn blocked(s: &mut State, phase: u32, at: Option<(f32, f32)>, frame: u64) -> boo
     b
 }
 
-/// A press that is the port's own: on its round button, the Map page's painted
-/// "+" and "-", or anywhere while one
-/// of its windows is open. The game doesn't get it (nor its moves and release).
+/// A press that is the port's own: on its round button, its entry in the
+/// Options menus, the Map page's painted "+" and "-", or anywhere while one of
+/// its windows is open. The game doesn't get it (nor its moves and release).
 fn own_press(s: &mut State, touch: bool, phase: u32, at: Option<(f32, f32)>) -> bool {
     let at = at.unwrap_or((-1.0, -1.0));
     if phase == 0 {
-        let own = s.over_open || s.button_on && inside(achievements_ui::BUTTON_RECT, at) || s.map.on && map::button_at(at) != 0;
+        let entry = || lyt::buttons().iter().any(|b| b.name == lyt::SETTINGS && b.enabled && inside(b.rect, at));
+        let own = s.over_open || s.button_on && inside(achievements_ui::BUTTON_RECT, at) || s.map.on && map::button_at(at) != 0 || entry();
         let on_bar = s.over_open && s.over == Some(Over::Achievements) && achievements_ui::on_bar(at, achievements::LIST.len());
         s.press = own.then_some(Press { touch, from: at, at, top: s.list.top, on_bar });
         return s.press.is_some();
@@ -2614,6 +2847,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         }
     }
     s.scheme = notice::scheme(pads(h));
+    note_full_screen(h, s, now);
+    settings::tick(now);
     touch::pump_script(h, c);
     player::test_clear(h, c, frame);
     crate::font::poll(h);
@@ -2649,6 +2884,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             s.over_open = false;
             s.over = None;
             (s.over_fade, s.button_fade) = Default::default();
+            lyt::hide_strip(0.0);
         }
         s.zoom_bar = Fade::default();
     }

@@ -1,5 +1,6 @@
-//! Laser sight colour (`--laser=blue|green|yellow`; red, the game's, is the
-//! default and changes nothing).
+//! Laser sight colour (`--laser=blue|green|yellow`, or the Recomp settings
+//! page while the game runs; red, the game's, is the default and changes
+//! nothing).
 //!
 //! `GM_CtrlSub_LaserSite::Draw` (0x966ac) draws two things:
 //! - the beam, an `ERP_Prim` (+0xa4) without texture: `glColor4f(1, 0.125,
@@ -30,22 +31,27 @@ pub static DRAWING: AtomicBool = AtomicBool::new(false);
 static COPIES: Mutex<Option<HashMap<u32, u32>>> = Mutex::new(None);
 
 /// Name and the colour the red part of the beam and dot becomes (0..1).
-const COLOURS: [(&str, [f32; 3]); 4] = [
+pub const COLOURS: [(&str, [f32; 3]); 4] = [
     ("red", [1.0, 0.0, 0.0]),
     ("blue", [0.16, 0.47, 1.0]),
     ("green", [0.16, 1.0, 0.31]),
     ("yellow", [1.0, 0.9, 0.16]),
 ];
 
-/// `--laser=NAME`: Err for a name it doesn't know.
-pub fn set(name: &str) -> Result<(), String> {
+/// The colour called `name` (`--laser=NAME`): its index in COLOURS.
+pub fn by_name(name: &str) -> Option<i32> {
     let n = name.trim().to_ascii_lowercase();
-    match COLOURS.iter().position(|(c, _)| *c == n) {
-        Some(i) => {
-            COLOUR.store(i as u8, Ordering::Relaxed);
-            Ok(())
+    COLOURS.iter().position(|(c, _)| *c == n).map(|i| i as i32)
+}
+
+/// Uses this colour from now on (index in COLOURS). Between two frames, with
+/// the game's GL context current: the copies in the old colour go.
+pub fn choose(i: i32) {
+    if COLOUR.swap(i as u8, Ordering::Relaxed) != i as u8 {
+        for (_, copy) in COPIES.lock().unwrap().take().into_iter().flatten() {
+            unsafe { gl21::DeleteTextures(1, &copy) };
         }
-        None => Err(format!("--laser={name}: unknown colour (red, blue, green, yellow); the laser stays red")),
+        println!("laser sight: {}", name());
     }
 }
 
@@ -205,11 +211,10 @@ mod tests {
 
     #[test]
     fn names() {
-        assert!(set("Blue").is_ok());
-        assert_eq!(name(), "blue");
-        assert!(set("purple").is_err());
-        assert_eq!(name(), "blue");
-        assert!(set("red").is_ok());
+        assert_eq!((by_name("Blue"), by_name("purple"), by_name("red")), (Some(1), None, Some(0)));
+        choose(1);
+        assert!(name() == "blue" && recolour());
+        choose(0);
         assert!(!recolour());
     }
 }

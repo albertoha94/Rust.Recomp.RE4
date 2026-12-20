@@ -103,6 +103,8 @@ pub struct Window {
     relative: bool,
     /// The system cursor is shown (`set_cursor`).
     cursor: bool,
+    /// Full screen, or on the way there.
+    full: bool,
     /// Full screen: the window's place and size before (restored by
     /// Alt+Enter; elsewhere SDL remembers them).
     #[cfg(windows)]
@@ -172,7 +174,7 @@ impl Window {
         let window = builder.build().map_err(Failed::window)?;
         let events = sdl.event_pump().map_err(Failed::window)?;
         let controllers = if child { None } else { sdl.gamepad().ok() };
-        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), left_pad: Default::default(), finger: Default::default(), reports: Default::default(), away: false, wheel: Wheel::default(), opened: std::time::Instant::now() };
+        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, full: false, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), left_pad: Default::default(), finger: Default::default(), reports: Default::default(), away: false, wheel: Wheel::default(), opened: std::time::Instant::now() };
         if !child && !WINDOWED.get().copied().unwrap_or(false) {
             w.toggle_fullscreen();
         }
@@ -433,6 +435,11 @@ impl Window {
                     let ((w, h), (pw, ph)) = (self.window.size(), self.window.size_in_pixels());
                     let what = if matches!(e, WindowEvent::EnterFullscreen) { "full screen" } else { "windowed" };
                     println!("window: {what}, {w} x {h} ({pw} x {ph} pixels)");
+                    // (The Mac's green button too. On Windows full screen is the
+                    // port's own window, which SDL doesn't call that.)
+                    if cfg!(not(windows)) {
+                        self.full = matches!(e, WindowEvent::EnterFullscreen);
+                    }
                 }
                 Event::GamepadAdded { which, .. } => added.push(which),
                 Event::GamepadRemoved { which, .. } if pad_ids.contains(&which.raw()) => {
@@ -555,6 +562,17 @@ impl Window {
         fit(w, h)
     }
 
+    /// Full screen, or on the way there.
+    pub fn fullscreen(&self) -> bool {
+        self.full
+    }
+
+    pub fn set_fullscreen(&mut self, on: bool) {
+        if on != self.full {
+            self.toggle_fullscreen();
+        }
+    }
+
     /// Full screen (borderless, desktop resolution) <-> a window.
     ///
     /// Windows: a borderless window one pixel taller than the screen, not
@@ -576,9 +594,10 @@ impl Window {
         // under the menu bar, and after the green button took it to full
         // screen and back, Option+Return made a "maximized" window instead of
         // the one before.
-        let on = self.window.fullscreen_state() != sdl3::video::FullscreenType::Off;
-        if let Err(e) = self.window.set_fullscreen(!on) {
-            println!("window: full screen switch failed: {e}");
+        // (Asked again while the Mac is still turning, SDL does it after that.)
+        match self.window.set_fullscreen(!self.full) {
+            Ok(_) => self.full = !self.full,
+            Err(e) => println!("window: full screen switch failed: {e}"),
         }
     }
 
@@ -588,6 +607,7 @@ impl Window {
             self.window.set_bordered(true);
             let _ = self.window.set_size(w, h);
             self.window.set_position(sdl3::video::WindowPos::Positioned(x), sdl3::video::WindowPos::Positioned(y));
+            self.full = false;
             return;
         }
         let Ok(r) = self.window.get_display().and_then(|d| d.get_bounds()) else {
@@ -597,6 +617,7 @@ impl Window {
         let (x, y) = self.window.position();
         let (w, h) = self.window.size();
         self.windowed_rect = Some((x, y, w, h));
+        self.full = true;
         self.window.set_bordered(false);
         let _ = self.window.set_size(r.width(), r.height() + 1);
         self.window.set_position(sdl3::video::WindowPos::Positioned(r.x()), sdl3::video::WindowPos::Positioned(r.y()));

@@ -77,6 +77,16 @@ impl Device {
     }
 }
 
+/// Steam's Gaming Mode: its own compositor has the screen, and every game fills
+/// it. RE4_GAMING_MODE=1 says so (tests).
+pub fn gaming_mode() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        let is = |name: &str, want: &str| std::env::var(name).is_ok_and(|v| v.split(':').any(|p| p.eq_ignore_ascii_case(want)));
+        is("RE4_GAMING_MODE", "1") || cfg!(target_os = "linux") && is("XDG_CURRENT_DESKTOP", "gamescope")
+    })
+}
+
 /// Running on a Steam Deck: the machine is one (DMI product Jupiter: LCD,
 /// Galileo: OLED), or Steam says so (SteamDeck=1, not always set). Linux
 /// only; checked once.

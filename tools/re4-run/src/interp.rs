@@ -36,6 +36,7 @@
 
 use crate::{Cpu, Host};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
 
 /// `_mceGraphics3D_setCamera(g3d, camera, transform*)`.
@@ -211,16 +212,34 @@ mod loop_tests {
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
 
-/// Turns blending on (crate::interp_mode). Returns the addresses rc_trace
-/// must hook (none if off).
-pub fn setup(h: &mut Host) -> Vec<u32> {
-    let mode = crate::interp_mode();
-    if mode == 0 {
-        return Vec::new();
+/// `State::scratch`, kept when blending goes off: the engine may still point
+/// into it.
+static SCRATCH: AtomicU32 = AtomicU32::new(0);
+
+/// Turns blending on or off as the frame rate needs it (crate::interp_mode):
+/// before the first step, and between two steps when the rate changes. The
+/// first step after that has nothing to blend with and is drawn as it is.
+pub fn setup(h: &mut Host) {
+    let mode = crate::interp_mode().min(2);
+    let mut state = STATE.lock().unwrap();
+    if state.as_ref().map_or(0, |s| s.mode) == mode {
+        return;
     }
-    let scratch = crate::os::alloc_zeroed(h, 64 * (SLOTS + 1));
-    *STATE.lock().unwrap() = Some(State {
-        mode: mode.min(2),
+    if mode == 0 {
+        *state = None;
+        h.ui.log.push("interp: blending off".into());
+        return;
+    }
+    let mut scratch = SCRATCH.load(Ordering::Relaxed);
+    if scratch == 0 {
+        scratch = crate::os::alloc_zeroed(h, 64 * (SLOTS + 1));
+        SCRATCH.store(scratch, Ordering::Relaxed);
+        for a in [SET_CAMERA, DRAW_FIGURE, SET_FRAME, SET_FRAME_ALL, FIG_SET_FRAME, DIRECT_UPDATE, MODEL_DIRECT_DRAW, MODEL_DRAW] {
+            crate::add_hook(a);
+        }
+    }
+    *state = Some(State {
+        mode,
         prev: None,
         cur: None,
         figs_prev: HashMap::new(),
@@ -243,7 +262,6 @@ pub fn setup(h: &mut Host) -> Vec<u32> {
         loops: HashMap::new(),
     });
     h.ui.log.push(format!("interp: blending on ({})", if mode == 1 { "delay" } else { "predict" }));
-    vec![SET_CAMERA, DRAW_FIGURE, SET_FRAME, SET_FRAME_ALL, FIG_SET_FRAME, DIRECT_UPDATE, MODEL_DIRECT_DRAW, MODEL_DRAW]
 }
 
 fn read(h: &Host, p: u32) -> Mtx {

@@ -33,7 +33,7 @@
 //! every N); RE4_LYT=2 also the
 //! visible trees; RE4_LYT=3 also each root walked, every frame.
 
-use crate::{options, Host};
+use crate::{options, Cpu, Host};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -342,6 +342,10 @@ pub fn on_draw(h: &Host, this: u32, lr: u32) {
     if lr == TITLE_OPTIONS_LR {
         title_options(h, this);
     }
+    let options = lr == TITLE_OPTIONS_LR || lr == PAUSE_OPTIONS_LR;
+    if options {
+        options_entry(h, this, lr);
+    }
     if let Some(board) = find(h, this, BAG_BOARD, 0) {
         clear_board(h, board);
     }
@@ -355,6 +359,9 @@ pub fn on_draw(h: &Host, this: u32, lr: u32) {
     l.current_roots.push(root.clone());
     let before = l.current.len();
     walk(h, l, this, &root, 0, true);
+    if let Some((_, r)) = (*ENTRY.lock().unwrap()).filter(|_| options) {
+        l.current.extend(entry_button(r, &l.current[before..]));
+    }
     top_parts(h, this, &mut l.current_top, 0);
     if lyt_log() > 2 {
         println!("lyt f{frame} walk {this:#x} {root:?}: +{} buttons, {} now", l.current.len() - before, l.current.len());
@@ -553,6 +560,225 @@ fn title_options(h: &Host, root: u32) {
     }
 }
 
+// ---- "Recomp settings" in both Options menus (settings_ui.rs).
+
+/// The port's entry among the game's buttons: it opens the Recomp settings page.
+pub const SETTINGS: &str = "PortSettings";
+const SETTINGS_TEXT: &str = "Recomp settings";
+/// The pause menu's Options (`Bio4_CTTask_StatusOption::Render`'s Draw call).
+const PAUSE_OPTIONS_LR: u32 = 0x53e88;
+/// Both menus' buttons are this wide.
+const ENTRY_W: f32 = 276.0;
+/// Main menu: Sound 75, Controls 129, Language 183, and the place Language had.
+const TITLE_ENTRY_Y: f32 = 237.0;
+/// Pause menu: five buttons, from one to the next (the game's four were 54).
+const PAUSE_FIRST_Y: f32 = 58.0;
+const PAUSE_STEP: f32 = 45.0;
+/// The touch areas of its buttons (their y), from the button's top.
+const PAUSE_TOUCH_Y: [(u32, i32); 2] = [(0xb4, 0), (0xc8, -9)];
+/// `LYT_Cmp_Button`: its pictures as it is, and while it is pressed.
+const BUTTON_UP: u32 = 0x90;
+const BUTTON_DOWN: u32 = 0x94;
+const TEXT_UP: u32 = 0x9c;
+const TEXT_DOWN: u32 = 0xa0;
+/// `LYT_Cmp_String::doDraw` (vtable slot 9), and its text (a
+/// pointer to 2-byte characters, 0 at the end).
+const DRAW_SLOT: u32 = 9;
+const STRING_DRAW: u32 = 0x2e988;
+const STRING_TEXT: u32 = 0x94;
+
+/// The menu's button the entry is drawn from, and the entry's place, as last
+/// drawn (the page's animation moves all of them).
+static ENTRY: Mutex<Option<(u32, [f32; 4])>> = Mutex::new(None);
+/// The entry is drawn pressed.
+pub static ENTRY_DOWN: AtomicBool = AtomicBool::new(false);
+/// How much of the bottom strip's case, count and money is hidden (f32 bits, 0
+/// to 1): they give way to the Recomp settings page over the pause menu.
+static STRIP_HIDDEN: AtomicU32 = AtomicU32::new(0);
+/// `draw` runs the game's Draw itself: its calls are not looked at again.
+static INSIDE: AtomicBool = AtomicBool::new(false);
+
+pub fn hide_strip(a: f32) {
+    STRIP_HIDDEN.store(a.to_bits(), Ordering::Relaxed);
+}
+
+pub fn inside_draw() -> bool {
+    INSIDE.load(Ordering::Relaxed)
+}
+
+/// Makes room for the entry on an Options menu, before its walk: the pause
+/// menu's buttons go closer together. Sets `ENTRY`.
+fn options_entry(h: &Host, root: u32, lr: u32) {
+    let mut entry = ENTRY.lock().unwrap();
+    if lr == TITLE_OPTIONS_LR {
+        // "Get more" (hidden, `title_options`) lends its looks.
+        let shown = find(h, root, LANGUAGE, 0).is_some_and(|b| in_use(h, b));
+        *entry = find(h, root, GET_MORE, 0).filter(|_| shown).map(|b| {
+            let r = rect_of(h, b);
+            (b, [r[0], TITLE_ENTRY_Y, r[2], r[3]])
+        });
+    } else if lr == PAUSE_OPTIONS_LR {
+        let mut all = Vec::new();
+        wide_buttons(h, root, &mut all, 0);
+        all.sort_by(|a, b| a.1[1].total_cmp(&b.1[1]));
+        for (i, &(b, r)) in all.iter().enumerate() {
+            let y = PAUSE_FIRST_Y + PAUSE_STEP * i as f32;
+            if y != r[1] {
+                shift_xy(h, b, 0, (y - r[1]) as i32, 0);
+            }
+            // The page slides in from the left, its touch areas don't: they
+            // are where it stops. So only their height is set (`set_touch`
+            // would leave them where the picture is at the first step).
+            for (at, off) in PAUSE_TOUCH_Y {
+                h.wr32(b + at, (y as i32 + off) as u32);
+            }
+        }
+        let covered = HELP_WINDOWS.iter().any(|w| find(h, root, w, 0).is_some_and(|o| h.rd8(o + 0x51) != 0));
+        *entry = all.first().filter(|&&(b, _)| !covered && in_use(h, b)).map(|&(b, r)| (b, [r[0], PAUSE_FIRST_Y + PAUSE_STEP * all.len() as f32, r[2], r[3]]));
+    }
+}
+
+/// The pause menu's "?" window: the game leaves the buttons under it shown and
+/// only turns their group off (as it does while the page slides in).
+const HELP_WINDOWS: [&str; 2] = ["Sub_WinHelp2", "WinHelp"];
+
+/// The game shows the button and takes presses on it. The entry is there only
+/// while its neighbour is: the main menu's "?" window hides the menu's buttons
+/// and is drawn in the same tree, under anything drawn after it (the Deck
+/// tester, 2026-12-20).
+fn in_use(h: &Host, b: u32) -> bool {
+    h.rd8(b + 0x51) != 0 && h.rd8(b + 0x50) != 0
+}
+
+/// The menu's own buttons (not its "?" or back button), with their places.
+fn wide_buttons(h: &Host, o: u32, out: &mut Vec<(u32, [f32; 4])>, depth: u32) {
+    if o == 0 || depth > 16 {
+        return;
+    }
+    let r = rect_of(h, o);
+    if r[2] == ENTRY_W && name_of(h, o).starts_with("Btn") {
+        out.push((o, r));
+        return;
+    }
+    for k in children(h, o) {
+        wide_buttons(h, k, out, depth + 1);
+    }
+}
+
+/// The entry in the list of buttons: it can be pressed when the others can.
+fn entry_button(entry: [f32; 4], btns: &[Btn]) -> Option<Btn> {
+    let other = btns.iter().find(|b| b.rect[2] == ENTRY_W)?;
+    Some(Btn { name: SETTINGS.into(), root: other.root.clone(), kind: Kind::Button, enabled: other.enabled, rect: entry })
+}
+
+/// At the entry of `LYT_CmpProduct::Draw(this)`, after `on_draw`: the layouts
+/// the port adds to. Runs the game's Draw with its changes; true: done, the
+/// game's own call is left out.
+pub fn draw(h: &mut Host, c: &mut Cpu, this: u32, lr: u32) -> bool {
+    if inside_draw() || h.rd8(this + 0x51) == 0 {
+        return false;
+    }
+    let entry = (*ENTRY.lock().unwrap()).filter(|_| lr == TITLE_OPTIONS_LR || lr == PAUSE_OPTIONS_LR);
+    let hidden = f32::from_bits(STRIP_HIDDEN.load(Ordering::Relaxed));
+    let strip = if hidden > 0.0 { find(h, this, BAG_BOARD, 0) } else { None };
+    if entry.is_none() && strip.is_none() {
+        return false;
+    }
+    INSIDE.store(true, Ordering::Relaxed);
+    let mut alphas = Vec::new();
+    for k in strip.map_or(Vec::new(), |s| children(h, s)) {
+        // (The strip's own frame stays.)
+        if rect_of(h, k)[2] < STRIP_FRAME_W {
+            fade(h, k, 1.0 - hidden, &mut alphas, 0);
+        }
+    }
+    crate::guest_call(c, DRAW, &[this]);
+    for (at, v) in alphas {
+        h.wr32(at, v);
+    }
+    if let Some((like, to)) = entry.filter(|_| c.halt == 0) {
+        draw_entry(h, c, like, to);
+    }
+    INSIDE.store(false, Ordering::Relaxed);
+    true
+}
+
+/// A part's and its children's opacity times `k`; what it was goes to `was`.
+fn fade(h: &Host, o: u32, k: f32, was: &mut Vec<(u32, u32)>, depth: u32) {
+    if depth > 16 {
+        return;
+    }
+    let a = h.rd32(o + 0x4c);
+    was.push((o + 0x4c, a));
+    h.wr32(o + 0x4c, (a as f32 * k) as u32);
+    for kid in children(h, o) {
+        fade(h, kid, k, was, depth + 1);
+    }
+}
+
+/// Draws the button `like` once more at `to`, with the entry's text; then
+/// everything in it is as it was.
+fn draw_entry(h: &mut Host, c: &mut Cpu, like: u32, to: [f32; 4]) {
+    static TEXT: AtomicU32 = AtomicU32::new(0);
+    let mut text = TEXT.load(Ordering::Relaxed);
+    if text == 0 {
+        text = crate::os::alloc_zeroed(h, 2 * (SETTINGS_TEXT.len() as u32 + 1));
+        for (i, ch) in SETTINGS_TEXT.chars().enumerate() {
+            h.wr16(text + 2 * i as u32, ch as u16);
+        }
+        TEXT.store(text, Ordering::Relaxed);
+    }
+    let r = rect_of(h, like);
+    let (dx, dy) = ((to[0] - r[0]) as i32, (to[1] - r[1]) as i32);
+    let mut strings = Vec::new();
+    texts(h, like, &mut strings, 0);
+    let was: Vec<u32> = strings.iter().map(|s| h.rd32(s + STRING_TEXT)).collect();
+    for s in &strings {
+        h.wr32(s + STRING_TEXT, text);
+    }
+    let down = ENTRY_DOWN.load(Ordering::Relaxed);
+    // (As `LYT_Cmp_Button::Set_Press` 0x354a0 and `Clear_Press`: the text may be
+    // one part for both.)
+    let (text_up, text_down) = (h.rd32(like + TEXT_UP), h.rd32(like + TEXT_DOWN));
+    let both = text_down == 0 || text_down == text_up;
+    let parts: Vec<(u32, u8, u8)> = [
+        (like, true),
+        (h.rd32(like + BUTTON_UP), !down),
+        (h.rd32(like + BUTTON_DOWN), down),
+        (text_up, both || !down),
+        (if both { 0 } else { text_down }, down),
+    ]
+        .into_iter()
+        .filter(|p| p.0 != 0)
+        .map(|(p, on)| (p + 0x51, h.rd8(p + 0x51), on as u8))
+        .collect();
+    for &(at, _, v) in &parts {
+        h.wr8(at, v);
+    }
+    shift_xy(h, like, dx, dy, 0);
+    crate::guest_call(c, DRAW, &[like]);
+    shift_xy(h, like, -dx, -dy, 0);
+    for &(at, v, _) in &parts {
+        h.wr8(at, v);
+    }
+    for (s, v) in strings.iter().zip(was) {
+        h.wr32(s + STRING_TEXT, v);
+    }
+}
+
+/// The texts in a part.
+fn texts(h: &Host, o: u32, out: &mut Vec<u32>, depth: u32) {
+    if o == 0 || depth > 16 {
+        return;
+    }
+    if h.rd32(h.rd32(o) + 4 * DRAW_SLOT) & !1 == STRING_DRAW {
+        out.push(o);
+    }
+    for k in children(h, o) {
+        texts(h, k, out, depth + 1);
+    }
+}
+
 /// The port's actions bar (actions.rs), x, y, w, h: buttons under it move up.
 static KEEP_CLEAR: Mutex<Option<[f32; 4]>> = Mutex::new(None);
 /// The bar is whole, not a page's on its way in or out (actions.rs `whole`).
@@ -583,6 +809,8 @@ fn clear_bar(h: &Host, o: u32) {
 /// The menus' bottom strip (the attache case, its "10 / 60" count and the
 /// money, e.g. under the chapter lists).
 const BAG_BOARD: &str = "BagBoard";
+/// Its parts at least this wide are its frame.
+const STRIP_FRAME_W: f32 = 400.0;
 /// Space kept between the actions bar and the count, and between the count
 /// and the money (points).
 const BOARD_GAP: f32 = 8.0;
@@ -610,7 +838,7 @@ fn clear_board(h: &Host, board: u32) {
     let kids = children(h, board);
     let Some((money, its)) = kids.iter().find_map(|&k| Some((find(h, k, "MyMoney", 0)?, k))) else { return };
     let money_x = rect_of(h, money)[0] - moved(its, rect_of(h, its)[0]) as f32;
-    let parts: Vec<(u32, [f32; 4])> = kids.iter().map(|&k| home(k)).filter(|(_, r)| r[2] > 0.0 && r[2] < 400.0).collect();
+    let parts: Vec<(u32, [f32; 4])> = kids.iter().map(|&k| home(k)).filter(|(_, r)| r[2] > 0.0 && r[2] < STRIP_FRAME_W).collect();
     let (case, money): (Vec<_>, Vec<_>) = parts.into_iter().partition(|(_, r)| r[0] < money_x);
     let (Some(left), Some(right)) = (
         case.iter().map(|(_, r)| r[0]).reduce(f32::min),

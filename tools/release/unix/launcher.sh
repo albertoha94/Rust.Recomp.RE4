@@ -10,13 +10,13 @@
 #   macOS: ~/Library/Application Support/Rust.Recomp.RE4/
 #   Linux: ${XDG_DATA_HOME:-~/.local/share}/Rust.Recomp.RE4/
 #     game/   re4-prepare --out (the recompiled game, upscaled images, prepare.log)
-#     home/   re4-run --home (saves, settings)
-#     options.txt   the player's options for re4-run (made at the first start,
-#             never overwritten): see read_options
+#     home/   re4-run --home (saves, and the settings chosen in the game)
+#     options.txt   options for re4-run, if there is one (versions 1.1 to 1.3
+#             made it; now the game has its own settings page): see read_options
 #
 # RecompLauncher starts this program too (recomplauncher.json), with arguments
 # a double click never has, and shows everything itself. Nothing is asked then,
-# no window or options.txt is made, and the output and exit code are those of
+# no window is made, options.txt is not read, and the output and exit code are those of
 # the program that runs:
 #   --out=<folder> [--ipa=<file>]   its setup step: re4-prepare
 #   <folder> [--home=<folder> ...]  Play: re4-run
@@ -259,33 +259,6 @@ esac
 
 # --- options.txt ---------------------------------------------------------------
 
-# The file as it is first made: every option switched off.
-options_template() {
-    cat <<'EOF'
-# Options of Resident Evil 4 Mobile Edition (Rust.Recomp.RE4).
-# To switch one on, delete the # in front of its line, save, and start the game.
-# One option per line, nothing after it. Delete this file to get a new one.
-
-# Volume of music, effects and movies: 0 (silent) to 100 (the game's own level).
-#--volume=50
-
-# Color of the laser sight: blue, green or yellow (red without this line).
-#--laser=blue
-
-# The game's own images instead of the AI-upscaled ones.
-#--textures=original
-
-# Frames drawn per second: 60 (without this line), 40, or 20 as on the iPhone.
-#--fps=40
-
-# Sharpness: 1 (as on the iPhone) to 8. Without this line it fits your screen; lower it if the game is slow.
-#--scale=3
-
-# Start in a window instead of full screen.
-#--windowed
-EOF
-}
-
 # Prints the options switched on in options.txt, one per line: the lines that
 # start with --, without the spaces around them. Any line endings (Windows'
 # and old Mac ones too); everything else in the file is ignored. Nothing in it
@@ -298,7 +271,6 @@ read_options() {
 # --- setup -------------------------------------------------------------------
 
 mkdir -p "$GAME" "$STATE" "$DATA/home" || { say_error "Can't create $DATA"; exit 1; }
-[ -e "$DATA/options.txt" ] || options_template > "$DATA/options.txt" || echo "$TITLE: can't write $DATA/options.txt" >&2
 
 # Setup runs unless this package already finished it.
 if [ -f "$GAME/$LIB" ] && [ -f "$GAME/setup.version" ] && [ "$(cat "$GAME/setup.version")" = "$VERSION" ] && [ -f "$GAME/textures/upscaled-all-v2.txt" ]; then
@@ -350,14 +322,17 @@ $GAME/prepare.log"
 fi
 
 cd "$DATA" || exit 1
-# The file's options, each as one argument, then the command line's: re4-run
-# takes the last one of a kind.
+# The file's options, each as one argument, between two marks (the game's settings
+# page says what was set there), then the command line's: re4-run takes the last
+# one of a kind.
 n=$#
+set -- "$@" --options-txt
 while IFS= read -r line; do
     [ -n "$line" ] && set -- "$@" "$line"
 done <<EOF
 $(read_options)
 EOF
+set -- "$@" --options-txt-end
 while [ "$n" -gt 0 ]; do
     arg=$1
     shift

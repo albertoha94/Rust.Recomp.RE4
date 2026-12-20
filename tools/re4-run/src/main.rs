@@ -63,6 +63,8 @@ mod no_window;
 mod os;
 mod player;
 mod quit;
+mod settings;
+mod settings_ui;
 mod shortcut;
 mod steam_kbm;
 mod touch;
@@ -430,17 +432,23 @@ fn main() {
     let controller: Option<u32> = args.iter().find_map(|a| a.strip_prefix("--controller=")?.parse().ok());
     args.retain(|a| !a.starts_with("--player=") && !a.starts_with("--controller="));
     let _ = window::PLAYER.set(player);
-    // --windowed: start in a window (default: full screen). Test runs
-    // (--frames) and --player windows always start windowed.
-    let _ = window::WINDOWED.set(args.iter().any(|a| a == "--windowed") || frames.is_some() || player_given);
-    args.retain(|a| a != "--windowed");
+    // The start options the Recomp settings page has too (settings.rs); given
+    // twice (options.txt, then the command line), the last one wins:
+    // --windowed, --fullscreen (the default). Test runs (--frames) and
+    //   --player windows start windowed.
     // --scale=N: the game draws N times its 480 x 320 (sharper picture);
-    // default: picked from the desktop size (1080p: 4). --scale=1 = original.
-    // Given twice (options.txt, then the command line): the last one wins.
-    if let Some(n) = args.iter().filter_map(|a| a.strip_prefix("--scale=")?.parse::<i32>().ok()).last() {
-        let _ = gfx::RENDER_SCALE.set(n.clamp(1, 8));
+    //   --scale=auto (the default): from the desktop's size (1080p: 4).
+    // --fps=60 (the default), 40 or 20: frames drawn per second. The game runs
+    //   at 20 steps a second; above 20, in-between frames are drawn with the
+    //   camera, models and animation blended between steps (interp.rs).
+    // --laser=blue|green|yellow, or red, the game's: the laser sight's colour.
+    // --volume=N: master volume 0..100 of the whole mix (audio.rs).
+    // --textures=original: the game's own images only (no files from
+    //   textures/load, no enlargement); --textures=upscaled: the default.
+    let mut given = settings::take_args(&mut args, launcher);
+    if player_given {
+        given[0] = Some((0, settings::From::Start));
     }
-    args.retain(|a| !a.starts_with("--scale="));
     let _ = window::ONLY_PAD.set(match controller {
         Some(0) => None,
         Some(n) => Some(n as usize - 1),
@@ -486,28 +494,9 @@ fn main() {
         let _ = DUMP.set((f.parse().expect("--dump=FRAME:FILE"), PathBuf::from(p)));
     }
     args.retain(|a| !a.starts_with("--dump="));
-    // --fps=60 (default), 40 or 20: frames drawn per second. The game runs
-    // at 20 steps a second; above 20, in-between frames are drawn with the
-    // camera, models and animation blended between steps (interp.rs).
-    let fps: u32 = args.iter().filter_map(|a| a.strip_prefix("--fps=")?.parse().ok()).last().unwrap_or(60);
-    let _ = FPS.set(fps.clamp(20, 60) / 20 * 20);
-    args.retain(|a| !a.starts_with("--fps="));
     // --mute: sound runs but the output is silent (for test runs).
     let mute = args.iter().any(|a| a == "--mute");
     args.retain(|a| a != "--mute");
-    // --volume=N: master volume 0..100 (clamped; junk ignored = 100), the
-    // launcher's Volume slider. Applies to the whole mix (audio.rs).
-    let volume = args.iter().filter_map(|a| a.strip_prefix("--volume=")).filter_map(audio::parse_volume).last().unwrap_or(100);
-    args.retain(|a| !a.starts_with("--volume="));
-    // --laser=blue|green|yellow (or red, the game's): the laser sight's colour
-    // (laser.rs), the launcher's "Laser Sight Color".
-    if let Some(v) = args.iter().filter_map(|a| a.strip_prefix("--laser=")).last() {
-        match laser::set(v) {
-            Ok(()) => println!("laser sight: {}", laser::name()),
-            Err(e) => println!("{e}"),
-        }
-    }
-    args.retain(|a| !a.starts_with("--laser="));
     // --dump-textures: save the game's 2D images to <build>/textures/dump
     // (textures.rs); replacements are read from <build>/textures/load.
     let dump_textures = args.iter().any(|a| a == "--dump-textures");
@@ -527,10 +516,6 @@ fn main() {
     // textures/load are still used).
     let upscale = args.iter().filter_map(|a| a.strip_prefix("--upscale=")).last() != Some("off");
     args.retain(|a| !a.starts_with("--upscale="));
-    // --textures=original: the game's own images only (no files from
-    // textures/load, no enlargement): the launcher's "Graphics: Original".
-    let original = args.iter().filter_map(|a| a.strip_prefix("--textures=")).last() == Some("original");
-    args.retain(|a| !a.starts_with("--textures="));
     let build = PathBuf::from(args.get(1).map(String::as_str).unwrap_or("build"));
     // A relative build folder that isn't in the current folder: look next to
     // the project this exe was built in (target/release/ -> ../../).
@@ -543,16 +528,6 @@ fn main() {
     } else {
         build
     };
-    textures::init(&build, dump_textures, upscale && !original, !original);
-    if !original {
-        esrgan::init(&build);
-    }
-    if let Err(e) = game::load(&build) {
-        eprintln!("{e}");
-        std::process::exit(1);
-    }
-    // Hooks and RE4_TRACE_FN marks go into the game's coverage table (needs the game loaded).
-    trace_setup();
     // The default home lives inside that build folder.
     let default_home = home == PathBuf::from("build/home");
     let home = match (default_home, player) {
@@ -575,6 +550,35 @@ fn main() {
             std::process::exit(1);
         }
     }
+    // What the page chose last time, unless a start option says otherwise. Test
+    // runs (--frames, scripted, hidden) neither read nor write it, except with
+    // RE4_SETTINGS=1.
+    let asked = std::env::var_os("RE4_SETTINGS").is_some_and(|v| v == "1");
+    if frames.is_some() && !asked {
+        given[0] = Some((0, settings::From::Start));
+    }
+    settings::start((watched || asked).then_some(&home), given);
+    // (A window chosen in the Deck's Desktop Mode doesn't count in Gaming Mode.)
+    let windowed = settings::value(settings::Key::FullScreen) == 0;
+    let kept = settings::given(settings::Key::FullScreen).is_none() && actions::gaming_mode();
+    let _ = window::WINDOWED.set(windowed && !kept);
+    let scale = settings::value(settings::Key::Sharpness);
+    if scale != 0 {
+        let _ = gfx::RENDER_SCALE.set(scale);
+    }
+    set_fps(settings::value(settings::Key::FrameRate) as u32);
+    laser::choose(settings::value(settings::Key::Laser));
+    let original = settings::value(settings::Key::Graphics) == 1;
+    textures::init(&build, dump_textures, upscale && !original, !original);
+    if !original {
+        esrgan::init(&build);
+    }
+    if let Err(e) = game::load(&build) {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
+    // Hooks and RE4_TRACE_FN marks go into the game's coverage table (needs the game loaded).
+    trace_setup();
     let list = build.join("recomp/images.json");
     let images: Vec<serde_json::Value> =
         serde_json::from_str(&std::fs::read_to_string(&list).unwrap_or_else(|e| panic!("{}: {e} (run `re4-analyze recompile` first)", list.display())))
@@ -607,7 +611,7 @@ fn main() {
     };
     h.touch.script = taps;
     h.audio.mute = mute;
-    h.audio.volume = volume;
+    h.audio.volume = settings::value(settings::Key::Volume) as u32;
     h.ui.max_frames = frames;
     h.ui.no_movies = no_movies;
     h.ui.screenshot = screenshot;
@@ -906,6 +910,7 @@ fn main() {
         h.objc.freed.1 / 1024
     );
     achievements::finish();
+    settings::write_now();
     launcher::finish();
     coverage_write();
     // Repeated last, so the reason the run ended is never scrolled away.
@@ -944,16 +949,20 @@ fn trace_setup() {
     let _ = TRACED.set(traced);
 }
 
-/// Frames drawn per second (--fps): 20, 40 or 60.
-static FPS: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+/// Frames drawn per second: 20, 40 or 60.
+static FPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(20);
 
-/// In-between frames per game step: 0, 1 or 2 from --fps;
+/// While the game runs: `interp::setup` after it, between two steps.
+pub fn set_fps(fps: u32) {
+    FPS.store(fps, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// In-between frames per game step: 0, 1 or 2 from the frame rate;
 /// RE4_EXTRA_RENDER=N overrides it (tests).
 pub fn extra_frames() -> u32 {
-    static N: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    *N.get_or_init(|| {
-        std::env::var("RE4_EXTRA_RENDER").ok().and_then(|v| v.parse().ok()).unwrap_or(FPS.get().copied().unwrap_or(20) / 20 - 1)
-    })
+    static N: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    let forced = *N.get_or_init(|| std::env::var("RE4_EXTRA_RENDER").ok().and_then(|v| v.parse().ok()));
+    forced.unwrap_or_else(|| FPS.load(std::sync::atomic::Ordering::Relaxed) / 20 - 1)
 }
 
 /// Blending of in-between frames: 1 (delay, the default with in-between
@@ -1025,7 +1034,7 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
     }
     // In-between frames show the step's layouts: the walk keeps the step's, only
     // the hiding is redone (lyt::on_extra_draw).
-    if addr == lyt::DRAW {
+    if addr == lyt::DRAW && !lyt::inside_draw() {
         if (*c).r[14] == map::DRAW_LR {
             map::drawn(host(), (*c).r[0]);
         }
@@ -1033,6 +1042,10 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
             lyt::on_extra_draw(host(), (*c).r[0]);
         } else {
             lyt::on_draw(host(), (*c).r[0], (*c).r[14]);
+        }
+        let (this, lr) = ((*c).r[0], (*c).r[14]);
+        if lyt::draw(host(), &mut *c, this, lr) {
+            return 1;
         }
     }
     if addr == achievements::SAVE {

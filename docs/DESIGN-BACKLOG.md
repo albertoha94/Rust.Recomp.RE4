@@ -250,6 +250,9 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 
 ### 14. Settings screen inside the game (mock)
 
+- **Built 2026-12-20** as "Recomp settings" (the user: "Start it", 2026-12-19). Design: `DESIGN-SETTINGS.md`; code and what was
+  checked: `DEVELOPMENT.md`. Left: the user tries it, a Mac and a Steam Deck.
+
 - One page for volume, laser color, graphics, frame rate, scale and full screen, on every system. It would replace
   item 9's file for most players. Large: new menu code, saved settings, and a rule for when the launcher's settings win.
 

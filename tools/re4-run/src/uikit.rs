@@ -272,9 +272,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
         send(h, c, d, "applicationDidBecomeActive:", &[app]);
     }
     post(h, c, "UIApplicationDidBecomeActiveNotification", app);
-    for a in crate::interp::setup(h) {
-        crate::add_hook(a);
-    }
+    crate::interp::setup(h);
     let mut idle_since = None;
     while c.halt == 0 && !h.ui.stop {
         // The window system's events. While it runs a loop of its own in

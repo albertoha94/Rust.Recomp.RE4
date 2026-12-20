@@ -45,12 +45,13 @@ it yet, please report what you find.
 | The game's movies, with sound, skippable: Windows, macOS and Linux (with FFmpeg installed, as on the Steam Deck; skipped without it), decoded by the system itself | ✅ Tested (Linux: on the Steam Deck, FFmpeg 8.1) |
 | Saves kept across restarts (`--import-save=<folder>` brings a touchHLE / device save over) | ✅ Tested |
 | 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it. A notice shows when one unlocks, and the medal button on the main menu lists them all with your progress. Started from RecompLauncher, the game also reports them to it; the launcher shows them once the game's list is on its site | ⚠️ Checked on test saves, not yet earned in play |
-| Full screen by default; **Alt+Enter** switches to a resizable window; `--windowed` | ✅ Tested (Steam Deck: no desktop panel over the picture) |
+| **Recomp settings** in the game's Options, from the main menu and the pause menu: full screen, graphics, sharpness, frame rate, laser color, overall volume, reset to defaults. Kept in `settings.json` in the save folder; a start option wins over it, and the page says so | ✅ Tested (Windows by hand; macOS and Steam Deck in scripted runs. Not yet by hand: full screen on the Mac, Gaming Mode on the Deck) |
+| Full screen by default; **Alt+Enter** switches to a resizable window, and the next start opens as you left it; `--windowed` | ✅ Tested (Steam Deck: no desktop panel over the picture) |
 | Leaving the window in gameplay (Alt+Tab, a notification) frees the mouse and opens the game's menu, which pauses it; so does unplugging the last controller while you play with it. Controllers do nothing while another window is in front | ✅ Tested |
 | macOS: the system's own full screen (green button, or **Option+Return**); the game keeps running while the green button's menu is open | ✅ Tested |
 | 60 fps (camera, models and animation blended between the game's steps); `--fps=60/40/20` | ✅ Tested |
 | Sharper picture: renders several times the game's 480 x 320, picked from your screen's real pixels (1080p: 4x, Steam Deck: 3x, M1 MacBook Air: 6x); `--scale=1..8` | ✅ Tested (full speed on an M1 MacBook Air and a Steam Deck) |
-| macOS and Steam Deck / Linux packages: an `options.txt` for volume, laser color, graphics, frame rate, scale and window (see "Options") | ✅ Tested |
+| macOS and Steam Deck / Linux packages: an `options.txt` from version 1.1 to 1.3 is still read, and wins over Recomp settings (see "Options") | ✅ Tested |
 | **AI-upscaled graphics by default:** setup upscales every image of the game 4x on your own PC (stages, characters, items, menus, HUD) with Real-ESRGAN (bundled). The launcher's **Graphics** setting (or `--textures=original`) shows the game's own images instead | ✅ Tested |
 | Without a Vulkan graphics card: setup still finishes, and the port enlarges the menus, fonts and HUD itself | ✅ Tested |
 | Desktop and Start menu shortcut with the game's HD icon, from your `.ipa` (first start) | ✅ Tested |
@@ -127,13 +128,13 @@ version or isn't the unedited game.
   run `xcode-select --install` in Terminal first (the app tells you so too). The app is signed ad hoc, not by an
   Apple developer account: the first time macOS blocks it, so open it once, then click **Open Anyway** in System
   Settings > Privacy & Security. Your game and setup log go in `~/Library/Application Support/Rust.Recomp.RE4/game`,
-  saves and settings in `.../Rust.Recomp.RE4/home`. Options: `.../Rust.Recomp.RE4/options.txt` (see "Options"), or
+  saves and settings in `.../Rust.Recomp.RE4/home`. Options: Recomp settings in the game (see "Options"), or
   after the app's launcher, e.g. `"/Applications/RE4 Mobile Edition.app/Contents/MacOS/re4-launcher" --windowed`.
 - **Steam Deck / Linux (x86_64):** in Desktop Mode, download `Rust.Recomp.RE4-v<version>-linux-x86_64.AppImage`,
   make it executable (Properties > Permissions, or `chmod +x`) and open it. Same steps as on macOS, with nothing to
   install: the AppImage brings its own C compiler (Zig) and Real-ESRGAN. Data goes in
   `~/.local/share/Rust.Recomp.RE4/` (`game/`, `home/`). To play from Gaming Mode, add the AppImage to Steam
-  (Add a Non-Steam Game) after the first start. Options: `~/.local/share/Rust.Recomp.RE4/options.txt` (see
+  (Add a Non-Steam Game) after the first start. Options: Recomp settings in the game (see
   "Options"), or after it, e.g. `./Rust.Recomp.RE4-...AppImage --windowed`.
 
 ### Building it from your own copy
@@ -181,22 +182,26 @@ The same goes for anything made from your `.ipa`: textures, dumps, saves, screen
 
 ### Options
 
-On Windows, RecompLauncher's settings cover most of these; by hand they go after `re4-run.exe game`. The macOS app and
-the AppImage read them from `options.txt`, a text file they make at the first start in
-`~/Library/Application Support/Rust.Recomp.RE4/` (macOS) or `~/.local/share/Rust.Recomp.RE4/` (Linux): delete the `#` in
-front of a line to switch it on, save, and start the game again. Updates never change it, and an option given on the command
-line wins over the same one in the file.
+**In the game: Options > Recomp settings**, from the main menu or the pause menu. Full screen, frame rate, laser color and
+overall volume change at once; graphics and sharpness after a restart. They are kept in `settings.json` in the save folder
+(`home`). If the game doesn't start after a change, delete that file, or start the game with `--scale=1`.
+
+**Start options** win over that page, which then says where the setting was made. RecompLauncher's settings are start options
+too: "As set in the game" leaves one to the page (its volume, once moved, always wins). By hand they go after
+`re4-run.exe game`. The macOS app and the AppImage also read an `options.txt` in `~/Library/Application Support/Rust.Recomp.RE4/`
+(macOS) or `~/.local/share/Rust.Recomp.RE4/` (Linux), one option per line. Versions 1.1 to 1.3 made that file; new installs
+don't have it. Delete it, or a line in it, to use the page instead. The command line wins over the file.
 
 | Option | |
 |---|---|
-| `--windowed` | start in a window (Alt+Enter switches at any time) |
+| `--windowed` / `--fullscreen` | start in a window / full screen (Alt+Enter switches at any time) |
 | `--fps=60` / `40` / `20` | frames drawn per second (20 = the original) |
-| `--scale=N` | render scale 1-8 (default: from your screen's real pixels; 1 = the original look) |
-| `--textures=original` | the game's own images (no AI-upscaled files, no built-in enlargement) |
+| `--scale=N` / `auto` | render scale 1-8 (default: auto, from your screen's real pixels; 1 = the original look) |
+| `--textures=original` / `upscaled` | the game's own images (no AI-upscaled files, no built-in enlargement) / the upscaled ones (default) |
 | `--upscale=off` | no built-in enlargement of the 2D images (AI-upscaled files are still used) |
 | `--volume=N` | master volume 0-100 (default 100): sound effects, music and movies |
 | `--mute` | no sound |
-| `--laser=blue` / `green` / `yellow` | laser sight color, beam and dot (default red, the game's) |
+| `--laser=red` / `blue` / `green` / `yellow` | laser sight color, beam and dot (default red, the game's) |
 | `--no-movies` | skip the game's movies |
 | `--no-shortcut` | don't make the Desktop / Start menu shortcut on the first start |
 | `--home=DIR` | save folder (default `build\home`) |
@@ -224,7 +229,7 @@ line wins over the same one in the file.
 | Back in menus | Esc, Backspace, right click | B |
 | Skip a cutscene or message | Esc, Backspace | B |
 | Change page / mode / difficulty in menus | Q / E, Page Up / Down | LB / RB |
-| Options: change a slider, arrows or a switch | A / D, left / right, mouse wheel | D-pad, left stick |
+| Options and Recomp settings: change a slider, arrows or a switch | A / D, left / right, mouse wheel | D-pad, left stick |
 | Map page: move the map | W A S D, arrows | left stick, D-pad |
 | Map page: zoom in / out | mouse wheel up / down, + / - | RT / LT |
 | Controls picture (Esc / B close it too) | F1 | View |

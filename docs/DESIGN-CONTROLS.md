@@ -182,6 +182,16 @@ Sound, Controls, Control settings, Other settings, Language and Test, from the m
   dragged knob keep the game's own.
 - **Bar:** "Adjust" on a slider, "Change" on arrows and switches (A / D, or the D-pad with left and right lit), "Select" on a button.
 
+## Recomp settings (2026-12-19, user)
+
+The port's own page, in the Options of both menus (`DESIGN-SETTINGS.md`). It works as the options pages above, with these differences:
+
+- **The box skips rows that can't be changed** (set at the start, full screen in Gaming Mode, Reset with nothing to reset), with every device.
+- **Back** closes only this page, as does a click or tap outside the panel; the box is then on "Recomp settings". Nothing to confirm: a change counts
+  at once, or after a restart where the row says so.
+- **Full screen:** a click picks the half it is on; left, right, Enter and A go to the other one. The wheel doesn't change it.
+- **No new key:** the F1 picture is as it was.
+
 ## macOS (2026-12-13, user)
 
 - **Green window button:** native full screen, in its own Space. The game keeps running while the green

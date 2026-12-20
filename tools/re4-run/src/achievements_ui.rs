@@ -13,13 +13,13 @@ use crate::achievements::{self, New, Progress, Row, LIST};
 use crate::gfx::{label_width, Ui};
 use crate::palette::{rgba, ACCENT, ACCENT_HI, CORNER, FACE, INK, WHITE};
 
-type Colour = [f32; 3];
+pub type Colour = [f32; 3];
 
-fn mul(c: Colour, k: f32) -> Colour {
+pub fn mul(c: Colour, k: f32) -> Colour {
     c.map(|v| v * k)
 }
 
-fn mix(a: Colour, b: Colour, t: f32) -> Colour {
+pub fn mix(a: Colour, b: Colour, t: f32) -> Colour {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
 }
 
@@ -229,7 +229,7 @@ fn progress_bar(ui: &mut Vec<Ui>, [x, y, w, h]: [f32; 4], value: u32, max: u32) 
     }
 }
 
-fn right_label(ui: &mut Vec<Ui>, right: f32, cy: f32, text: &str, size: f32, c: [f32; 4]) {
+pub fn right_label(ui: &mut Vec<Ui>, right: f32, cy: f32, text: &str, size: f32, c: [f32; 4]) {
     ui.push(Ui::Label((right - label_width(text, size), cy), text.into(), size, c));
 }
 
