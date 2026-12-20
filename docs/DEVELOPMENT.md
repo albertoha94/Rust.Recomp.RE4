@@ -1869,6 +1869,30 @@ In Desktop Mode (the user, the same day): the left trackpad's taps, a resting an
 
 **Not checked:** the "Gamepad with Mouse Trackpad" layout on the Deck, after the Deck slept.
 
+## 2026-12-20: the main menu's logo made from the title's
+
+"Mobile edition" in the menu's small logo was unreadable: the logo is tiny in the game's sheet, and Real-ESRGAN made up its
+letters. The user's idea: shrink the title's big one (mock approved 2026-12-19).
+
+- **Where.** Both sheets are 2048 x 2048 upscaled. The small logo with the art behind it is a piece of the menu's sheet at (0,1285), 489 x 332, drawn
+  over the same art at (8,5). Title and menu hold the same art in the same place, the menu's darker.
+- **How** (`logo.rs`). A curve per colour brings the menu's art to the title's brightness; where the title still differs there is logo. That, the
+  dark ink inside it and the place of the old logo give the shape. It is shrunk (0.26; biohazard 0.28) onto the sheet's own logo-free art.
+- **Four pairs** by hash: Resident Evil 4, biohazard 4 and the Lite edition of both, each with its own placement numbers.
+- **When.** At run time from the player's own `textures/load`, once a run, on its own thread, started when the game uploads the title's sheet. Kept in
+  memory, no file written, so nothing changes for setup ("Already built" stays). 0.4 to 0.5 s here; the title's sheet
+  comes first and the new logo is ready when the menu's is uploaded. If it isn't, it goes into the texture later (`textures::late_logo`).
+- **The old logo stays** when a file is missing or damaged, has another size, the art doesn't fit the curve (more than 14 levels off; real 3.5 to
+  7.9) or the shrunk logo isn't like the small one (correlation under 0.75; real 0.89, another edition's title 0.53). The log says which.
+- **Not changed:** `--textures=original`, and the port's own enlargement without Real-ESRGAN.
+- **Tests:** `RE4_LOGO_LATE=N` finishes it N ms later; `logo_preview` (ignored test) writes all four from a `textures/load` folder.
+
+**Checked** (hidden, muted, Windows): all four against the mock's pictures (average difference 0.06 to 0.4 of 255); the main menu at 20 and 60 fps; made 6 s late;
+a cut-short title file, another edition's title in its place, no upscaled files, `--textures=original`; no file in the game folder changed.
+
+**Not checked:** biohazard and Lite in the running game (the game can't be switched to them), macOS and the Steam Deck, sheets upscaled by another
+graphics card.
+
 ### Next
 
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).

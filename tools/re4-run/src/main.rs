@@ -45,6 +45,7 @@ mod input;
 mod interp;
 mod laser;
 mod launcher;
+mod logo;
 mod lyt;
 mod map;
 mod mcts;

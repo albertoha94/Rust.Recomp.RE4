@@ -32,6 +32,9 @@ struct State {
     replaced: HashSet<u32>,
     /// Images the port enlarges by itself when there is no file for them.
     auto: HashMap<u64, Kind>,
+    /// The menu's sheet (GL name, hash) uploaded while its new logo was still
+    /// being made (logo.rs): it gets it as soon as it is ready (`late_logo`).
+    logo_late: Option<(u32, u64)>,
 }
 
 static STATE: Mutex<Option<State>> = Mutex::new(None);
@@ -65,7 +68,7 @@ pub fn init(build: &Path, dump: bool, upscale: bool, replace: bool) {
     if !auto.is_empty() {
         println!("textures: the port enlarges {} 2D images itself (--upscale=off: as the game drew them)", auto.len());
     }
-    *STATE.lock().unwrap() = Some(State { dump, load, dumped: HashSet::new(), replaced: HashSet::new(), auto });
+    *STATE.lock().unwrap() = Some(State { dump, load, dumped: HashSet::new(), replaced: HashSet::new(), auto, logo_late: None });
 }
 
 /// RE4_TEXLOG=1: one line per texture upload (GL name, mip level, format,
@@ -125,6 +128,7 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
     // ones too): it is the game's again, with filtering that needs no mipmaps.
     let _ = FONT_TEX.compare_exchange(tex, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
     let _ = ICON_TEX.compare_exchange(tex, 0, std::sync::atomic::Ordering::Relaxed, std::sync::atomic::Ordering::Relaxed);
+    st.logo_late.take_if(|l| l.0 == tex);
     if st.replaced.remove(&tex) {
         gl21::TexParameteri(gl21::TEXTURE_2D, gl21::GENERATE_MIPMAP, gl21::FALSE as _);
         gl21::TexParameteri(gl21::TEXTURE_2D, gl21::TEXTURE_MIN_FILTER, gl21::LINEAR as _);
@@ -152,6 +156,7 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
             let _ = std::fs::write(dir.join(format!("{key:016x}_{w}x{h}{tag}.png")), png_write(w, h, &px));
         }
     }
+    crate::logo::seen(key, &st.load);
     if let Some(path) = st.load.get(&key) {
         match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| png_read(&b)) {
             Ok((w2, h2, mut px)) => {
@@ -166,6 +171,11 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
                 } else {
                     (w2, h2)
                 };
+                match crate::logo::get(key) {
+                    crate::logo::Logo::New(patch) => crate::logo::put(&mut px, w2, h2, &patch),
+                    crate::logo::Logo::Wait => st.logo_late = Some((tex, key)),
+                    crate::logo::Logo::Keep => {}
+                }
                 upload_big(g, w2, h2, &px);
                 st.replaced.insert(tex);
             }
@@ -234,6 +244,34 @@ unsafe fn upload_big(g: &mut dyn GLES, w: u32, h: u32, px: &[u8]) {
     gl21::TexParameteri(gl21::TEXTURE_2D, gl21::TEXTURE_MAG_FILTER, gl21::LINEAR as _);
 }
 
+/// Each frame, before the picture is shown: the menu's new logo (logo.rs), if
+/// it was finished after the game uploaded the sheet. One flag to look at
+/// otherwise. The sheet's smaller sizes follow by themselves (GENERATE_MIPMAP).
+///
+/// # Safety
+/// The GL context is current.
+pub unsafe fn late_logo() {
+    if !crate::logo::fresh() {
+        return;
+    }
+    let mut st = STATE.lock().unwrap();
+    let Some((tex, key)) = st.as_mut().and_then(|s| s.logo_late.take()) else { return };
+    let crate::logo::Logo::New(patch) = crate::logo::get(key) else { return };
+    let (mut bound, mut align, mut row) = (0, 0, 0);
+    gl21::GetIntegerv(gl21::TEXTURE_BINDING_2D, &mut bound);
+    gl21::GetIntegerv(gl21::UNPACK_ALIGNMENT, &mut align);
+    gl21::GetIntegerv(gl21::UNPACK_ROW_LENGTH, &mut row);
+    gl21::BindTexture(gl21::TEXTURE_2D, tex);
+    gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, 1);
+    gl21::PixelStorei(gl21::UNPACK_ROW_LENGTH, 0);
+    let ((x, y), w, h) = (crate::logo::PATCH, crate::logo::PW, crate::logo::PH);
+    gl21::TexSubImage2D(gl21::TEXTURE_2D, 0, x as _, y as _, w as _, h as _, gl21::RGB, gl21::UNSIGNED_BYTE, patch.as_ptr() as *const _);
+    gl21::PixelStorei(gl21::UNPACK_ALIGNMENT, align);
+    gl21::PixelStorei(gl21::UNPACK_ROW_LENGTH, row);
+    gl21::BindTexture(gl21::TEXTURE_2D, bound as u32);
+    println!("textures: the menu's logo put into its sheet late");
+}
+
 /// glDeleteTextures: the GL names are free for other textures (the game reuses
 /// them, for 3D models too); they must not keep the enlarged images' filtering,
 /// which needs mipmaps those textures don't have (they would draw white).
@@ -244,6 +282,7 @@ pub fn on_delete(names: &[u32]) {
     if let Some(st) = STATE.lock().unwrap().as_mut() {
         for n in names {
             st.replaced.remove(n);
+            st.logo_late.take_if(|l| l.0 == *n);
         }
     }
 }

@@ -797,6 +797,7 @@ impl Gfx {
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);
         {
             let _g = self.gl(); // makes the context current; gl21 calls below use it
+            crate::textures::late_logo();
             use gl21 as gl;
             fade_flush();
             // presentRenderbuffer: is not a GL call on iOS, so it must leave no
