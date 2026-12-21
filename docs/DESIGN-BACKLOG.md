@@ -1,43 +1,37 @@
 # Design backlog
 
-Review of 2026-12-15, against the source at 065eda1 (v1.0.0). It compares `DESIGN-CONTROLS.md`, `ACHIEVEMENTS.md`,
-the README, the handoffs and `DEVELOPMENT.md` with what the code does now.
+**All 14 items are shipped** (status of 2026-12-21, v1.4.0). Nothing is open here; a new review starts a new list.
 
-**The user approved items 1-10 on 2026-12-15. Items 11-14 wait.** Decided with that:
+The list comes from the review of 2026-12-15, against the source at 065eda1 (v1.0.0). The user approved items 1-10 that
+day and items 11-14 later. The sections below keep each item as it was designed, for history; where the shipped version
+differs, the section says so. "Rule" means the user had already decided it for every port.
 
-- Item 1 goes on its own branch and needs the user's playtest before release.
-- Item 4: the game pauses on focus loss, and when the last controller disconnects.
-- Item 5: right click does nothing on the main menu.
-- Item 8: Deck taps work in menus and never change the prompts.
-- Item 9: `options.txt` for the Mac and Deck packages.
-- Items 2 and 7: mocks `b1` and `c1` approved the same day. Ready to build; measurements are under each item.
-- Added: an achievements UI in the game, mocks approved the same day, see `DESIGN-ACHIEVEMENTS-UI.md`.
+## Status
 
-The rest of this page is the review as it was approved. "Rule" means the user had already decided it for every port.
-Items marked **mock** need a `designer-ui-ux` mock approved by the user before any code. This was a source review: the
-game was not run. Deck symptoms come from the 2026-12-14 test notes.
+| # | Item | Shipped in | Commit |
+|---|---|---|---|
+| 1 | Mouse aim in proportion to the mouse | v1.1.0 | 8bc7b72 |
+| 2 | Quit asks first | v1.1.0 | 8eaf794 |
+| 3 | Full screen and sharpness on Deck and Mac | v1.1.0 | 8eaf794 |
+| 4 | Leaving the window pauses the game | v1.1.0 | 8eaf794 |
+| 5 | Right click goes back in menus | v1.1.0 | 8eaf794 |
+| 6 | "Press any key" takes any key | v1.1.0 | 8eaf794 |
+| 7 | Scope zoom shown while scoped | v1.1.0 | 8eaf794 |
+| 8 | Touchscreen taps don't change the prompts | v1.1.0 | 8eaf794 |
+| 9 | Options file for the Mac and Deck packages | v1.1.0; new installs get none since v1.4.0 (item 14) | 8eaf794 |
+| 10 | Documentation and release text, stale docs | v1.1.0 | 8eaf794 |
+| 11 | Achievements shown by RecompLauncher | v1.2.0; list live 2026-12-20 | ddfd98c, 94cc4a1 |
+| 12 | Movies on macOS and Linux | v1.3.0 | 7545d08, d70aff0, b93a608 |
+| 13 | Actions bar in the agreed order | v1.4.0 | ce4fba2 |
+| 14 | Settings screen inside the game ("Recomp settings") | v1.4.0 | a1870ff |
+| - | Combine on Switch controllers | no change, as recommended | - |
 
-## Summary, by value to the player
+Decided with the approval (2026-12-15): item 1 on its own branch with the user's playtest first; item 4 pauses on focus
+loss and when the last controller disconnects; item 5 does nothing on the main menu; item 8 taps work in menus and never
+change the prompts; item 9 an `options.txt`; items 2 and 7 from mocks `b1` and `c1`. Added the same day: the achievements
+UI (`DESIGN-ACHIEVEMENTS-UI.md`).
 
-| # | Item | Platforms | Size | Decided? | Mock | Recommended |
-|---|---|---|---|---|---|---|
-| 1 | Mouse aim in proportion to the mouse | all | large | Rule | no | next, held back if it isn't good |
-| 2 | Quit asks first | all | small-medium | Rule | approved | next |
-| 3 | Full screen and sharpness on Deck and Mac | Linux, macOS | small | needs a yes | no | next |
-| 4 | Leaving the window pauses the game | all | medium | half: pointer is a rule, pause is new | no | next |
-| 5 | Right click goes back in menus | all | small | Rule | no | next |
-| 6 | "Press any key" takes any key | all | small | needs a yes | no | next |
-| 7 | Scope zoom shown while scoped | all | small | Decided 2026-12-10 | approved | next |
-| 8 | Touchscreen taps don't change the prompts | Deck | small | open question | no | next |
-| 9 | Options file for the Mac and Deck packages | macOS, Linux | small-medium | needs a yes | no | next |
-| 10 | Documentation and release text | - | small | chores | no | next |
-| 11 | Achievements shown by RecompLauncher | all | medium | built 2026-12-16; the list on its site is the user's | no | - |
-| 12 | Movies on macOS and Linux | macOS, Linux | large | built 2026-12-19 | no | - |
-| 13 | Actions bar in the agreed order | all | small | built 2026-12-20 | approved | - |
-| 14 | Settings screen inside the game | all | large | needs a yes | **yes** | later |
-| - | Combine on Switch controllers | - | - | - | - | no change |
-
-## Recommended for the next release
+## The items, as designed
 
 ### 1. Mouse aim in proportion to the mouse
 
@@ -216,18 +210,16 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
   box and try it in a clean one.
 - `README.md:44`: say movies are Windows only for now (`movie.rs:62-65`).
 - `README.md:46` and the v1.0.0 notes: achievements are recorded in a file; the launcher doesn't show them yet.
-- Update the stale docs listed below.
+- Update the stale docs (DESIGN-CONTROLS.md, ACHIEVEMENTS.md, the handoffs, the README's `--scale`): done in 8eaf794.
 - **Already done:** `.gitattributes` has LF for `*.sh` and `tools/release/unix/**`. Drop this chore.
-
-## Better later
 
 ### 11. Achievements shown by RecompLauncher
 
 - **Player gets:** the 15 achievements in the launcher instead of only in a file.
 - **Built 2026-12-16** (`tools/re4-run/src/launcher.rs`): the game reports its unlocks to the launcher, with our own client
   instead of the C library.
-- **Left, only the user can:** make the list on the launcher's site (steps and proposed points in `ACHIEVEMENTS.md`
-  "RecompLauncher"), then one real unlock in the launcher.
+- **Done 2026-12-20:** the user made the list on the launcher's site; it was approved and is live, and real unlocks were
+  checked with the launcher (`ACHIEVEMENTS.md` "Live since 2026-12-20").
 - **Decided (the user, 2026-12-17), built:** the game's notice hides unlocks while the launcher says `quiet` (it shows its
   own); hidden ones count as shown. Details in `ACHIEVEMENTS.md` "Two notices at once".
 
@@ -236,7 +228,7 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 - **Player gets:** the game's four movies. **Done on both** (2026-12-19, `DEVELOPMENT.md` "movies on
   macOS" and "movies on Linux and the Steam Deck"). Linux uses the system's `ffmpeg` program; without it the movies are
   skipped, as before.
-- **Left:** listening to them on the Deck.
+- **Done:** the user listened to them on the Mac and the Deck (2026-12-19).
 - **Test:** each movie through `RE4_MOVIE`, sound in step, skip with every device, volume and `--no-movies`.
 
 ### 13. Actions bar in the agreed order (mock)
@@ -251,42 +243,15 @@ game was not run. Deck symptoms come from the 2026-12-14 test notes.
 ### 14. Settings screen inside the game (mock)
 
 - **Built 2026-12-20** as "Recomp settings" (the user: "Start it", 2026-12-19). Design: `DESIGN-SETTINGS.md`; code and what was
-  checked: `DEVELOPMENT.md`. Left: the user tries it, a Mac and a Steam Deck.
+  checked: `DEVELOPMENT.md`. Tested by the user on Windows, a Mac and a Steam Deck in Gaming Mode (2026-12-20).
 
 - One page for volume, laser color, graphics, frame rate, scale and full screen, on every system. It would replace
-  item 9's file for most players. Large: new menu code, saved settings, and a rule for when the launcher's settings win.
+  item 9's file for most players (it did: since v1.4.0 new Mac and Linux installs get no `options.txt`, and an
+  existing one still wins). Large: new menu code, saved settings, and a rule for when the launcher's settings win.
 
 ### No change: Combine on Switch controllers
 
 Combine is printed X in the item menu (`input.rs:215`), and the bar shows X. Only gameplay swaps X and Y. The label and
 the button agree, and the user approved the layout on a real Switch Pro (2026-12-10). Recommended: leave it.
 
-## Stale docs
-
-| Doc | Says | Now |
-|---|---|---|
-| `DESIGN-CONTROLS.md` rule 11 | Ashley's button still shows | hidden (`lyt.rs:167`) |
-| `DESIGN-CONTROLS.md` "Scope zoom" | any wheel turn steps the zoom; stick repeats at 0.25 s | wheel up in, down out (`player.rs:164`); 0.35 s (`input.rs:198`) |
-| `DESIGN-CONTROLS.md` "Controllers tested" | PS5 not tested on the controller | tested 2026-12-10, as the README says |
-| `ACHIEVEMENTS.md`, `DEVELOPMENT.md` 2026-12-11 | waiting for a launcher manifest section | the game reports them itself (item 11) |
-| `HANDOFF-THIRD-PERSON-SHOOTER.md` sections 1, 5, 6 | knife on B; F again slashes; the wheel presses the zoom button | knife on LB; F / LB again puts it away; zoom goes by direction |
-| `HANDOFF-MESSAGE-WINDOWS-AND-LISTS.md` section 2 | repeat 0.4 s / 0.15 s; 10-frame drag, 4 held; wheel ignored in gameplay | 0.22 s / 0.055 s; 4 and 3 frames; wheel zooms the scope |
-| `HANDOFF.md` | end of session 1: uncommitted changes, Q / R pages, first commit to decide | history only; mark it so at the top |
-| README "Options", `--scale` | picked from your screen | wrong on Mac and Deck until item 3 |
-
-## Questions for the user
-
-1. Item 1: change the mouse aim now, with your own playtest before release? Recommended: yes.
-2. Item 4: pause when the window loses focus or the last controller disconnects? Recommended: yes.
-3. Item 5: right click does nothing on the main menu, or opens the quit dialog? Recommended: nothing.
-4. Item 8: taps work but never change the prompts? Recommended: yes.
-5. Item 9: an options file now, with a settings screen later? Recommended: yes.
-6. Item 11: make the list on RecompLauncher's site; hide the game's notice when the launcher shows one?
-
-## Order of work once approved
-
-1. Items 2 and 7 and the achievements UI: mocks approved 2026-12-15, can start.
-2. Items 3, 4, 5, 6, 8, 9 and 10 can start straight away. Item 1 goes on its own branch, so it can be held back.
-3. Full test on Windows, Mac and Deck; the user playtests the mouse aim; then the release.
-
-No item adds a gameplay key, so the F1 picture doesn't change. Right click in menus goes in the README's controls table.
+No item added a gameplay key, so the F1 picture didn't change. Right click in menus is in the README's controls table.
