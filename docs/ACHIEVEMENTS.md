@@ -162,6 +162,11 @@ descriptions equal to the game's. Points (5, 10, 25 or 50) and the "finishes the
    star) or pick built-in ones.
 6. Send it. The launcher's team checks every list before it goes live; the achievements show on the page after that.
 
+**Live since 2026-12-20:** the launcher's team approved the list as above (15, 295 points, Normal Cleared marked as the win):
+recomplauncher.com/achievements/rust-recomp-re4. Checked with the real launcher on the PC the same day: an unlock the save
+already had came in as Casual at start, a new one during play (TMP Maxed, at the next save) came in as Ranked, and only the
+launcher's notice showed. Started afterwards without the launcher, the game's own list showed TMP Maxed too.
+
 Why those marks: a game is "Beaten" when every `progression` one and at least one `win` is unlocked. Normal Cleared is the first
 that comes with the end of the story, whatever the mix of difficulties. None marks a step on the way, so there is no
 `progression`, and none can be missed (chapters and missions can be replayed).
