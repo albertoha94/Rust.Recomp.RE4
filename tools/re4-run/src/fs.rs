@@ -137,8 +137,9 @@ impl Fs {
             return Some(d.clone());
         }
         let data = Rc::new(self.bundle.as_mut()?.read(rel).ok()?);
-        // Keep small files; big ones (movies, sound banks) are read again when needed.
-        if data.len() < 16 << 20 {
+        // Kept once read. The biggest is the image archive (Acv_Tex.bin, 34 MB):
+        // the game opens it again for each sheet, and unpacking it takes 90 ms.
+        if data.len() < 64 << 20 {
             self.cache.insert(rel.to_string(), data.clone());
         }
         Some(data)

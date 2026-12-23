@@ -1958,8 +1958,37 @@ The Mac compiles it and passes the unit tests.
 **Not checked:** the page on a real Mac and Steam Deck (Option+Return, the green button, real Gaming Mode, the trackpads), Alt+Enter with real keys (the same code as the
 row), the volume by ear, the real RecompLauncher.
 
+## 2026-12-23: playtest of 1.4.0: sound between screens, the wrench, the late entry, the inventory reopening
+
+**Sound stopped between screens.** Everything was mixed by `audio::pump` on the game's thread, 70 to 140 ms ahead, once a pass of the run loop. A screen that loads keeps that thread
+busy for longer: decoding upscaled sheets (80 to 545 ms), their upload (15 to 97 ms), an mp3 (64 to 136 ms), and `Acv_Tex.bin` (34 MB), inflated from the .ipa again at every
+open (about 100 ms each) because it was over the file cache's 16 MB limit.
+
+- **`audio.rs`**: a `Mixer` that SDL's sound thread asks for samples (`window.rs` `Fill`). Music and movie sound no longer need the game's thread. The effects come from the game's own
+  callback, so they stay on it, 70 to 140 ms ahead as before: `pump`, `relief` (any OS call when under 70 ms are left), `keep_fed` (long native work goes to a worker while this
+  thread feeds) and `top_up` (before each part of a big texture's upload, now 512 rows at a time).
+- **`fs.rs`**: files up to 64 MB stay in the cache (34 MB more memory).
+- **Measured** (time without effects, title to gameplay and the inventory twice, without the boot): before 1.0 to 2.1 s, music too; after 0 ms. With the game held to one core that another
+  program also uses (85 % of full speed): 1.3 to 1.4 s without `top_up` and the earlier `relief`, 0 to 11 ms with them.
+- **`RE4_AUDIOLOG=1`** prints each time the effects ran out; the total is in the end-of-run line. Never measure with many screenshots or beside another run.
+
+**The wrench.** It is the game's: 52 texels in the round icons' sheet (`dd03c4452c8f1094`), upscaled 4x. The upscaler works on the colors; the shape is in the alpha, which was only stretched, so its edges
+were 5 to 6 pixels wide. The medal is drawn by the port as shapes. `textures.rs` `crisp_wrench` redraws the edges of that one cell. The sheet's other icons ("?", the trophy) are as before.
+
+**The Recomp settings entry** waited for the main menu's buttons to be enabled, about 10 steps after they are in place. It now needs them shown only, and slides in with them (`lyt.rs`
+`options_entry`); it can still be pressed only when they can. Under the pause menu's "?" window it fades as much as the window shows. The medal had the same lag; it is now drawn when the wrench is
+(`lyt.rs` `wrench`, `gfx.rs` `present`).
+
+**The inventory opened again during the black.** The player's step runs again about 3 steps before the picture is back, so the press counted as one in gameplay. `player.rs` `menu_ready`: the menu
+needs 3 pictures in a row with nothing of the game's fade (`Bio4_DispCtrl` 0x1db0c0: +0x08 what it does, +0x30 how opaque) over them. Earlier presses are dropped. A cover that stays 3 s doesn't count, so the
+menu can't be locked. The same for the controls picture. A second press while the menu opens no longer waits for the menu to close. The pause on lost focus isn't held back.
+
+**Not checked:** by ear; Mac, Linux and Steam Deck; a door between areas inside a mission; death.
+
 ### Next
 
+- The "?" and the other round icons have the same soft edges the wrench had.
+- The selection box and the button hints stay about 2 steps over the next screen when a menu is left.
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.

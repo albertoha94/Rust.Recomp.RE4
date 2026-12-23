@@ -158,19 +158,20 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
     }
     crate::logo::seen(key, &st.load);
     if let Some(path) = st.load.get(&key) {
-        match std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| png_read(&b)) {
+        // (50 to 100 ms for a 2048 x 2048 one, several on some screens.)
+        let read = || {
+            let (w2, h2, mut px) = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| png_read(&b))?;
+            let lower = path.to_string_lossy().to_ascii_lowercase();
+            if lower.ends_with(".font.png") {
+                sharpen_alpha(&mut px);
+            }
+            if key == ICON_SHEET {
+                crisp_wrench(w2, h2, &mut px);
+            }
+            Ok::<_, String>(if lower.ends_with(".sharp.png") { sharp_upscale(w2, h2, &px) } else { (w2, h2, px) })
+        };
+        match crate::audio::keep_fed(read) {
             Ok((w2, h2, mut px)) => {
-                let lower = path.to_string_lossy().to_ascii_lowercase();
-                if lower.ends_with(".font.png") {
-                    sharpen_alpha(&mut px);
-                }
-                let (w2, h2) = if lower.ends_with(".sharp.png") {
-                    let (w4, h4, up) = sharp_upscale(w2, h2, &px);
-                    px = up;
-                    (w4, h4)
-                } else {
-                    (w2, h2)
-                };
                 match crate::logo::get(key) {
                     crate::logo::Logo::New(patch) => crate::logo::put(&mut px, w2, h2, &patch),
                     crate::logo::Logo::Wait => st.logo_late = Some((tex, key)),
@@ -188,7 +189,13 @@ pub unsafe fn on_upload(g: &mut dyn GLES, target: u32, level: i32, fmt: u32, typ
         gl21::GetTexImage(gl21::TEXTURE_2D, 0, gl21::RGBA, gl21::UNSIGNED_BYTE, px.as_mut_ptr() as *mut _);
         // Real-ESRGAN's version for the next start (made at run time, not in the .ipa).
         crate::esrgan::later(key, kind, w, h, &px);
-        let (w2, h2, big) = auto_upscale(kind, w, h, &px);
+        let (w2, h2, big) = crate::audio::keep_fed(|| {
+            let (w2, h2, mut big) = auto_upscale(kind, w, h, &px);
+            if key == ICON_SHEET {
+                crisp_wrench(w2, h2, &mut big);
+            }
+            (w2, h2, big)
+        });
         upload_big(g, w2, h2, &big);
         st.replaced.insert(tex);
     }
@@ -237,9 +244,22 @@ pub fn icon_tex() -> Option<u32> {
 /// one game texel is about 2 screen pixels, so 4 of its texels share 2), and
 /// mipmaps keep that from skipping texels and shimmering.
 unsafe fn upload_big(g: &mut dyn GLES, w: u32, h: u32, px: &[u8]) {
-    gl21::TexParameteri(gl21::TEXTURE_2D, gl21::GENERATE_MIPMAP, gl21::TRUE as _);
+    // In parts, the effects topped up before each (a busy computer takes over
+    // 100 ms for all of it); the last one makes the mipmaps.
+    const ROWS: usize = 512;
     g.PixelStorei(gles11::UNPACK_ALIGNMENT, 1);
-    g.TexImage2D(gles11::TEXTURE_2D, 0, gles11::RGBA as _, w as _, h as _, 0, gles11::RGBA, gles11::UNSIGNED_BYTE, px.as_ptr() as *const _);
+    gl21::TexParameteri(gl21::TEXTURE_2D, gl21::GENERATE_MIPMAP, gl21::FALSE as _);
+    crate::audio::top_up();
+    g.TexImage2D(gles11::TEXTURE_2D, 0, gles11::RGBA as _, w as _, h as _, 0, gles11::RGBA, gles11::UNSIGNED_BYTE, std::ptr::null());
+    let (row, h) = (w as usize * 4, h as usize);
+    for y in (0..h).step_by(ROWS) {
+        let n = ROWS.min(h - y);
+        crate::audio::top_up();
+        if y + n == h {
+            gl21::TexParameteri(gl21::TEXTURE_2D, gl21::GENERATE_MIPMAP, gl21::TRUE as _);
+        }
+        g.TexSubImage2D(gles11::TEXTURE_2D, 0, 0, y as _, w as _, n as _, gles11::RGBA, gles11::UNSIGNED_BYTE, px[y * row..(y + n) * row].as_ptr() as *const _);
+    }
     gl21::TexParameteri(gl21::TEXTURE_2D, gl21::TEXTURE_MIN_FILTER, gl21::LINEAR_MIPMAP_LINEAR as _);
     gl21::TexParameteri(gl21::TEXTURE_2D, gl21::TEXTURE_MAG_FILTER, gl21::LINEAR as _);
 }
@@ -634,6 +654,133 @@ fn sharpen_alpha(px: &mut [u8]) {
     }
 }
 
+/// The wrench (the main menu's Options) in the enlarged icon sheet: its cell's
+/// corner and size, in the game's texels.
+const WRENCH_CELL: (usize, usize, usize) = (324, 162, 54);
+
+/// Redraws the wrench's icon with sharp edges, from its own shapes and colours.
+/// The icons are one flat colour and their shapes are in the alpha (the ring
+/// and the wrench opaque, the disc behind them 40 to 55 %), which both the
+/// upscalers only stretch: at 4x each edge is 5 to 6 pixels wide, next to the
+/// port's round button with edges of one. Here every edge is one pixel wide,
+/// where it was half way. A sheet of another size, or without the ring where it
+/// should be, stays as it is.
+fn crisp_wrench(w: u32, h: u32, px: &mut [u8]) {
+    let (cx, cy, size) = WRENCH_CELL;
+    let k = w as usize / ICON_SHEET_SIZE.0 as usize;
+    if k < 2 || w as usize != k * ICON_SHEET_SIZE.0 as usize || h as usize != k * ICON_SHEET_SIZE.1 as usize {
+        return;
+    }
+    let (x0, y0, n, k) = (cx * k, cy * k, size * k, k as f32);
+    let mid = n as f32 / 2.0;
+    let cell: Vec<[f32; 4]> = (0..n * n)
+        .map(|i| {
+            let at = 4 * ((y0 + i / n) * w as usize + x0 + i % n);
+            [px[at], px[at + 1], px[at + 2], px[at + 3]].map(|v| v as f32)
+        })
+        .collect();
+    let radius = |i: usize| ((i % n) as f32 + 0.5 - mid).hypot((i / n) as f32 + 0.5 - mid);
+    // The ring: where the alpha crosses half way, outside and inside, in the
+    // middle of what all directions say.
+    let edge = |from: f32, to: f32, level: f32| -> f32 {
+        let mut all: Vec<f32> = (0..180)
+            .filter_map(|a| {
+                let (dy, dx) = (a as f32 * 2.0).to_radians().sin_cos();
+                let alpha = |r: f32| cell[((mid + r * dy) as usize).min(n - 1) * n + ((mid + r * dx) as usize).min(n - 1)][3];
+                let steps = ((from - to) * 4.0) as i32;
+                (0..steps).map(|i| from - i as f32 / 4.0).find(|&r| (alpha(r) - level) * (alpha(from) - level) < 0.0)
+            })
+            .collect();
+        all.sort_by(f32::total_cmp);
+        if all.len() < 120 { 0.0 } else { all[all.len() / 2] }
+    };
+    let (outer, inner) = (edge(26.9 * k, 24.0 * k, 127.0), edge(23.0 * k, 18.0 * k, 178.0));
+    if outer == 0.0 || inner == 0.0 {
+        return;
+    }
+    // The disc: its colour and alpha by the distance from the centre.
+    let inside = inner - 1.5 * k;
+    let mut rings: Vec<Vec<[f32; 4]>> = vec![Vec::new(); inside as usize + 1];
+    for i in 0..n * n {
+        if radius(i) < inside && cell[i][3] < 160.0 {
+            rings[radius(i) as usize].push(cell[i]);
+        }
+    }
+    // (The lower alphas: the wrench's soft edges are among them.)
+    let known: Vec<(f32, [f32; 4])> = rings
+        .iter_mut()
+        .enumerate()
+        .filter(|(_, v)| v.len() >= 4)
+        .map(|(r, v)| {
+            v.sort_by(|a, b| a[3].total_cmp(&b[3]));
+            let low = &v[..v.len().div_ceil(2)];
+            (r as f32, [0, 1, 2, 3].map(|c| low.iter().map(|p| p[c]).sum::<f32>() / low.len() as f32))
+        })
+        .collect();
+    let mean = |want: &dyn Fn(f32) -> bool| {
+        let all: Vec<&[f32; 4]> = (0..n * n).filter(|&i| cell[i][3] > 250.0 && want(radius(i))).map(|i| &cell[i]).collect();
+        (!all.is_empty()).then(|| [0, 1, 2].map(|c| all.iter().map(|p| p[c]).sum::<f32>() / all.len() as f32))
+    };
+    let (Some(ring), Some(tool)) = (mean(&|r| r > inner + k && r < outer - 1.5 * k), mean(&|r| r < inside - k)) else { return };
+    if known.is_empty() {
+        return;
+    }
+    let disc: Vec<[f32; 4]> = (0..=n)
+        .map(|r| {
+            let (mut sum, mut weight) = ([0f32; 4], 0f32);
+            for (at, v) in &known {
+                let t = 1.0 / (1.0 + ((at - r as f32) / k).powi(2)).powi(2);
+                weight += t;
+                for c in 0..4 {
+                    sum[c] += v[c] * t;
+                }
+            }
+            sum.map(|v| v / weight)
+        })
+        .collect();
+    let disc = |r: f32| {
+        let (i, t) = (r as usize, r.fract());
+        [0, 1, 2, 3].map(|c| disc[i.min(n)][c] * (1.0 - t) + disc[(i + 1).min(n)][c] * t)
+    };
+    // The wrench: how much of each pixel is its, evened out a little (the
+    // stretched steps of the small picture), then its edge made steep.
+    let mut g: Vec<f32> = (0..n * n)
+        .map(|i| {
+            let r = radius(i);
+            let d = disc(r)[3];
+            if r < inside { ((cell[i][3] - d) / (255.0 - d)).clamp(0.0, 1.0) } else { 0.0 }
+        })
+        .collect();
+    for _ in 0..2 {
+        for step in [1, n] {
+            let was = g.clone();
+            for i in step..n * n - step {
+                g[i] = (was[i - step] + 2.0 * was[i] + was[i + step]) / 4.0;
+            }
+        }
+    }
+    let crisp = |i: usize| {
+        if i < n || i >= n * n - n {
+            return 0.0;
+        }
+        let slope = ((g[i + 1] - g[i - 1]) / 2.0).hypot((g[i + n] - g[i - n]) / 2.0);
+        (0.5 + (g[i] - 0.5) / slope.max(0.02)).clamp(0.0, 1.0)
+    };
+    for i in 0..n * n {
+        let r = radius(i);
+        let on_ring = (r - inner + 0.5).clamp(0.0, 1.0);
+        let on_tool = crisp(i) * (1.0 - on_ring);
+        let d = disc(r);
+        let behind = (1.0 - on_ring - on_tool) * d[3] / 255.0;
+        let alpha = on_ring + on_tool + behind;
+        let at = 4 * ((y0 + i / n) * w as usize + x0 + i % n);
+        for c in 0..3 {
+            px[at + c] = ((ring[c] * on_ring + tool[c] * on_tool + d[c] * behind) / alpha.max(1e-3)).round().clamp(0.0, 255.0) as u8;
+        }
+        px[at + 3] = (255.0 * alpha * (outer - r + 0.5).clamp(0.0, 1.0)).round() as u8;
+    }
+}
+
 /// Gives fully transparent pixels the colour of their visible neighbours
 /// (alpha stays 0, so the image looks the same). An upscaler works on colour
 /// and alpha apart: leftover colour under transparent pixels would otherwise
@@ -774,6 +921,42 @@ mod tests {
         let (w, h, up) = super::sharp_upscale(6, 5, &px);
         assert_eq!((w, h, up.len()), (24, 20, 24 * 20 * 4));
         assert!(up.chunks(4).all(|p| p == [90, 120, 200, 255]));
+    }
+
+    #[test]
+    fn wrench_edges_are_sharp() {
+        use super::*;
+        // An icon like the game's: a ring, a disc at 40 %, a bar across it.
+        let (w, h) = (512usize, 256usize);
+        let mut px = vec![0u8; w * h * 4];
+        let (cx, cy, n) = WRENCH_CELL;
+        for y in 0..n {
+            for x in 0..n {
+                let (dx, dy) = (x as f32 + 0.5 - 27.0, y as f32 + 0.5 - 27.0);
+                let r = dx.hypot(dy);
+                let ring = (r - 20.4 + 0.5).clamp(0.0, 1.0);
+                let bar = if dx.abs() < 3.0 && dy.abs() < 12.0 { 1.0 } else { ring };
+                let alpha = (100.0 + 155.0 * bar) * (25.6 - r + 0.5).clamp(0.0, 1.0);
+                px[4 * ((cy + y) * w + cx + x)..][..4].copy_from_slice(&[230, 184, 110, alpha as u8]);
+            }
+        }
+        let (w4, h4, mut big) = auto_upscale(Kind::Ui, w as u32, h as u32, &px);
+        assert_eq!((w4, h4), (2048, 1024));
+        // Along the middle row, from the cell's left edge to its centre.
+        let row = |big: &[u8]| -> Vec<u8> { (0..108).map(|x| big[4 * ((cy * 4 + 108) * 2048 + cx * 4 + x) + 3]).collect() };
+        let soft = |v: &[u8]| v.iter().filter(|&&a| (20..85).contains(&a) || (125..235).contains(&a)).count();
+        let before = big.clone();
+        crisp_wrench(w4, h4, &mut big);
+        let after = row(&big);
+        assert!(soft(&after) <= 4 && soft(&after) < soft(&row(&before)), "{} to {}: {after:?}", soft(&row(&before)), soft(&after));
+        // Outside, the ring, the disc, the bar.
+        assert!(after[2] == 0 && after[16] == 255 && (90..115).contains(&after[60]) && after[106] == 255, "{after:?}");
+        // Nothing outside its cell; and a sheet without it stays as it is.
+        let cell = |i: usize| (cx * 4..(cx + n) * 4).contains(&(i / 4 % 2048)) && (cy * 4..(cy + n) * 4).contains(&(i / 4 / 2048));
+        assert!((0..big.len()).all(|i| cell(i) || big[i] == before[i]));
+        let mut empty = vec![0u8; 2048 * 1024 * 4];
+        crisp_wrench(2048, 1024, &mut empty);
+        assert!(empty.iter().all(|&v| v == 0));
     }
 
     #[test]

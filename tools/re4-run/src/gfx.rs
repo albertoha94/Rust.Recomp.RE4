@@ -793,6 +793,11 @@ impl Gfx {
         let focus = self.focus;
         let badges = self.badges.clone();
         let mut ui = crate::map::overlay(crate::notice::scheme(self.window.pad_count()));
+        // The port's round button comes and goes with the game's wrench, in the
+        // same picture; the port's windows are over it.
+        if let Some(a) = crate::lyt::wrench(self.frames - self.extra as u64) {
+            ui.extend(crate::achievements_ui::button().into_iter().map(|u| u.faded(a)));
+        }
         ui.extend(self.ui.iter().cloned());
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);
         {

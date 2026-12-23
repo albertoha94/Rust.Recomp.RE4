@@ -182,6 +182,7 @@ const TITLE_OPTIONS_LR: u32 = 0x55b28;
 /// game.
 const GET_MORE: &str = "BtnWebTo";
 const LANGUAGE: &str = "BtnLanguage";
+const CONTROLS: &str = "BtnControl";
 /// Buttons the menu focus skips.
 pub const OFF_FOCUS: [&str; 2] = [MODE, STORE];
 
@@ -359,13 +360,26 @@ pub fn on_draw(h: &Host, this: u32, lr: u32) {
     l.current_roots.push(root.clone());
     let before = l.current.len();
     walk(h, l, this, &root, 0, true);
-    if let Some((_, r)) = (*ENTRY.lock().unwrap()).filter(|_| options) {
+    if let Some((_, r, _)) = (*ENTRY.lock().unwrap()).filter(|_| options) {
         l.current.extend(entry_button(r, &l.current[before..]));
+    }
+    let has = |n: &str| l.current[before..].iter().any(|b| b.name == n);
+    if has("BtnOption") && has("BtnCoinShoot") {
+        *WRENCH.lock().unwrap() = Some((frame, 1.0 - crate::player::cover(h)));
     }
     top_parts(h, this, &mut l.current_top, 0);
     if lyt_log() > 2 {
         println!("lyt f{frame} walk {this:#x} {root:?}: +{} buttons, {} now", l.current.len() - before, l.current.len());
     }
+}
+
+/// The main menu's wrench as last drawn: the frame, and how much of it the
+/// game's fade leaves.
+static WRENCH: Mutex<Option<(u64, f32)>> = Mutex::new(None);
+
+/// The main menu's wrench is in this frame's picture: how much of it shows.
+pub fn wrench(frame: u64) -> Option<f32> {
+    (*WRENCH.lock().unwrap()).filter(|w| w.0 == frame).map(|w| w.1)
 }
 
 /// `LYT_Cmp_Panel`'s vtable: a group or a touch area, nothing drawn.
@@ -588,8 +602,8 @@ const STRING_DRAW: u32 = 0x2e988;
 const STRING_TEXT: u32 = 0x94;
 
 /// The menu's button the entry is drawn from, and the entry's place, as last
-/// drawn (the page's animation moves all of them).
-static ENTRY: Mutex<Option<(u32, [f32; 4])>> = Mutex::new(None);
+/// drawn (the page's animation moves all of them); how much of it shows.
+static ENTRY: Mutex<Option<(u32, [f32; 4], f32)>> = Mutex::new(None);
 /// The entry is drawn pressed.
 pub static ENTRY_DOWN: AtomicBool = AtomicBool::new(false);
 /// How much of the bottom strip's case, count and money is hidden (f32 bits, 0
@@ -611,11 +625,14 @@ pub fn inside_draw() -> bool {
 fn options_entry(h: &Host, root: u32, lr: u32) {
     let mut entry = ENTRY.lock().unwrap();
     if lr == TITLE_OPTIONS_LR {
-        // "Get more" (hidden, `title_options`) lends its looks.
-        let shown = find(h, root, LANGUAGE, 0).is_some_and(|b| in_use(h, b));
+        // "Get more" (hidden, `title_options`) lends its looks. The buttons
+        // slide in from the left and the right in turn: this one with Controls,
+        // from the right.
+        let shown = find(h, root, LANGUAGE, 0).is_some_and(|b| shown(h, b));
+        let x = find(h, root, CONTROLS, 0).map(|b| rect_of(h, b)[0]);
         *entry = find(h, root, GET_MORE, 0).filter(|_| shown).map(|b| {
             let r = rect_of(h, b);
-            (b, [r[0], TITLE_ENTRY_Y, r[2], r[3]])
+            (b, [x.unwrap_or(r[0]), TITLE_ENTRY_Y, r[2], r[3]], 1.0)
         });
     } else if lr == PAUSE_OPTIONS_LR {
         let mut all = Vec::new();
@@ -633,8 +650,11 @@ fn options_entry(h: &Host, root: u32, lr: u32) {
                 h.wr32(b + at, (y as i32 + off) as u32);
             }
         }
-        let covered = HELP_WINDOWS.iter().any(|w| find(h, root, w, 0).is_some_and(|o| h.rd8(o + 0x51) != 0));
-        *entry = all.first().filter(|&&(b, _)| !covered && in_use(h, b)).map(|&(b, r)| (b, [r[0], PAUSE_FIRST_Y + PAUSE_STEP * all.len() as f32, r[2], r[3]]));
+        // (The "?" window fades in over the buttons; the entry, drawn after
+        // it, fades out as much.)
+        let help = HELP_WINDOWS.iter().filter_map(|w| find(h, root, w, 0)).filter(|&o| shown(h, o));
+        let left = 1.0 - help.map(|o| h.rd32(o + 0x4c).min(255)).max().unwrap_or(0) as f32 / 255.0;
+        *entry = all.first().filter(|&&(b, _)| left > 0.0 && shown(h, b)).map(|&(b, r)| (b, [r[0], PAUSE_FIRST_Y + PAUSE_STEP * all.len() as f32, r[2], r[3]], left));
     }
 }
 
@@ -642,12 +662,13 @@ fn options_entry(h: &Host, root: u32, lr: u32) {
 /// only turns their group off (as it does while the page slides in).
 const HELP_WINDOWS: [&str; 2] = ["Sub_WinHelp2", "WinHelp"];
 
-/// The game shows the button and takes presses on it. The entry is there only
-/// while its neighbour is: the main menu's "?" window hides the menu's buttons
-/// and is drawn in the same tree, under anything drawn after it (the Deck
-/// tester, 2026-12-20).
-fn in_use(h: &Host, b: u32) -> bool {
-    h.rd8(b + 0x51) != 0 && h.rd8(b + 0x50) != 0
+/// The game shows the button. The entry is there only while its neighbour is:
+/// the main menu's "?" window hides the menu's buttons and is drawn in the same
+/// tree, under anything drawn after it (the Deck tester, 2026-12-20). Shown is
+/// enough: while the page slides in its buttons are off, and the entry comes
+/// with them (`entry_button` has it off too).
+fn shown(h: &Host, b: u32) -> bool {
+    h.rd8(b + 0x51) != 0
 }
 
 /// The menu's own buttons (not its "?" or back button), with their places.
@@ -696,8 +717,15 @@ pub fn draw(h: &mut Host, c: &mut Cpu, this: u32, lr: u32) -> bool {
     for (at, v) in alphas {
         h.wr32(at, v);
     }
-    if let Some((like, to)) = entry.filter(|_| c.halt == 0) {
+    if let Some((like, to, left)) = entry.filter(|_| c.halt == 0) {
+        let mut alphas = Vec::new();
+        if left < 1.0 {
+            fade(h, like, left, &mut alphas, 0);
+        }
         draw_entry(h, c, like, to);
+        for (at, v) in alphas {
+            h.wr32(at, v);
+        }
     }
     INSIDE.store(false, Ordering::Relaxed);
     true

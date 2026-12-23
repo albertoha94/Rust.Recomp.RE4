@@ -43,6 +43,43 @@ pub const FLICK_LEFT: u32 = 0x10000;
 pub const FLICK_RIGHT: u32 = 0x20000;
 const FLICKS: u32 = FLICK_FORWARD | FLICK_BACK | FLICK_LEFT | FLICK_RIGHT;
 
+/// `Bio4_DispCtrl` (`GetInstance()`): what covers the whole screen between two
+/// screens. +0x08 what it does (0 fading in, 1 fading out, 2 a flash, -1
+/// nothing), +0x30 how much of the picture it covers (a byte: `Draw` 0x17550
+/// draws it with that opacity; `SetFadeIn` starts at 255, `SetFadeOut` ends
+/// there and stays).
+const DISP_CTRL: u32 = 0x1db0c0;
+/// The menu opens once this many pictures of gameplay have been seen with
+/// nothing over them.
+const CLEAR_STEPS: u32 = 3;
+/// And after this many player steps (3 s) under a cover that never goes: the
+/// longest of the game's fades is 1 s.
+const COVERED_STEPS: u32 = 60;
+
+/// Player steps in a row since the picture is clear, and since it is covered.
+static CLEAR: AtomicU32 = AtomicU32::new(0);
+static COVERED: AtomicU32 = AtomicU32::new(0);
+
+/// How much of the picture the game's fade covers now, 0 to 1 (a flash isn't
+/// one).
+pub fn cover(h: &Host) -> f32 {
+    if h.rd32(DISP_CTRL + 0x8) < 2 { h.rd8(DISP_CTRL + 0x30) as f32 / 255.0 } else { 0.0 }
+}
+
+/// At each player step: the picture shown before it.
+fn count_clear(cover: f32) {
+    let (up, zero) = if cover > 0.0 { (&COVERED, &CLEAR) } else { (&CLEAR, &COVERED) };
+    up.fetch_add(1, Ordering::Relaxed);
+    zero.store(0, Ordering::Relaxed);
+}
+
+/// The game's menu may be opened: gameplay is back on screen. The player's
+/// step already runs while the picture is still black after the inventory, and
+/// a press then opened it again.
+pub fn menu_ready() -> bool {
+    CLEAR.load(Ordering::Relaxed) >= CLEAR_STEPS || COVERED.load(Ordering::Relaxed) >= COVERED_STEPS
+}
+
 /// Player states seen (`_Change_State`): 0 move, 1 raising the gun, 2 aiming,
 /// 3 lowering it, 6 firing, 0x10 raising the knife (then 2 with the knife).
 const AIM_START: u32 = 1;
@@ -109,6 +146,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
         SCP_MESS => EVENT_OBJ.store(r[0], Ordering::Relaxed),
         MAIN_MISSION => {
             LAST_STEP.store(frame + 1, Ordering::Relaxed);
+            count_clear(cover(h));
             let btn = h.rd32(GUN_BUTTON);
             let weapon = btn == 0 || h.rd8(btn + 0x50) != 0;
             if log() && WEAPON.swap(weapon, Ordering::Relaxed) != weapon {
@@ -218,6 +256,13 @@ pub fn press(bits: u32) {
     PENDING.fetch_or(bits, Ordering::Relaxed);
 }
 
+/// Forgets the bits no player step has taken: gameplay stopped. (A second
+/// press of the menu key as the menu opened waited for the next step, after
+/// the menu, and opened it again.)
+pub fn forget() {
+    PENDING.store(0, Ordering::Relaxed);
+}
+
 /// Holds these bits from the player's next step on (0: none).
 pub fn hold(bits: u32) {
     HELD.store(bits, Ordering::Relaxed);
@@ -273,4 +318,27 @@ pub fn ready_to_lower() -> bool {
 /// The player can fire (aiming, or between shots).
 pub fn can_fire() -> bool {
     matches!(STATE.load(Ordering::Relaxed), AIM | SCOPE | FIRE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_waits_for_the_picture() {
+        let step = |cover| {
+            count_clear(cover);
+            menu_ready()
+        };
+        // Black, the fade, then three clear pictures.
+        assert!((0..5).all(|_| !step(1.0)));
+        assert!(!step(0.4) && !step(0.0) && !step(0.0));
+        assert!(step(0.0) && step(0.0));
+        // Any new fade: closed again.
+        assert!(!step(0.1));
+        // A cover that stays doesn't lock the menu for good.
+        assert!((2..COVERED_STEPS).all(|_| !step(1.0)));
+        assert!(step(1.0));
+        assert!(!step(0.0) && !step(0.0) && step(0.0));
+    }
 }

@@ -272,6 +272,7 @@ pub fn guest_call(c: &mut Cpu, f: u32, args: &[u32]) -> u32 {
 /// Called by the generated C for `bl <import stub>` (in any image).
 #[no_mangle]
 pub(crate) unsafe extern "C" fn rc_import(c: *mut Cpu, stub: u32, _index: u32) {
+    audio::relief(&mut *c);
     let h = host();
     match h.stubs.get(&stub).copied() {
         Some(Target::Guest(t)) => call_guest(c, t),
@@ -610,8 +611,8 @@ fn main() {
         touch: touch::Touch::default(),
     };
     h.touch.script = taps;
-    h.audio.mute = mute;
-    h.audio.volume = settings::value(settings::Key::Volume) as u32;
+    h.audio.set_mute(mute);
+    h.audio.set_volume(settings::value(settings::Key::Volume) as u32);
     h.ui.max_frames = frames;
     h.ui.no_movies = no_movies;
     h.ui.screenshot = screenshot;
@@ -886,13 +887,7 @@ fn main() {
     for l in &h.audio.log {
         println!("  {l}");
     }
-    println!(
-        "audio: {} frames out, volume {}, peak {}{}",
-        h.audio.frames_out,
-        h.audio.volume,
-        h.audio.peak,
-        if h.audio.mute { " (muted)" } else { "" }
-    );
+    println!("{}", h.audio.summary());
     for l in &h.ui.log {
         println!("  {l}");
     }

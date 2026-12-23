@@ -248,9 +248,7 @@ struct State {
     /// (`settling`).
     box_on: Option<String>,
     settle_since: Option<f64>,
-    /// The port's round button on the main menu: its opacity, and whether it
-    /// can be pressed now.
-    button_fade: Fade,
+    /// The port's round button on the main menu can be pressed now.
     button_on: bool,
     /// A press (mouse or touchscreen) on one of these, and one that ended and
     /// hasn't been looked at.
@@ -1032,6 +1030,12 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     for (name, keys, pad, bit) in actions {
         let d = down(s, keys, &[]) || pad.iter().any(|&b| pad_role_down(s, b));
         if pressed(s, name, d) {
+            // Not while the picture is still black after the last menu: the
+            // press is dropped, not kept for later.
+            if name == "menu" && active && !player::menu_ready() {
+                log_input(|| format!("gameplay: menu press dropped (the picture isn't back), frame {frame}"));
+                continue;
+            }
             // The action and Ashley buttons are tapped on screen when shown:
             // the game checks them before the player's step, so the bit set
             // there (player.rs) comes too late (a door's "Open" ignored it).
@@ -1081,7 +1085,7 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
     // F1 / View: the controls picture.
     let help = down(s, &[K::F1], &[Button::Back]);
-    if pressed(s, "controls", help) && active {
+    if pressed(s, "controls", help) && active && (controls::shown() || player::menu_ready()) {
         controls::toggle();
         log_input(|| format!("gameplay: controls picture, frame {frame}"));
     }
@@ -1299,18 +1303,15 @@ fn menu(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     let now = h.ui.now();
     let mut btns = lyt::buttons();
     let main = main_menu(&btns);
-    // The port's round button, above the game's wrench and as much there as it
-    // (it comes when the planks have slid in). It is one more button of the
-    // screen to the focus box and the mouse.
+    // The port's round button, above the game's wrench and drawn with it
+    // (gfx.rs `present`). It is one more button of the screen to the focus box
+    // and the mouse, while the wrench can be pressed.
     let wrench = btns.iter().find(|b| b.name == "BtnOption").map(|b| b.enabled);
     s.button_on = main && wrench == Some(true);
     if s.button_on {
         let rect = achievements_ui::BUTTON_RECT;
         btns.push(lyt::Btn { name: achievements_ui::BUTTON.into(), root: "port".into(), kind: lyt::Kind::Button, enabled: true, rect });
     }
-    // (Under a dialog of the game's it stays, disabled, as the wrench does.)
-    let under_dialog = wrench.is_some() && btns.iter().any(|b| b.name == "BtnNo") && btns.iter().any(|b| b.name == "BtnCoinShoot");
-    s.button_fade.go(now, s.button_on || under_dialog);
     let entry = btns.iter().find(|b| b.name == lyt::SETTINGS).map(|b| b.rect);
     if s.over_open && !(if s.over == Some(Over::Settings) { entry.is_some() } else { main }) {
         close_over(s, now, frame);
@@ -1448,7 +1449,7 @@ fn choose(h: &mut Host, key: Key, value: i32, now: f64) -> bool {
             h.ui.extra_at.clear();
         }
         Key::Laser => crate::laser::choose(value),
-        Key::Volume => h.audio.volume = value as u32,
+        Key::Volume => h.audio.set_volume(value as u32),
         Key::FullScreen | Key::Graphics | Key::Sharpness => {}
     }
     true
@@ -2410,10 +2411,6 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         }
         ui.push(crate::gfx::Ui::SysText(CREDIT_AT, CREDIT.into(), CREDIT_CAP, false, 0.5, [0.97, 0.97, 0.97, 1.0]));
     }
-    if s.button_fade.a > 0.0 {
-        let a = s.button_fade.a;
-        ui.extend(achievements_ui::button().into_iter().map(|u| u.faded(a)));
-    }
     let mut focus = cur.filter(|_| !s.box_hidden).map(|b| b.rect);
     if let Some(which) = s.over.filter(|_| over > 0.0) {
         use crate::gfx::Ui;
@@ -2863,6 +2860,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let in_game = player::in_gameplay(frame);
     if in_game != s.in_game {
         s.in_game = in_game;
+        if !in_game {
+            player::forget();
+        }
         if s.map.on {
             turn_map(h, c, s, false);
         }
@@ -2883,7 +2883,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             s.button_on = false;
             s.over_open = false;
             s.over = None;
-            (s.over_fade, s.button_fade) = Default::default();
+            s.over_fade = Default::default();
             lyt::hide_strip(0.0);
         }
         s.zoom_bar = Fade::default();

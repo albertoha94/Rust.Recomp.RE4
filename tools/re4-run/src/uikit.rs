@@ -303,6 +303,7 @@ pub fn run_loop(h: &mut Host, c: &mut Cpu) {
             idle_since = None;
         }
     }
+    h.audio.stop();
     speed_summary(h);
 }
 

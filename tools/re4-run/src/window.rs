@@ -130,8 +130,8 @@ pub struct Window {
 impl Window {
     /// A window of `w` x `h` pixels.
     /// A push-style 16-bit audio output (the run loop feeds it).
-    pub fn open_audio(&self, rate: i32, channels: u8) -> Result<AudioOut, String> {
-        AudioOut::open(&self._sdl, rate, channels)
+    pub fn open_audio(&self, rate: i32, channels: u8, fill: Fill) -> Result<AudioOut, String> {
+        AudioOut::open(&self._sdl, rate, channels, fill)
     }
 
     pub fn new(title: &str, w: u32, h: u32) -> Result<Window, Failed> {
@@ -1110,39 +1110,58 @@ impl Axis {
     }
 }
 
-/// A push-style 16-bit audio output: an SDL3 audio stream on the default
-/// device (what SDL2's audio queue was).
+/// A 16-bit audio output: an SDL3 audio stream on the default device, which
+/// asks for what it plays next on its own thread.
 pub struct AudioOut {
     stream: *mut sdl3::sys::audio::SDL_AudioStream,
+    fill: *mut Fill,
     _audio: sdl3::AudioSubsystem,
 }
 
+/// Gives the next samples (interleaved), on the sound device's thread.
+pub type Fill = Box<dyn FnMut(&mut [i16]) + Send>;
+
+/// SDL asks for `more` bytes.
+unsafe extern "C" fn audio_wanted(fill: *mut std::ffi::c_void, stream: *mut sdl3::sys::audio::SDL_AudioStream, more: i32, _total: i32) {
+    let fill = &mut *(fill as *mut Fill);
+    let mut buf = [0i16; 1024];
+    // (Whole stereo frames.)
+    let mut left = (more.max(0) as usize).div_ceil(4) * 2;
+    while left > 0 {
+        let part = &mut buf[..left.min(1024)];
+        fill(part);
+        sdl3::sys::audio::SDL_PutAudioStreamData(stream, part.as_ptr().cast(), std::mem::size_of_val(part) as i32);
+        left -= part.len();
+    }
+}
+
 impl AudioOut {
-    fn open(sdl: &sdl3::Sdl, rate: i32, channels: u8) -> Result<AudioOut, String> {
+    fn open(sdl: &sdl3::Sdl, rate: i32, channels: u8, fill: Fill) -> Result<AudioOut, String> {
         use sdl3::sys::audio as a;
         let audio = sdl.audio().map_err(|e| e.to_string())?;
         let spec = a::SDL_AudioSpec { format: a::SDL_AUDIO_S16, channels: channels as i32, freq: rate };
-        let stream = unsafe { a::SDL_OpenAudioDeviceStream(a::SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, None, std::ptr::null_mut()) };
+        let fill = Box::into_raw(Box::new(fill));
+        let stream = unsafe { a::SDL_OpenAudioDeviceStream(a::SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, Some(audio_wanted), fill.cast()) };
         if stream.is_null() {
+            drop(unsafe { Box::from_raw(fill) });
             return Err(sdl3::get_error().to_string());
         }
         unsafe { a::SDL_ResumeAudioStreamDevice(stream) };
-        Ok(AudioOut { stream, _audio: audio })
+        Ok(AudioOut { stream, fill, _audio: audio })
     }
 
     /// Bytes queued and not played yet.
     pub fn size(&self) -> u32 {
         unsafe { sdl3::sys::audio::SDL_GetAudioStreamQueued(self.stream) }.max(0) as u32
     }
-
-    /// Adds samples (interleaved) to the end of the queue.
-    pub fn queue_audio(&self, data: &[i16]) -> bool {
-        unsafe { sdl3::sys::audio::SDL_PutAudioStreamData(self.stream, data.as_ptr().cast(), std::mem::size_of_val(data) as i32) }
-    }
 }
 
 impl Drop for AudioOut {
     fn drop(&mut self) {
-        unsafe { sdl3::sys::audio::SDL_DestroyAudioStream(self.stream) };
+        // SAFETY: SDL doesn't call for more once the stream is gone.
+        unsafe {
+            sdl3::sys::audio::SDL_DestroyAudioStream(self.stream);
+            drop(Box::from_raw(self.fill));
+        }
     }
 }
