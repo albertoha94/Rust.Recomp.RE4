@@ -79,6 +79,8 @@ fn main() {
     }
 }
 
+const NO_GAME: &str = "no game given: pass --ipa=<your Resident Evil 4 1.04.10 .ipa>";
+
 /// Written by re4-run when the images are done (esrgan.rs `MARKER`).
 const MARKER: &str = "upscaled-all-v2.txt";
 
@@ -128,6 +130,10 @@ fn run() -> Result<(), String> {
     // All of it done from this copy: nothing to do (a new release, or the
     // launcher checking an install, runs this step again).
     let setup = out.join("setup.version");
+    // Nothing to work from: say so before anything of the setup is taken away.
+    if arg(&args, "ipa").is_none_or(|s| s.is_empty()) && !out.join("game.ipa").is_file() {
+        return Err(NO_GAME.into());
+    }
     if keep && marker.is_file() && stamped(&setup) {
         progress(1.0, "Already built");
         return Ok(());
@@ -185,7 +191,7 @@ fn build(args: &[String], exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), 
             }
         }
         None if kept.is_file() => {}
-        None => return Err("no game given: pass --ipa=<your Resident Evil 4 1.04.10 .ipa>".into()),
+        None => return Err(NO_GAME.into()),
     }
 
     // 2. touchHLE's libraries, copied next to it so the folder stands on its own.
@@ -391,7 +397,9 @@ fn relative_images(out: &Path) -> Result<(), String> {
         for key in ["path", "dir"] {
             if let Some(path) = im[key].as_str() {
                 let path = PathBuf::from(path);
-                let full = std::fs::canonicalize(out.join(&path)).unwrap_or(path);
+                // (`plain`, as `out` is: up to 1.4.1 the two never matched on
+                // Windows and the full paths stayed; re4-run's images.rs.)
+                let full = std::fs::canonicalize(out.join(&path)).map_or(path, plain);
                 if let Ok(rel) = full.strip_prefix(out) {
                     im[key] = serde_json::Value::String(rel.to_string_lossy().replace('\\', "/"));
                 }
@@ -404,6 +412,26 @@ fn relative_images(out: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// As re4-analyze writes them (`canonicalize`: `\\?\` paths on Windows).
+    #[test]
+    fn images_json_gets_relative_paths() {
+        let out = std::env::temp_dir().join(format!("re4-prepare-images-{}", std::process::id()));
+        for d in ["recomp", "dylibs"] {
+            std::fs::create_dir_all(out.join(d)).unwrap();
+        }
+        let full = |f: &str| {
+            std::fs::write(out.join(f), "").unwrap();
+            std::fs::canonicalize(out.join(f)).unwrap()
+        };
+        let v = serde_json::json!([{ "path": full("game.ipa"), "dir": "." }, { "path": full("dylibs/a.dylib"), "dir": "lib/a" }]);
+        std::fs::write(out.join("recomp/images.json"), v.to_string()).unwrap();
+        relative_images(&plain(std::fs::canonicalize(&out).unwrap())).unwrap();
+        let s = std::fs::read_to_string(out.join("recomp/images.json")).unwrap();
+        let _ = std::fs::remove_dir_all(&out);
+        let v: serde_json::Value = serde_json::from_str(&s).unwrap();
+        assert_eq!((&v[0]["path"], &v[1]["path"]), (&"game.ipa".into(), &"dylibs/a.dylib".into()), "{s}");
+    }
 
     /// FNV-1a of the files the game is made from, whatever their line endings.
     fn sources_hash() -> u64 {

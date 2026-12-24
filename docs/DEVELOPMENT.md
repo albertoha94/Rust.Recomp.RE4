@@ -1985,6 +1985,25 @@ menu can't be locked. The same for the controls picture. A second press while th
 
 **Not checked:** by ear; Mac, Linux and Steam Deck; a door between areas inside a mission; death.
 
+## 2026-12-24: a moved or renamed install didn't start
+
+After the install folder was moved, `re4-run` panicked (exit code 101), and setup said "Already built". `recomp/images.json` names the .ipa and the libraries. Setup makes those
+paths relative to `game/` (`re4-prepare`, `relative_images`), but on Windows it compared `canonicalize`'s `\\?\D:\...` with a plain `D:\...`, so nothing ever matched and the full
+paths stayed (since 0.1.0; Linux and macOS have no such form).
+
+- **`re4-prepare`** compares both in the plain form, so new installs get relative paths.
+- **`re4-run`** (`images.rs`) looks for a full path inside the build folder first, by its last parts (`dylibs/<library>`, `game.ipa`), then where it says. That starts the installs
+  of older versions, moved or not, without setup, and a copied install no longer reads the first one's .ipa. A developer build's .ipa is outside `build/` and still found.
+- **A missing or unreadable file** (.ipa, library, `images.json`) is named on stderr with "Run the game's setup again", exit code 1.
+- **`re4-prepare` without `--ipa` and without a kept `game.ipa`** said "Already built"; now it asks for the .ipa (exit code 1) and takes nothing of the setup away.
+- **`BUILD` stays 1.1.0**: the compiled game and the images are the same, so an update still says "Already built". `image.json` keeps its full path: only re4-analyze reads it, during setup.
+
+**Checked** (Windows, hidden and muted, on copies): 1.4.1 on a moved install gives 101; the new `re4-run` on that same install, and a new setup renamed afterwards, give 0. Setup again
+on both says "Already built". A missing .ipa, a missing library and a damaged .ipa give 1 with the text. Unit tests in `images.rs` and `re4-prepare`.
+
+**Not checked:** Mac, Linux and the Steam Deck; the real RecompLauncher. The Desktop and Start menu shortcuts made at the first start still point to the old folder after a move
+(delete `<home>/shortcut.txt` to make them again).
+
 ### Next
 
 - The "?" and the other round icons have the same soft edges the wrench had.

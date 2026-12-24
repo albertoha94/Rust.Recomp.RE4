@@ -36,6 +36,7 @@ mod objc;
 mod options;
 mod palette;
 mod systext;
+mod images;
 mod import;
 mod actions;
 mod controls;
@@ -580,10 +581,10 @@ fn main() {
     }
     // Hooks and RE4_TRACE_FN marks go into the game's coverage table (needs the game loaded).
     trace_setup();
-    let list = build.join("recomp/images.json");
-    let images: Vec<serde_json::Value> =
-        serde_json::from_str(&std::fs::read_to_string(&list).unwrap_or_else(|e| panic!("{}: {e} (run `re4-analyze recompile` first)", list.display())))
-            .unwrap();
+    let images = images::list(&build).unwrap_or_else(|e| {
+        eprintln!("{e}");
+        std::process::exit(1);
+    });
 
     let base = reserve_memory(SIZE);
     assert!(!base.is_null(), "could not allocate 4 GiB of guest memory");
@@ -617,7 +618,7 @@ fn main() {
     h.ui.no_movies = no_movies;
     h.ui.screenshot = screenshot;
     h.ui.shots = shots;
-    h.objc.ipa = build.join(images[0]["path"].as_str().unwrap());
+    h.objc.ipa = images[0].path.clone();
     let ipa = h.objc.ipa.clone();
     if let Err(e) = h.fs.mount(&ipa, home.clone()) {
         println!("files: {e}");
@@ -649,9 +650,11 @@ fn main() {
     // 1. Load every image.
     let mut loaded = Vec::new();
     for im in &images {
-        let path = build.join(im["path"].as_str().unwrap());
-        let b = im["base"].as_str().and_then(|b| u32::from_str_radix(b.trim_start_matches("0x"), 16).ok());
-        let bin = image::load(&path, b).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let path = &im.path;
+        let bin = image::load(path, im.base).unwrap_or_else(|e| {
+            eprintln!("{}: {e}. Run the game's setup again with your copy of the game (.ipa).", path.display());
+            std::process::exit(1);
+        });
         for &(vm, _, fo, fsz) in bin.segments() {
             if fsz > 0 {
                 unsafe { std::ptr::copy_nonoverlapping(bin.data.as_ptr().add(fo as usize), h.at(vm), fsz as usize) };
