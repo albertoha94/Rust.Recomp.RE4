@@ -2,7 +2,7 @@
 
 <a href="https://recomplauncher.com/dev?view=game&game=rust-recomp-re4"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
 
-![Title screen](https://github.com/user-attachments/assets/1738ccc5-4349-4f33-9f30-97c9d2e30c14)
+![Title screen](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-1-title.png)
 
 A native PC port of **Resident Evil 4 for iOS** (the Platinum build, version 1.04.10). The build recompiles the game's
 own ARM code to C on your computer, from your own copy of the game, and runs it natively: no emulator. Written in
@@ -13,7 +13,7 @@ Rust, on the toolchain of the [Resident Evil: Mercenaries VS. recomp](https://gi
 |---|---|
 | Windows | ✅ Runs |
 | macOS (Apple Silicon) | ✅ Runs: release `.dmg`, or built from source (`tools/build-unix.sh`) |
-| Steam Deck (SteamOS, Desktop Mode) | ✅ Runs: release `.AppImage`, or built from source (`tools/build-unix.sh`) |
+| Steam Deck (SteamOS, Desktop Mode and Gaming Mode) | ✅ Runs: release `.AppImage`, or built from source (`tools/build-unix.sh`) |
 | Other Linux | ⚠️ Not tested |
 
 **This repository contains no part of the game.** You need your own `.ipa`: see "Playing it" below.
@@ -24,12 +24,14 @@ With the AI-upscaled graphics (the default), chapter 1.
 
 | | |
 |---|---|
-| ![Chapter list](https://github.com/user-attachments/assets/ff65a81b-eaa4-4132-b4c3-761114b97f78) | ![Gameplay](https://github.com/user-attachments/assets/a61f96ed-610a-4eb4-9024-65cba3f446c5) |
-| Chapter list: selection box and actions bar | The village path |
-| ![Aiming](https://github.com/user-attachments/assets/2f5ae4a4-02b4-4ddc-b9af-9eaee4f5ba6e) | ![Item taken](https://github.com/user-attachments/assets/99fc0244-f37a-42d0-b8b7-b28e210f2918) |
+| ![Chapter list](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-2-chapters.png) | ![Gameplay](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-3-gameplay.png) |
+| Chapter list: selection box and actions bar | The village |
+| ![Aiming](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-4-aiming.png) | ![Item taken](https://github.com/user-attachments/assets/99fc0244-f37a-42d0-b8b7-b28e210f2918) |
 | Aiming with the mouse | An item taken: E goes on |
-| ![Inventory](https://github.com/user-attachments/assets/4c87efd0-bacd-45ab-b913-50220a2c9231) | |
-| The inventory: Q / E pages, actions bar | |
+| ![Inventory](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-6-inventory.png) | ![Recomp settings](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-7-recomp-settings.png) |
+| The inventory: Q / E pages, actions bar | Recomp settings, in the game's Options |
+| ![Achievements](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-8-achievements.png) | ![Controls picture](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-9-controls-picture.png) |
+| Achievements: the list with your progress | The controls picture: F1 |
 
 ## Features
 
@@ -44,16 +46,18 @@ it yet, please report what you find.
 | Sound effects and music | ✅ Tested |
 | The game's movies, with sound, skippable: Windows, macOS and Linux (with FFmpeg installed, as on the Steam Deck; skipped without it), decoded by the system itself | ✅ Tested (Linux: on the Steam Deck, FFmpeg 8.1) |
 | Saves kept across restarts (`--import-save=<folder>` brings a touchHLE / device save over) | ✅ Tested |
-| 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it. A notice shows when one unlocks, and the medal button on the main menu lists them all with your progress. Started from RecompLauncher, the game also reports them to it; the launcher shows them once the game's list is on its site | ⚠️ Checked on test saves, not yet earned in play |
-| **Recomp settings** in the game's Options, from the main menu and the pause menu: full screen, graphics, sharpness, frame rate, laser color, overall volume, reset to defaults. Kept in `settings.json` in the save folder; a start option wins over it, and the page says so | ✅ Tested (Windows by hand; macOS and Steam Deck in scripted runs. Not yet by hand: full screen on the Mac, Gaming Mode on the Deck) |
+| 15 achievements (each difficulty cleared, each upgradable weapon maxed, the XL attache case, story, Mercenaries and Coin Shoot completed; list in [docs/ACHIEVEMENTS.md](docs/ACHIEVEMENTS.md)), read from the game's own save and kept in `Documents/achievements.json` next to it. A notice shows when one unlocks, and the medal button on the main menu lists them all with your progress. Started from RecompLauncher, the game also reports them to it, and the launcher shows its own notice and [the list on its site](https://recomplauncher.com/achievements/rust-recomp-re4) | ✅ Tested, also with RecompLauncher |
+| **Recomp settings** in the game's Options, from the main menu and the pause menu: full screen, graphics, sharpness, frame rate, laser color (red, blue, green, yellow), overall volume, reset to defaults. Works with keyboard, mouse, controller and touch. Kept in `settings.json` in the save folder; a start option wins over it, and the page says so. In the Steam Deck's Gaming Mode the game is always full screen | ✅ Tested (Windows, macOS, Steam Deck in Desktop Mode and Gaming Mode) |
 | Full screen by default; **Alt+Enter** switches to a resizable window, and the next start opens as you left it; `--windowed` | ✅ Tested (Steam Deck: no desktop panel over the picture) |
 | Leaving the window in gameplay (Alt+Tab, a notification) frees the mouse and opens the game's menu, which pauses it; so does unplugging the last controller while you play with it. Controllers do nothing while another window is in front | ✅ Tested |
 | macOS: the system's own full screen (green button, or **Option+Return**); the game keeps running while the green button's menu is open | ✅ Tested |
 | 60 fps (camera, models and animation blended between the game's steps); `--fps=60/40/20` | ✅ Tested |
 | Sharper picture: renders several times the game's 480 x 320, picked from your screen's real pixels (1080p: 4x, Steam Deck: 3x, M1 MacBook Air: 6x); `--scale=1..8` | ✅ Tested (full speed on an M1 MacBook Air and a Steam Deck) |
 | macOS and Steam Deck / Linux packages: an `options.txt` from version 1.1 to 1.3 is still read, and wins over Recomp settings (see "Options") | ✅ Tested |
-| **AI-upscaled graphics by default:** setup upscales every image of the game 4x on your own PC (stages, characters, items, menus, HUD) with Real-ESRGAN (bundled). The launcher's **Graphics** setting (or `--textures=original`) shows the game's own images instead | ✅ Tested |
+| **AI-upscaled graphics by default:** setup upscales every image of the game 4x on your own PC (stages, characters, items, menus, HUD) with Real-ESRGAN (bundled). **Graphics** in Recomp settings or in the launcher (or `--textures=original`) shows the game's own images instead | ✅ Tested |
+| The main menu's small logo is made from the title screen's big one at each start, so "Mobile edition" can be read | ✅ Tested |
 | Without a Vulkan graphics card: setup still finishes, and the port enlarges the menus, fonts and HUD itself | ✅ Tested |
+| If the game can't open its window (no display, or a graphics driver without OpenGL 2.1), it says why | ✅ Tested on Windows |
 | Desktop and Start menu shortcut with the game's HD icon, from your `.ipa` (first start) | ✅ Tested |
 
 ### Playing with mouse and keyboard, or a controller
@@ -74,6 +78,7 @@ it yet, please report what you find.
 | macOS: Xbox One / Series controllers over USB, Microsoft's and other makers' (PowerA, PDP, 8BitDo...): macOS has no driver for them, so SDL drives them itself through libusb (`libusb-1.0.dylib` next to `re4-run`, which `tools/build-unix.sh` builds and puts there). Switch 2 Pro over USB goes the same way. Bluetooth controllers go through macOS as before. The build also patches SDL so pads that don't announce themselves (PowerA, PDP) are asked to identify before they are started, as SDL already does for Microsoft's pads (without it a PowerA pad sent its buttons but froze its sticks) | ✅ PowerA Xbox Series X (USB): buttons, triggers and sticks, replugging during play (2026-12-14). Microsoft pads and Switch 2 Pro: not tested |
 | Steam Deck: its own controls picture, scheme icon and button labels (L1 R1 L2 R2); in Desktop Mode the keys and clicks Steam makes from the controller are ignored, so the prompts stay on the Deck. The sticks aim, and so does the right trackpad (next row) | ✅ Tested |
 | Steam Deck: the right trackpad turns the aim while L2 is held or the knife is out, as far as the finger moves | ✅ Tested (Desktop Mode and Gaming Mode) |
+| Steam Deck: in menus the right trackpad moves the pointer and pressing it clicks; hold it to drag a slider, the map or a list | ✅ Tested (Desktop Mode and Gaming Mode) |
 | Steam Deck: a tap on the left trackpad is the D-pad's press that way (dodge left / right while aiming, step, turn around) | ✅ Tested (Desktop Mode and Gaming Mode) |
 
 ### Menus and windows
@@ -81,14 +86,15 @@ it yet, please report what you find.
 | Feature | Status |
 |---|---|
 | Selection box on every menu (arrows / W A S D / D-pad), Enter or A presses it, Esc, B or a right click goes back (a right click never skips a cutscene or quits) | ✅ Tested |
+| Controller pointer: hidden until the right stick moves it, then A presses what it is on | ✅ Tested |
 | Quitting from the main menu (Esc / B) asks first, with No selected; the window's own close button closes at once | ✅ Tested |
 | Touchscreen (Steam Deck): taps press what they touch in menus, the prompts stay on the device you play with; in gameplay they do nothing | ✅ Tested |
-| Actions bar (bottom left): what each key or button does on the screen | ✅ Tested |
+| Actions bar (bottom left): what each key or button does on the screen, in the same order everywhere, Back last | ✅ Tested |
 | Lists scroll with the keys past the edge, and with the **mouse wheel** (with momentum, like a drag) | ✅ Tested |
-| Inventory: Q / E (LB / RB) change page; item menu: Use on 1 (RT), Combine on 2 (X) | ✅ Tested |
+| Inventory: Q / E (LB / RB) change page; item menu: Use on 1 (RT), Combine on 2 (X), Equip and Discard picked in the menu itself | ✅ Tested |
 | Difficulty screen: Q / E (LB / RB) change the difficulty, shown beside the arrows | ✅ Tested on Windows |
 | Map page: W A S D, arrows, the left stick or the D-pad move the map; the mouse wheel, + / - or RT / LT zoom, shown beside the painted + and - (which take clicks). Dragging works as before | ✅ Tested on Windows |
-| Options pages (Sound, Control settings, Other settings): left / right change the sliders, arrows and switches; the mouse wheel and a click on a slider's track too. Back saves, as OK does | ✅ Tested on Windows |
+| Options pages (Sound, Control settings, Other settings): left / right change the sliders, arrows and switches; the mouse wheel and a click on a slider's track too. Back saves, as OK does | ✅ Tested |
 | "Take ...?" and message windows: buttons side by side under the window, **E** takes / goes on, **Esc** cancels / skips | ✅ Tested |
 | Cutscene messages: **E** Next, **Esc** Skip | ✅ Tested |
 | Title screen: "Press any key" takes any key or controller button | ✅ Tested |
@@ -109,7 +115,8 @@ Only version **1.04.10** works for now. Setup checks the game's code first and s
 version or isn't the unedited game.
 
 - **[RecompLauncher](https://recomplauncher.com/dev?view=game&game=rust-recomp-re4):** add the game, pick your `.ipa` when it asks, let setup finish, then Play. Saves go in the
-  launcher's data folder. The **Graphics** setting picks AI-upscaled (default) or Original. The launcher can set the
+  launcher's data folder. Its settings for the game are Graphics, Render Scale, Frame Rate, Display Mode,
+  Movies, Laser Sight Color and Volume (see "Options"), and it shows the game's achievements. The launcher can set the
   game up and start it on Windows, Linux / Steam Deck and macOS (from the `-macos-arm64.zip`, not the `.dmg`). On a
   Mac, setup needs Apple's Command Line Tools (`xcode-select --install` in Terminal).
 - **By hand:** unzip the release, then run:
@@ -229,11 +236,13 @@ don't have it. Delete it, or a line in it, to use the page instead. The command 
 | Back in menus | Esc, Backspace, right click | B |
 | Skip a cutscene or message | Esc, Backspace | B |
 | Change page / mode / difficulty in menus | Q / E, Page Up / Down | LB / RB |
+| Pointer in menus | mouse | right stick (Steam Deck: the right trackpad too, pressed to click) |
+| Item menu: Use / Combine | 1 / 2 | RT / X |
 | Options and Recomp settings: change a slider, arrows or a switch | A / D, left / right, mouse wheel | D-pad, left stick |
 | Map page: move the map | W A S D, arrows | left stick, D-pad |
 | Map page: zoom in / out | mouse wheel up / down, + / - | RT / LT |
 | Controls picture (Esc / B close it too) | F1 | View |
-| Full screen / window | Alt + Enter | |
+| Full screen / window | Alt + Enter (Mac: Option + Return) | |
 
 Controller buttons go by the letter printed on them. On Switch controllers (Switch Pro, Switch 2 Pro) reload and
 menu swap: Y (left) reloads, X (top) opens the menu. LB / RB are L1 / R1 on a PS5 controller and L / R on a Switch one; B does nothing in gameplay (it
@@ -247,6 +256,7 @@ is Back in menus) except close the controls picture.
 | `tools/re4-check` | Checks translated functions against a real ARM CPU (dynarmic) |
 | `tools/re4-run` | Native runner: guest memory, dyld-like linking, iOS / UIKit / GL ES / audio layers, run loop |
 | `tools/re4-prepare` | Release setup on the player's PC (recompile their own `.ipa` into `rc_game.dll`, upscale its images) |
+| `tools/release` | Release packages (Windows zip, `.dmg`, `.AppImage`), the RecompLauncher file and the release notes |
 
 ## Licences and credits
 
@@ -270,6 +280,8 @@ is Back in menus) except close the controls picture.
 
 ## For developers
 
-How the recompiler, checker and native layer work, with every debug switch: `docs/DEVELOPMENT.md`. Handoffs:
+How the recompiler, checker and native layer work, with every debug switch: `docs/DEVELOPMENT.md`. Design notes:
+`docs/DESIGN-CONTROLS.md` (controls and menus), `docs/DESIGN-SETTINGS.md` (Recomp settings),
+`docs/DESIGN-ACHIEVEMENTS-UI.md` and `docs/ACHIEVEMENTS.md` (achievements). Handoffs:
 `docs/HANDOFF-THIRD-PERSON-SHOOTER.md` (mouse aim, the captured cursor), `docs/HANDOFF-MESSAGE-WINDOWS-AND-LISTS.md`
 (take / message windows, list scrolling), `docs/HANDOFF-FROM-REVS.md` (what came from the RE:VS port).
