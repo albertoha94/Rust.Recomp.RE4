@@ -17,6 +17,7 @@
 //!   textures/upscaled-all-v2.txt  written last: setup is finished when it exists
 //!   setup.version            the `BUILD` of a whole setup, written last of all: a rerun with the
 //!                            same one and the same copy prints `progress 1 Already built`
+//!                            (and puts back a missing game.ipa or library first)
 //! The generated C and object files are deleted at the end. Without --ipa, the
 //! copy kept in --out is used (a new release can rebuild without the .ipa).
 //!
@@ -124,16 +125,33 @@ fn run() -> Result<(), String> {
     let marker = out.join("textures").join(MARKER);
     let stamp = out.join("rc_game.version");
     let stamped = |p: &Path| std::fs::read_to_string(p).is_ok_and(|s| s.trim() == BUILD);
-    let same_copy = arg(&args, "ipa").filter(|s| !s.is_empty()).is_none_or(|ipa| same_file(Path::new(&ipa), &out.join("game.ipa")));
-    let keep = same_copy && dll.is_file() && stamped(&stamp);
+    let given = arg(&args, "ipa").filter(|s| !s.is_empty()).map(PathBuf::from);
+    let kept = out.join("game.ipa");
+    let built = dll.is_file() && stamped(&stamp) && out.join("recomp/images.json").is_file();
+    // A copy that can't be used is refused before anything of the setup is taken away.
+    let same_copy = match &given {
+        None if kept.is_file() => true,
+        None => return Err(NO_GAME.into()),
+        Some(ipa) if same_file(ipa, &kept) => true,
+        Some(ipa) => {
+            check_copy(ipa)?;
+            // Only the kept copy is gone: put it back. `check_copy` takes one
+            // version of the game's code, the one the library was made from.
+            let only_copy_gone = built && !kept.exists();
+            if only_copy_gone {
+                copy_game(ipa, &kept)?;
+            }
+            only_copy_gone
+        }
+    };
+    let keep = same_copy && built;
+    if keep {
+        copy_libs(&exe_dir, &out, true)?;
+    }
 
     // All of it done from this copy: nothing to do (a new release, or the
     // launcher checking an install, runs this step again).
     let setup = out.join("setup.version");
-    // Nothing to work from: say so before anything of the setup is taken away.
-    if arg(&args, "ipa").is_none_or(|s| s.is_empty()) && !out.join("game.ipa").is_file() {
-        return Err(NO_GAME.into());
-    }
     if keep && marker.is_file() && stamped(&setup) {
         progress(1.0, "Already built");
         return Ok(());
@@ -141,6 +159,7 @@ fn run() -> Result<(), String> {
     let _ = std::fs::remove_file(&setup);
     // What a cut-short run may have left (the launcher ends it with no clean-up).
     let _ = std::fs::remove_file(out.join(format!("{DLL}.tmp")));
+    let _ = std::fs::remove_file(out.join("game.ipa.tmp"));
     let _ = std::fs::remove_dir_all(out.join("obj"));
     let _ = std::fs::remove_dir_all(out.join("textures").join("batch"));
     for m in [MARKER, "upscaled-all.txt", "upscaled.txt"] {
@@ -151,7 +170,7 @@ fn run() -> Result<(), String> {
     } else {
         let _ = std::fs::remove_file(&stamp);
         let _ = std::fs::remove_file(&dll);
-        build(&args, &exe_dir, &out, &dll)?;
+        build(&args, given.as_deref(), &exe_dir, &out, &dll)?;
         std::fs::write(&stamp, BUILD).map_err(|e| e.to_string())?;
     }
 
@@ -170,37 +189,16 @@ fn run() -> Result<(), String> {
 
 /// Steps 1-6: the player's copy, the libraries, mapping, recompiling,
 /// compiling and linking `dll`.
-fn build(args: &[String], exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), String> {
-    // 1. The player's copy.
-    progress(0.0, "Checking your copy of the game");
+fn build(args: &[String], given: Option<&Path>, exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), String> {
+    // 1. The player's copy (a new one is checked already, one kept from before isn't).
     let kept = out.join("game.ipa");
-    match arg(args, "ipa").filter(|s| !s.is_empty()) {
-        Some(ipa) => {
-            let ipa = PathBuf::from(ipa);
-            if !ipa.is_file() {
-                return Err(format!("{} not found", ipa.display()));
-            }
-            // Before copying anything: the port only works with one game version.
-            if let Err(e) = re4_analyze::ipa::check_game(&ipa) {
-                // RecompLauncher marks the copy wrong with this reason and asks again.
-                say(&format!("wrong-input game {}", capitalised(&e)));
-                return Err(format!("{}: {e}", ipa.display()));
-            }
-            if std::fs::canonicalize(&ipa).ok() != std::fs::canonicalize(&kept).ok() {
-                std::fs::copy(&ipa, &kept).map_err(|e| format!("copying {}: {e}", ipa.display()))?;
-            }
-        }
-        None if kept.is_file() => {}
-        None => return Err(NO_GAME.into()),
+    match given {
+        Some(ipa) if !same_file(ipa, &kept) => copy_game(ipa, &kept)?,
+        _ => check_copy(&kept)?,
     }
 
     // 2. touchHLE's libraries, copied next to it so the folder stands on its own.
-    let dylibs = out.join("dylibs");
-    std::fs::create_dir_all(&dylibs).map_err(|e| e.to_string())?;
-    for (file, _, _) in LIBS {
-        let from = exe_dir.join("dylibs").join(file);
-        std::fs::copy(&from, dylibs.join(file)).map_err(|e| format!("{}: {e} (is the release complete?)", from.display()))?;
-    }
+    copy_libs(exe_dir, out, false)?;
 
     // 3. Map and recompile (re4-analyze, from the same release).
     let analyze = exe_dir.join(if cfg!(windows) { "re4-analyze.exe" } else { "re4-analyze" });
@@ -284,6 +282,38 @@ fn build(args: &[String], exe_dir: &Path, out: &Path, dll: &Path) -> Result<(), 
         let _ = std::fs::remove_file(f);
     }
     let _ = std::fs::remove_dir_all(&obj);
+    Ok(())
+}
+
+/// The port only works with one game version: Ok if `ipa` is it.
+fn check_copy(ipa: &Path) -> Result<(), String> {
+    progress(0.0, "Checking your copy of the game");
+    if !ipa.is_file() {
+        return Err(format!("{} not found", ipa.display()));
+    }
+    re4_analyze::ipa::check_game(ipa).map_err(|e| {
+        // RecompLauncher marks the copy wrong with this reason and asks again.
+        say(&format!("wrong-input game {}", capitalised(&e)));
+        format!("{}: {e}", ipa.display())
+    })
+}
+
+/// Copies under another name first, so a cut-short copy is never taken for the game.
+fn copy_game(ipa: &Path, kept: &Path) -> Result<(), String> {
+    let tmp = kept.with_extension("ipa.tmp");
+    std::fs::copy(ipa, &tmp).and_then(|_| std::fs::rename(&tmp, kept)).map_err(|e| format!("copying {}: {e}", ipa.display()))
+}
+
+/// The release's libraries into <out>/dylibs; `missing`: only those not there.
+fn copy_libs(exe_dir: &Path, out: &Path, missing: bool) -> Result<(), String> {
+    let dylibs = out.join("dylibs");
+    std::fs::create_dir_all(&dylibs).map_err(|e| e.to_string())?;
+    for (file, _, _) in LIBS {
+        let (from, to) = (exe_dir.join("dylibs").join(file), dylibs.join(file));
+        if !(missing && to.is_file()) {
+            std::fs::copy(&from, &to).map_err(|e| format!("{}: {e} (is the release complete?)", from.display()))?;
+        }
+    }
     Ok(())
 }
 

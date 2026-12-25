@@ -2004,6 +2004,37 @@ on both says "Already built". A missing .ipa, a missing library and a damaged .i
 **Not checked:** Mac, Linux and the Steam Deck; the real RecompLauncher. The Desktop and Start menu shortcuts made at the first start still point to the old folder after a move
 (delete `<home>/shortcut.txt` to make them again).
 
+## 2026-12-24: setup puts back missing files, and makes no shortcuts
+
+From the full test of the moved-install fix (Windows, Mac, Steam Deck).
+
+**"Run the game's setup again" led nowhere.** The Mac app and the AppImage (`launcher.sh`) looked only at the game library, the images and the version, so with `game.ipa` gone they went
+straight to the game, which gave the message again. `re4-prepare` said "Already built" with a library or `images.json` gone, on Windows too.
+
+- **`launcher.sh`** (`files_there`): setup also runs when a file the game reads is missing, and asks for the .ipa if that is the one.
+- **`re4-prepare`** puts back `game.ipa` (from `--ipa`, after checking it is the supported game) and the libraries without compiling again. Without `images.json` it builds again; the
+  upscaled images stay.
+- **A wrong copy** given to a finished setup is refused before anything is deleted. Before, the finished game was gone by then.
+- **An unreadable file:** `re4-run` now says to delete it first, since setup only puts back what is missing.
+
+**Setup made the Windows shortcuts**, and wrote over the ones there were: its image step is a run of `re4-run`, which makes them on a first start. Runs with `--prepare-textures` or
+`--extract-textures` no longer do. The first real start still makes them.
+
+**The AppImage's setup could fail while compiling** (found by the recheck, older than these changes): "zig (deleted): failed to spawn: FileNotFound", about 12 s in, 9 of 19 fresh setups on the
+Deck. Zig starts itself again by `/proc/self/exe`, and in the mounted AppImage that path turned into `.../zig/zig (deleted)` for some of its processes. A second setup usually worked.
+
+- **`launcher.sh`** (`zig_outside`) copies Zig (412 MB) into the cache folder that is deleted after setup, and compiles with that one. Only when there is something to compile. With no room for
+  it, the one in the AppImage is used, as before.
+- **Measured on the Deck:** 12 of 12 setups with the new package, 11 of 11 with a copied Zig by hand, 6 of 6 from the unpacked AppImage. The copy takes 2 to 5 s.
+
+**Checked** (hidden, muted, on copies): `game.ipa`, a library or `images.json` gone, a wrong copy, a junk `game.ipa` deleted as the message says: Windows by `re4-prepare`, Mac (.dmg) and Deck
+(AppImage) by starting the game and RecompLauncher's way. Setup's image step makes no shortcuts. Unit tests on all three.
+
+**Not checked:** the picker by hand, the shortcuts of a first real start (that code is as it was), the real RecompLauncher, the released 1.4.1 AppImage in the Zig loop (it packs Zig the same way).
+
+**Known:** a `game.ipa` overwritten in the middle still gives a black screen that never ends. A relative `--out=` leaves Zig's cache (241 MB) in the game folder. With `RE4_HIDDEN=1` and no .ipa
+the launcher ends with 0 and says nothing.
+
 ### Next
 
 - The "?" and the other round icons have the same soft edges the wrench had.

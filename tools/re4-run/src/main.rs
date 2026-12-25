@@ -624,7 +624,8 @@ fn main() {
         println!("files: {e}");
     } else {
         println!("files: bundle {} from the .ipa (read-only), home {}", h.fs.bundle_path, home.display());
-        if make_shortcut {
+        // (Not from setup's own runs of this exe: nobody started the game yet.)
+        if make_shortcut && !prepare_textures && !extract_textures {
             shortcut::first_run(&ipa, &build, &home);
         }
     }
@@ -652,7 +653,7 @@ fn main() {
     for im in &images {
         let path = &im.path;
         let bin = image::load(path, im.base).unwrap_or_else(|e| {
-            eprintln!("{}: {e}. Run the game's setup again with your copy of the game (.ipa).", path.display());
+            eprintln!("{}: {e}. Delete that file, then run the game's setup again with your copy of the game (.ipa).", path.display());
             std::process::exit(1);
         });
         for &(vm, _, fo, fsz) in bin.segments() {

@@ -215,13 +215,35 @@ else
     }
 fi
 
+# Zig starts itself again for each file, by the path Linux gives for the running
+# program. In a mounted AppImage that path can turn into "zig (deleted)" and the
+# compile fails, so a copy outside it does the work: in the cache folder, which
+# is deleted with it. $1: the game folder, $2: the .ipa given, if any. Nothing
+# is copied when re4-prepare has nothing to compile.
+zig_outside() {
+    [ -n "$CC_ARG" ] || return
+    if [ -f "$1/$LIB" ] && [ "$(cat "$1/rc_game.version" 2>/dev/null)" = "$VERSION" ] && [ -f "$1/recomp/images.json" ]; then
+        if [ -z "$2" ] || [ ! -f "$1/game.ipa" ] || cmp -s "$2" "$1/game.ipa"; then
+            return
+        fi
+    fi
+    rm -rf "$ZIG_LOCAL_CACHE_DIR/zig"
+    if mkdir -p "$ZIG_LOCAL_CACHE_DIR" && cp -R "$BIN/../zig" "$ZIG_LOCAL_CACHE_DIR/zig"; then
+        CC_ARG=--cc=$(cd "$ZIG_LOCAL_CACHE_DIR/zig" && pwd)/zig-cc
+    else
+        # No room, most likely: the one in the AppImage may still do.
+        rm -rf "$ZIG_LOCAL_CACHE_DIR/zig"
+    fi
+}
+
 # --- started by RecompLauncher ------------------------------------------------
 
 # Its setup step.
 launcher_prepare() {
     out=
+    ipa=
     for a in "$@"; do
-        case $a in --out=*) out=${a#--out=} ;; esac
+        case $a in --out=*) out=${a#--out=} ;; --ipa=*) ipa=${a#--ipa=} ;; esac
     done
     # A finished setup of this build needs no compiler: it only says so.
     if [ "$(cat "$out/setup.version" 2>/dev/null)" != "$VERSION" ] && ! need_cc; then
@@ -240,9 +262,11 @@ launcher_prepare() {
     # which it empties, else next to the game and deleted here.
     if [ -n "$RECOMPLAUNCHER" ] && [ -n "$TMPDIR" ]; then
         export ZIG_GLOBAL_CACHE_DIR="$TMPDIR/zig-cache" ZIG_LOCAL_CACHE_DIR="$TMPDIR/zig-cache"
+        zig_outside "$out" "$ipa"
         exec "$BIN/re4-prepare" "$@" "$CC_ARG"
     fi
     export ZIG_GLOBAL_CACHE_DIR="$out/zig-cache" ZIG_LOCAL_CACHE_DIR="$out/zig-cache"
+    zig_outside "$out" "$ipa"
     "$BIN/re4-prepare" "$@" "$CC_ARG"
     status=$?
     rm -rf "$out/zig-cache"
@@ -272,8 +296,17 @@ read_options() {
 
 mkdir -p "$GAME" "$STATE" "$DATA/home" || { say_error "Can't create $DATA"; exit 1; }
 
+# The files setup leaves for the game to read. Without one of them the game only
+# says to run setup again, so that is done here: re4-prepare puts back what is
+# missing, from the player's copy (asked for again if that is what is gone).
+files_there() {
+    for f in game.ipa recomp/images.json dylibs/libgcc_s.1.dylib dylibs/libstdc++.6.0.9.dylib dylibs/libsqlite3.dylib; do
+        [ -f "$GAME/$f" ] || return 1
+    done
+}
+
 # Setup runs unless this package already finished it.
-if [ -f "$GAME/$LIB" ] && [ -f "$GAME/setup.version" ] && [ "$(cat "$GAME/setup.version")" = "$VERSION" ] && [ -f "$GAME/textures/upscaled-all-v2.txt" ]; then
+if files_there && [ -f "$GAME/$LIB" ] && [ -f "$GAME/setup.version" ] && [ "$(cat "$GAME/setup.version")" = "$VERSION" ] && [ -f "$GAME/textures/upscaled-all-v2.txt" ]; then
     :
 else
     if ! need_cc; then
@@ -297,6 +330,7 @@ then start the game again once they are installed."
         fi
         rm -f "$STATE/wrong-input" "$STATE/status"
         mac_window_start
+        zig_outside "$GAME" "${IPA_ARG#--ipa=}"
         { "$BIN/re4-prepare" "--out=$GAME" ${IPA_ARG:+"$IPA_ARG"} ${CC_ARG:+"$CC_ARG"} 2>"$STATE/prepare.err"; echo $? > "$STATE/status"; } \
             | progress_ui | progress_window
         mac_window_stop
