@@ -335,10 +335,7 @@ pub fn on_draw(h: &Host, this: u32, lr: u32) {
     if let Some(p) = page {
         l.current_page = Some(options::read(h, this, p));
     }
-    if root == "MesWinAct" {
-        MES_WIN.store(this, Ordering::Relaxed);
-    }
-    event_prompt(h, this);
+    event_prompt(h, this, frame);
     title_press(h, this, frame);
     if lr == TITLE_OPTIONS_LR {
         title_options(h, this);
@@ -909,11 +906,11 @@ fn board_shift(bar_end: f32, left: f32, right: f32, money_x: f32, money_right: f
     (dx as i32, dm as i32)
 }
 
-/// The action message window (`MesWinAct`: "Open", "Examine", "Take"...), as
-/// last drawn.
-static MES_WIN: AtomicU32 = AtomicU32::new(0);
-/// Where the event icon is drawn under that window (x, y, w, h), this frame.
-static EVENT_ICON: Mutex<Option<[f32; 4]>> = Mutex::new(None);
+/// The action message window (`MesWinAct`: "Open", "Examine", "Take"...): this
+/// field of the `GM_CtrlLayout` object (`Get_Inst` 0x74b44).
+const MES_WIN: u32 = 0x1dc6d0 + 0x50;
+/// The event icon as last drawn under that window: the frame, x, y, w, h.
+static EVENT_ICON: Mutex<Option<(u64, [f32; 4])>> = Mutex::new(None);
 /// The event picture's fields while it is moved (restored after): the part,
 /// the button, and their values.
 static SAVED: Mutex<Option<(u32, u32, Vec<u32>, u32)>> = Mutex::new(None);
@@ -929,18 +926,17 @@ const ICON_GAP: u32 = 0;
 pub const ICON_KEY: f32 = 30.0;
 pub const ICON_KEY_GAP: f32 = 0.0;
 
-/// The interact prompt: while the action message window is up and the step
-/// has an event (main.rs `event_now`: the window's layout stays "visible"
-/// after an interaction), the HUD's event button picture (`ActBtn_Event` >
-/// `Img`, set by the game for the action: `Set_EveBtn`) is shown centred
-/// under the window, untinted and opaque, with the key on its right
-/// (input.rs). Otherwise it is put back as the game had it.
-fn event_prompt(h: &Host, root: u32) {
+/// The interact prompt: whenever the HUD's event button picture
+/// (`ActBtn_Event` > `Img`, set by the game for the action: `Set_EveBtn`,
+/// main.rs MIS_DRAW) shows, it is centred under the action message window,
+/// untinted and opaque, with the key on its right (gfx.rs `present`). The
+/// window is drawn after the HUD, so it isn't looked at whether it shows.
+/// Hidden, the picture is put back as the game had it.
+fn event_prompt(h: &Host, root: u32, frame: u64) {
     let Some(btn) = find(h, root, "ActBtn_Event", 0) else { return };
     let Some(img) = find(h, btn, "Img", 0) else { return };
-    let win = MES_WIN.load(Ordering::Relaxed);
-    let shown = win != 0 && h.rd8(win + 0x51) != 0 && h.rd32(win + 0x4c) != 0;
-    let up = shown && crate::event_now() && h.rd8(btn + 0x51) != 0 && h.rd8(img + 0x51) != 0;
+    let win = h.rd32(MES_WIN);
+    let up = win != 0 && h.rd8(btn + 0x51) != 0 && h.rd8(img + 0x51) != 0;
     let mut saved = SAVED.lock().unwrap();
     // Another HUD (a new stage): the old one is gone.
     if saved.as_ref().is_some_and(|e| e.0 != img) {
@@ -974,12 +970,18 @@ fn event_prompt(h: &Host, root: u32) {
     h.wr32(img + 0xac, 0xffff_ffff);
     h.wr32(btn + 0x4c, 255);
     h.wr32(img + 0x4c, 255);
-    *EVENT_ICON.lock().unwrap() = Some([x as f32, y as f32, ICON as f32, ICON as f32]);
+    *EVENT_ICON.lock().unwrap() = Some((frame, [x as f32, y as f32, ICON as f32, ICON as f32]));
 }
 
 /// Where the interact icon is under the message window (None: no prompt).
 pub fn event_icon() -> Option<[f32; 4]> {
-    *EVENT_ICON.lock().unwrap()
+    (*EVENT_ICON.lock().unwrap()).map(|e| e.1)
+}
+
+/// The interact icon is in this frame's picture: where its key goes (centre).
+pub fn event_key(frame: u64) -> Option<(f32, f32)> {
+    let (_, r) = (*EVENT_ICON.lock().unwrap()).filter(|e| e.0 == frame)?;
+    Some((r[0] + r[2] + ICON_KEY_GAP + ICON_KEY / 2.0, r[1] + r[3] / 2.0))
 }
 
 /// The title's "Tap" (`ImgTouch`, next to `2d_title_bio4`) as last drawn:

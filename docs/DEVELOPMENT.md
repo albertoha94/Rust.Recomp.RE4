@@ -2035,6 +2035,25 @@ Deck. Zig starts itself again by `/proc/self/exe`, and in the mounted AppImage t
 **Known:** a `game.ipa` overwritten in the middle still gives a black screen that never ends. A relative `--out=` leaves Zig's cache (241 MB) in the game folder. With `RE4_HIDDEN=1` and no .ipa
 the launcher ends with 0 and says nothing.
 
+## 2026-12-26: the action icon showed at the game's place for a moment
+
+From the user's video (1.4.2): when "Examine" came up, its icon was first at the game's own place (bottom right, orange, no key), then in the centre.
+
+**Cause:** `GM_MisConduct::Draw` 0x9d460 draws the HUD first, then the label, and calls `Set_EveBtn` last, so the button was a step behind the label. The step that starts a prompt drew no icon; its
+in-between frames showed the button just switched on, where the game has it (`event_prompt` only runs on step frames). The step after a prompt drew the icon once more, already put back at
+the game's place, at 20 fps too. The key was a frame late as well.
+
+- **`main.rs`** (`MIS_DRAW`): on a step, `Set_EveBtn` is also called before the game's function, with the same event. Icon and label now start, change and end in the same picture. The game's own
+  call then changes nothing.
+- **`lyt.rs`** (`event_prompt`): whenever the button's picture shows, it is in the centre. The label's window is read from `GM_CtrlLayout` (+0x50), so it no longer has to be drawn first.
+- **`gfx.rs`** (`present`): the key is drawn with the icon, in the same picture (as the round button with the wrench).
+
+**Checked** (hidden, muted, Beginner; a temporary log of every picture shown, in-between ones too): Basic Training's door at 20, 40 and 60 fps, pressed and left; all 17 actions forced one after the
+other, with and without a gap; in play Open, Climb Down, Raise Up and Break Free. Pictures with the icon at the wrong place: 0 to 3 per door run and up to 114 with the forced actions before, 0 after.
+E and A still work the door, E still breaks free.
+
+**Not checked:** a finger's tap on the icon, macOS and the Deck (same code).
+
 ### Next
 
 - The "?" and the other round icons have the same soft edges the wrench had.

@@ -2458,21 +2458,14 @@ fn header(h: &Host) -> Vec<crate::gfx::Ui> {
     notice::frame(h.ui.now(), pads(h))
 }
 
-/// Gameplay's own drawing: the interact prompt (the key next to the game's
-/// action icon under its message window, lyt.rs `event_prompt`), the
-/// controls picture (F1 / View) and the scheme notice.
+/// Gameplay's own drawing: the controls picture (F1 / View) and the scheme
+/// notice. (The interact prompt's key: gfx.rs `present`.)
 fn gameplay_ui(h: &mut Host, s: &mut State) {
     lyt::keep_clear(None, false);
     if let Some(g) = h.gfx.as_mut() {
         g.pointer = None;
     }
-    let mut ui = match lyt::event_icon() {
-        Some(r) => {
-            let c = (r[0] + r[2] + lyt::ICON_KEY_GAP + lyt::ICON_KEY / 2.0, r[1] + r[3] / 2.0);
-            actions::prompt(s.scheme, "E", "A", c, lyt::ICON_KEY)
-        }
-        None => Vec::new(),
-    };
+    let mut ui = Vec::new();
     // Top left: the game's "?" with F1 / View under it (the controls
     // picture).
     let (c, r) = (HELP_AT, HELP_SIZE / 2.0);

@@ -997,7 +997,11 @@ pub(crate) unsafe extern "C" fn rc_trace(c: *mut Cpu, addr: u32) -> i32 {
         if IN_EXTRA.load(std::sync::atomic::Ordering::Relaxed) {
             host().wr8(at, EVENT.load(std::sync::atomic::Ordering::Relaxed));
         } else {
-            EVENT.store(host().rd8(at), std::sync::atomic::Ordering::Relaxed);
+            let e = host().rd8(at);
+            EVENT.store(e, std::sync::atomic::Ordering::Relaxed);
+            // The button is set before the HUD is drawn, not after.
+            let e = if host().rd8((*c).r[0] + MIS_NO_PROMPT) == 0 { e as i8 as i32 } else { -1 };
+            guest_call(&mut *c, SET_EVE_BTN, &[HUD_INPUT, e as u32]);
         }
     }
     if addr == LASER_DRAW {
@@ -1132,13 +1136,23 @@ pub const RENDER: u32 = 0x1a348;
 /// Game logic that runs inside drawing code, skipped on in-between frames:
 /// `GM_CtrlLyt_Input::Set_EveBtn(long)` (see MIS_DRAW; run again it would
 /// restart the action button's animation).
-pub const STEP_ONLY: [u32; 1] = [0x6d728];
+pub const STEP_ONLY: [u32; 1] = [SET_EVE_BTN];
+const SET_EVE_BTN: u32 = 0x6d728;
+/// The `GM_CtrlLyt_Input` object (`Get_Inst` 0x6bbb4).
+const HUD_INPUT: u32 = 0x1dc3b4;
 /// `GM_MisConduct::Draw(GM_CtrlMain*)`: draws the HUD. It reads the step's
 /// event (Open, Jump Down...) from this +0x4a, passes it to `Set_EveBtn` and
 /// `GM_CtrlLayout::Set_WinActMess` (which draws the prompt's label), then
 /// sets it to -1: the step's frame uses it up. In-between frames get the
 /// event their step's frame saw (EVENT), so they draw the label too.
+///
+/// It draws the HUD first and calls `Set_EveBtn` last, so the action button
+/// was a step behind the label: missing on a prompt's first step, still there
+/// on the step after its last. The port calls `Set_EveBtn` before it too, with
+/// the same event (none if the byte MIS_NO_PROMPT is set, as the game does);
+/// the game's own call then changes nothing.
 const MIS_DRAW: u32 = 0x9d460;
+const MIS_NO_PROMPT: u32 = 0x5;
 
 /// `CT_Application::Main()`: `-[Bio4AppView onTick]` calls it with the app
 /// object (APP) once per game step.
@@ -1160,10 +1174,6 @@ pub fn shake(h: &Host, c: &mut Cpu) -> bool {
 }
 static EVENT: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0xff);
 
-/// The step has an event (the player can interact: "Open", "Examine"...).
-pub fn event_now() -> bool {
-    EVENT.load(std::sync::atomic::Ordering::Relaxed) != 0xff
-}
 /// Set while the run loop draws an in-between frame.
 /// `GM_CtrlSub_LaserSite::Draw(this)`, and its byte that says whether the
 /// beam is drawn (`Set_LaserDrawFlg` 0x96adc sets it from the difficulty's

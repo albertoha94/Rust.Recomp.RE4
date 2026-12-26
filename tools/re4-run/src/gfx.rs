@@ -792,11 +792,16 @@ impl Gfx {
         let pointer = self.pointer;
         let focus = self.focus;
         let badges = self.badges.clone();
-        let mut ui = crate::map::overlay(crate::notice::scheme(self.window.pad_count()));
+        let scheme = crate::notice::scheme(self.window.pad_count());
+        let mut ui = crate::map::overlay(scheme);
         // The port's round button comes and goes with the game's wrench, in the
         // same picture; the port's windows are over it.
         if let Some(a) = crate::lyt::wrench(self.frames - self.extra as u64) {
             ui.extend(crate::achievements_ui::button().into_iter().map(|u| u.faded(a)));
+        }
+        // The interact prompt's key comes and goes with the game's icon.
+        if let Some(c) = crate::lyt::event_key(self.frames - self.extra as u64) {
+            ui.extend(crate::actions::prompt(scheme, "E", "A", c, crate::lyt::ICON_KEY));
         }
         ui.extend(self.ui.iter().cloned());
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);
