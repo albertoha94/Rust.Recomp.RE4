@@ -1,6 +1,7 @@
 //! The game's window (SDL3), with the small API the GLES layer expects
 //! (the same shape as touchHLE's window, see gles/gles1_on_gl2.rs).
 
+use crate::bindings::Mouse;
 use crate::no_window::{forced, Cause, Failed};
 use crate::wheel::{Notches, Wheel};
 
@@ -24,8 +25,8 @@ pub enum Input {
     Mouse(u32, f32, f32),
     /// A finger on a touchscreen (the Steam Deck's), as `Mouse`.
     Tap(u32, f32, f32),
-    /// Right mouse button down / up.
-    RightMouse(bool),
+    /// Another mouse button than the left one down / up.
+    MouseButton(Mouse, bool),
     /// The mouse wheel turned, or fingers swiped a trackpad.
     Wheel(Notches),
     /// A key went down or up (key repeats are dropped); shift held.
@@ -390,8 +391,8 @@ impl Window {
                         out.push(Input::PadClick(false));
                     }
                 }
-                Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } if steam.button(1, true) => {}
-                Event::MouseButtonUp { mouse_btn: MouseButton::Right, .. } if steam.button(1, false) => {}
+                Event::MouseButtonDown { mouse_btn, .. } if other_button(mouse_btn).is_some_and(|b| steam.button(b.1, true)) => {}
+                Event::MouseButtonUp { mouse_btn, .. } if other_button(mouse_btn).is_some_and(|b| steam.button(b.1, false)) => {}
                 Event::MouseWheel { y, .. } if y != 0.0 && steam.wheel() => {}
                 Event::MouseButtonDown { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(0, x, y)),
                 Event::MouseMotion { mousestate, x, y, xrel, yrel, .. } => {
@@ -404,8 +405,8 @@ impl Window {
                     }
                 }
                 Event::MouseButtonUp { mouse_btn: MouseButton::Left, x, y, .. } => out.push(Input::Mouse(3, x, y)),
-                Event::MouseButtonDown { mouse_btn: MouseButton::Right, .. } => out.push(Input::RightMouse(true)),
-                Event::MouseButtonUp { mouse_btn: MouseButton::Right, .. } => out.push(Input::RightMouse(false)),
+                Event::MouseButtonDown { mouse_btn, .. } => out.extend(other_button(mouse_btn).map(|b| Input::MouseButton(b.0, true))),
+                Event::MouseButtonUp { mouse_btn, .. } => out.extend(other_button(mouse_btn).map(|b| Input::MouseButton(b.0, false))),
                 Event::MouseWheel { y, direction, timestamp, .. } if y != 0.0 => {
                     let flipped = direction == sdl3::mouse::MouseWheelDirection::Flipped;
                     let n = self.wheel.turn(if flipped { -y } else { y }, timestamp as f64 / 1e9);
@@ -659,6 +660,18 @@ mod tests {
         assert_eq!(real_pixels(1024, 640, 1.25), (1280, 800));
         // No density given.
         assert_eq!(real_pixels(1280, 800, 0.0), (1280, 800));
+    }
+}
+
+/// The mouse's buttons beside the left one, with steam_kbm.rs's number.
+fn other_button(b: sdl3::mouse::MouseButton) -> Option<(Mouse, u8)> {
+    use sdl3::mouse::MouseButton as M;
+    match b {
+        M::Right => Some((Mouse::Right, 1)),
+        M::Middle => Some((Mouse::Middle, 2)),
+        M::X1 => Some((Mouse::Side1, 3)),
+        M::X2 => Some((Mouse::Side2, 4)),
+        M::Left | M::Unknown => None,
     }
 }
 

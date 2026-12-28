@@ -25,6 +25,8 @@ mod achievements;
 mod achievements_ui;
 mod aim;
 mod audio;
+#[allow(dead_code)] // (The page that changes them comes next: docs/DESIGN-REMAPPING.md, step 5.)
+mod bindings;
 mod esrgan;
 mod font;
 mod fs;
@@ -560,6 +562,7 @@ fn main() {
         given[0] = Some((0, settings::From::Start));
     }
     settings::start((watched || asked).then_some(&home), given);
+    bindings::start();
     // (A window chosen in the Deck's Desktop Mode doesn't count in Gaming Mode.)
     let windowed = settings::value(settings::Key::FullScreen) == 0;
     let kept = settings::given(settings::Key::FullScreen).is_none() && actions::gaming_mode();

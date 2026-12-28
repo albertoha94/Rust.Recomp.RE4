@@ -1,7 +1,9 @@
 //! Keyboard and controller input for RE4.
 //!
 //! The mouse is finger 0 on the game's touch screen (menus, the HUD).
-//! Gameplay (only while the player's step runs, player.rs):
+//! Gameplay (only while the player's step runs, player.rs), with the buttons as
+//! they are at first. Which button does what is bindings.rs, here only the
+//! actions' names are used (Start, Esc and the menus' own controls are fixed):
 //!
 //! | Action | Keyboard / mouse | Controller |
 //! |---|---|---|
@@ -21,11 +23,16 @@
 //! | Scope zoom in / out | wheel up / down | right stick up / down |
 //! | Controls picture (controls.rs; Esc / B also close it) | F1 | View |
 //!
+//! The aim is Hold (as above) or Toggle, for each of the two sets (`AimButton`,
+//! `aim_buttons`): toggled, one press brings the gun up and the next one down.
+//! Pressed on the other device, that one has the aim from there. The gun put
+//! away by the game (a menu, a hit, an event) ends a toggled aim.
+//!
 //! Controller buttons go by their printed label (window.rs `Button`). On a
 //! Switch controller (Switch 1 / 2 Pro) reload and menu swap: Y (left)
 //! reloads, X (top) opens the menu (`pad_role`, by the controller the press
-//! came from). B does nothing in gameplay (it is Back in menus) except close
-//! the controls picture.
+//! came from). B does nothing in gameplay unless the player gives it something
+//! (it is Back in menus) except close the controls picture.
 //!
 //! The game's own flicks (a quick tap on the virtual stick) are dropped
 //! (player.rs): only these keys dodge or turn. The HUD's touch controls
@@ -70,7 +77,7 @@
 //!
 //! Scripted taps (`--tap`, `--hold`, touch.rs) and scripted keys
 //! (`--key=F1-F2:NAME`, SDL key names, or `Pad:a` / `Axis:lefty=-1` /
-//! `Axis:lefttrigger=1`, or `MouseRight` held / `MouseMove:dx,dy` every
+//! `Axis:lefttrigger=1`, or `MouseRight` (`MouseMiddle`, `MouseSide1`, `MouseSide2`) held / `MouseMove:dx,dy` every
 //! frame / `Wheel:n` notches at F1 (0.3: a part of one, as a trackpad's) / `Click:x,y` and `Touch:x,y` the left
 //! button or a touchscreen finger down from F1 to F2 at a landscape point
 //! (`x,y>x2,y2` drags it there) / `Away` the window without the focus from F1 to F2 /
@@ -85,6 +92,7 @@ use crate::achievements;
 use crate::achievements_ui::{self, Screen};
 use crate::actions::{self, Act, Scheme};
 use crate::aim;
+use crate::bindings::{self, Action, AimMode, Bind, Bindings, Dir, Group, Mouse, Set, Stick};
 use crate::controls;
 use crate::lyt;
 use crate::map;
@@ -102,7 +110,7 @@ use crate::{Cpu, Host};
 use crate::window::{Axis, Button};
 use crate::window::Scancode as K;
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Finger of the virtual stick.
 const STICK: usize = 2;
@@ -129,7 +137,13 @@ struct State {
     rstick: (f32, f32),
     lt: f32,
     rt: f32,
-    right_mouse: bool,
+    /// Mouse buttons down.
+    mouse: HashSet<Mouse>,
+    /// Which button does what (bindings.rs), as of this pass.
+    binds: Arc<Bindings>,
+    /// The aim's button on the controller and on the keyboard and mouse
+    /// (`Set`'s order).
+    aims: [AimButton; 2],
     /// A right press in a menu, not yet looked at: back.
     right_back: bool,
     /// A key or button went down (`title_key`), not yet looked at: the
@@ -141,9 +155,9 @@ struct State {
     away: bool,
     /// The game's menu was asked for (to pause) and hasn't opened yet.
     pause_ask: bool,
-    /// The left mouse button is firing (pressed while aiming with the right
-    /// one): it doesn't touch the screen.
-    mouse_fire: bool,
+    /// The mouse button that is firing (pressed while the mouse aims): the left
+    /// one doesn't touch the screen then.
+    mouse_fire: Option<Mouse>,
     /// Last pass's state of each action, for presses.
     was: HashSet<&'static str>,
     /// Aim was pressed by the port (released: lower the gun).
@@ -167,10 +181,15 @@ struct State {
     stick_turned: f64,
     /// The aim was let go: lower the gun as soon as the game takes it.
     lower: bool,
+    /// That wish came from a toggled aim: it outlasts a menu.
+    lower_waits: bool,
     /// Keys / buttons held when the mode (gameplay, menu) changed: ignored
     /// until released, so a press doesn't act twice.
     stale_keys: HashSet<K>,
     stale_pad: HashSet<Button>,
+    /// The same for triggers, sticks pushed and mouse buttons. Only menus look
+    /// at it: in play a held trigger goes on firing.
+    stale_in: HashSet<Bind>,
     in_game: bool,
     /// Menus: centre of the focused button (landscape points). The box is
     /// always drawn on it (UI handoff: one target for A / Enter, always seen).
@@ -265,6 +284,21 @@ struct State {
     /// The kind of controller each held button was pressed on (gameplay's
     /// reload / menu buttons depend on it: `pad_role`).
     pad_kind: std::collections::HashMap<Button, actions::Device>,
+}
+
+/// The aim's button of one set.
+#[derive(Clone, Copy, Default)]
+struct AimButton {
+    /// It was down at the last pass (a toggled trigger until it is nearly let
+    /// go).
+    down: bool,
+    /// Its press doesn't count any more until it is let go: the other device
+    /// took the aim over, or it was used for something else.
+    spent: bool,
+    /// Toggle: the aim is on, since when, and the gun was seen up since.
+    on: bool,
+    since: f64,
+    seen: bool,
 }
 
 /// The Map page's own input (map.rs). Keys and buttons held since before it
@@ -438,20 +472,22 @@ const ZOOM_TILT: f32 = 0.6;
 /// makes of it turns the aim at most this fast (degrees a second, at Normal).
 const STICK_TURN: f32 = 120.0;
 const ZOOM_REPEAT: f64 = 0.35;
+/// A trigger that toggles the aim counts again once it is under this (a finger
+/// resting half way doesn't switch it on and off).
+const TOGGLE_RELEASE: f32 = 0.25;
+/// Toggled on, the gun has this long to come up (s).
+const TOGGLE_RAISE: f64 = 0.5;
 
 /// Mouse wheel: each notch flicks the list this many rows' worth (it then
 /// glides further on its own), over this many frames.
 const WHEEL_ROWS: f32 = 0.6;
 const WHEEL_FLICK_FRAMES: u64 = 3;
 
-/// The inventory item menu's commands: the action on the bar, its key, its
-/// controller button (None: RT, an axis), the game's button.
+/// The inventory item menu's commands: the action on the bar, its buttons
+/// (bindings.rs), the game's button.
 /// Equip and Discard have none: the menu's own buttons only (the user,
 /// 2026-12-20).
-const ITEM_ACTS: [(Act, K, Option<Button>, &str); 2] = [
-    (Act::Use, K::_1, None, "BtnUse"),
-    (Act::Combine, K::_2, Some(Button::X), "BtnComb"),
-];
+const ITEM_ACTS: [(Act, Action, &str); 2] = [(Act::Use, Action::Use, "BtnUse"), (Act::Combine, Action::Combine, "BtnComb")];
 
 /// The menu pointer before the mouse has moved: the screen's centre.
 const POINTER_START: (f32, f32) = (240.0, 160.0);
@@ -538,7 +574,7 @@ enum Scripted {
     Key(K, bool),
     Pad(Button, bool),
     Axis(Axis, i16),
-    RightMouse(bool),
+    MouseButton(Mouse, bool),
     MouseMove(f32, f32),
     /// A finger on a trackpad of the virtual Deck (None: lifted).
     Trackpad(i32, Option<(f32, f32)>),
@@ -586,9 +622,14 @@ pub fn parse_keys(args: &[String]) {
         let Some((f1, f2)) = frames.split_once('-') else { continue };
         let (Ok(f1), Ok(f2)) = (f1.parse::<u64>(), f2.parse::<u64>()) else { continue };
         let f2 = f2.max(f1 + 1);
-        if name == "MouseRight" {
-            v.push((f1, Scripted::RightMouse(true)));
-            v.push((f2, Scripted::RightMouse(false)));
+        // (The left one: `Click`.)
+        let button = match bindings::Bind::from_name(Set::Keyboard, name) {
+            Some(Bind::Mouse(b)) if b != Mouse::Left => Some(b),
+            _ => None,
+        };
+        if let Some(b) = button {
+            v.push((f1, Scripted::MouseButton(b, true)));
+            v.push((f2, Scripted::MouseButton(b, false)));
         } else if let Some(n) = name.strip_prefix("Wheel:").and_then(|n| n.parse::<f32>().ok()) {
             v.push((f1, Scripted::Wheel(n)));
         } else if let Some(d) = name.strip_prefix("MouseMove:") {
@@ -764,57 +805,222 @@ fn stick_shape(raw: (f32, f32), aiming: bool) -> (f32, f32) {
     (x * k, y * k)
 }
 
+/// The stick that moves Leon in play. (Swapped, the right one of Steam's pad
+/// while the trackpad's finger moves it: that aims, it doesn't walk.)
+fn move_stick(s: &State) -> (f32, f32) {
+    match s.binds.controller.stick() {
+        Stick::Left => s.stick,
+        Stick::Right if trackpad::on_stick() => (0.0, 0.0),
+        Stick::Right => s.rstick,
+    }
+}
+
+/// The other stick is pushed that way. Between two ways that both do something
+/// the larger one counts. Not when it is the trackpad's finger that moves it
+/// (or may be: only the scope's zoom takes the chance).
+fn other_stick(s: &State, d: Dir) -> bool {
+    let left = s.binds.controller.stick() == Stick::Left;
+    if left && (trackpad::on_stick() || trackpad::stick_aims() && !player::scoped()) {
+        return false;
+    }
+    let (x, y) = if left { s.rstick } else { s.stick };
+    let sides = if x < 0.0 { Dir::Left } else { Dir::Right };
+    let ends = if y < 0.0 { Dir::Up } else { Dir::Down };
+    let (tilt, aside, across) = match d {
+        Dir::Up => (-y, x, sides),
+        Dir::Down => (y, x, sides),
+        Dir::Left => (-x, y, ends),
+        Dir::Right => (x, y, ends),
+    };
+    let t = &s.binds.controller;
+    let used = || bindings::ACTIONS.into_iter().any(|a| t.has(a, Bind::OtherStick(across)));
+    tilt > ZOOM_TILT && (aside.abs() <= tilt || !used())
+}
+
 /// The walking / aiming direction: keys first, else the controller stick.
 fn direction(s: &State, aiming: bool) -> (f32, f32) {
     // With Shift down W A S D are the flicks (dodges), not moves.
-    let sh = shift(s);
-    let on = |a: K, b: K| (!sh && s.keys.contains(&a)) || s.keys.contains(&b);
-    let x = on(K::D, K::Right) as i32 - on(K::A, K::Left) as i32;
-    let y = on(K::S, K::Down) as i32 - on(K::W, K::Up) as i32;
+    let sh = dodge_hold(s);
+    let on = |a: Action| {
+        let [main, second] = s.binds.keyboard.places(a);
+        !sh && main.is_some_and(|b| held(s, b, Group::Play)) || second.is_some_and(|b| held(s, b, Group::Play))
+    };
+    let x = on(Action::MoveRight) as i32 - on(Action::MoveLeft) as i32;
+    let y = on(Action::MoveBack) as i32 - on(Action::MoveForward) as i32;
     if x != 0 || y != 0 {
         // Keys: right on the axes at full radius (strong), diagonals too.
         let l = ((x * x + y * y) as f32).sqrt();
         let k = if aiming { 1.0 } else { 1.0 / l };
         return (x as f32 * k, y as f32 * k);
     }
-    stick_shape(s.stick, aiming)
+    stick_shape(move_stick(s), aiming)
 }
 
-/// The mouse aims: the right button holds the aim, or the knife is out.
+/// The mouse aims: the keyboard's or mouse's aim is on, or the knife is out.
 fn mouse_aiming(s: &State) -> bool {
-    s.right_mouse || s.knife_up
+    aim_on(s, Set::Keyboard) || s.knife_up
 }
 
-/// The gun's aim is held on the controller.
+/// The gun's aim is on by the controller.
 fn trigger_aim(s: &State) -> bool {
-    s.lt > 0.5
+    aim_on(s, Set::Controller)
 }
 
-/// Shift is down (either one).
-fn shift(s: &State) -> bool {
-    s.keys.contains(&K::LShift) || s.keys.contains(&K::RShift)
+/// The key that makes the main move keys dodge is down (Shift, either one).
+fn dodge_hold(s: &State) -> bool {
+    s.binds.keyboard.places(Action::DodgeHold).into_iter().flatten().any(|b| held(s, b, Group::Play))
 }
 
-/// Gameplay's reload and menu buttons, by their Xbox / PS5 letters: on a
-/// Nintendo controller they swap (the user's choice, 2026-12-10, after
-/// playing on a Switch Pro: Y, left, reloads; X, top, opens the menu).
-const RELOAD: Button = Button::X;
-const MENU: Button = Button::Y;
-
-/// What a held button does in gameplay: X and Y swap on a Switch
-/// controller (the one the press came from), the rest are themselves.
-fn pad_role(s: &State, b: Button) -> Button {
-    match (b, s.pad_kind.get(&b)) {
-        (Button::X, Some(actions::Device::Switch)) => Button::Y,
-        (Button::Y, Some(actions::Device::Switch)) => Button::X,
-        _ => b,
+/// A set's aim is on: its button is held, or it was switched on.
+fn aim_on(s: &State, set: Set) -> bool {
+    let a = &s.aims[set as usize];
+    match s.binds.of(set).aim_mode() {
+        AimMode::Hold => aim_down(s, set) && !a.spent,
+        AimMode::Toggle => a.on,
     }
 }
 
-/// A button in the `role` of `want` is down (not held since the mode
-/// changed).
-fn pad_role_down(s: &State, want: Button) -> bool {
-    s.pad.iter().any(|&b| !s.stale_pad.contains(&b) && pad_role(s, b) == want)
+/// A set's aim button is down.
+fn aim_down(s: &State, set: Set) -> bool {
+    let t = s.binds.of(set);
+    let half = if t.aim_mode() == AimMode::Toggle && s.aims[set as usize].down { TOGGLE_RELEASE } else { 0.5 };
+    t.places(Action::Aim).into_iter().flatten().any(|b| match b {
+        Bind::LeftTrigger => s.lt > half,
+        Bind::RightTrigger => s.rt > half,
+        b => held(s, b, Group::Play),
+    })
+}
+
+/// The aim's buttons, once a pass: which device has the aim, and Toggle's on
+/// and off. True: it was switched on now.
+fn aim_buttons(s: &mut State, active: bool, aiming: bool, now: f64) -> bool {
+    let mut new = false;
+    for set in bindings::SETS {
+        let (i, o) = (set as usize, 1 - set as usize);
+        let down = aim_down(s, set);
+        let press = down && !s.aims[i].down;
+        s.aims[i].down = down;
+        s.aims[i].spent &= down;
+        // (A press in a menu is used up there.)
+        if !press || !active {
+            continue;
+        }
+        match s.binds.of(set).aim_mode() {
+            // It takes the aim over: from here letting go lowers the gun.
+            AimMode::Hold => s.aims[o].on = false,
+            AimMode::Toggle if s.aims[i].on => toggle_off(s, set),
+            AimMode::Toggle if aiming || player::has_weapon() => {
+                s.aims[i] = AimButton { down, on: true, since: now, seen: aiming, ..Default::default() };
+                s.aims[o].on = false;
+                s.aims[o].spent = s.aims[o].down;
+                new = true;
+            }
+            AimMode::Toggle => {}
+        }
+    }
+    new
+}
+
+/// A toggled aim is on and Leon has no gun in hand: the game put it away (a
+/// hit, an event, a menu), and it doesn't come up again by itself. Just
+/// switched on it may only be late (the gun was still on its way down): true,
+/// ask again.
+fn toggle_check(s: &mut State, aiming: bool, now: f64) -> bool {
+    let mut again = false;
+    for a in s.aims.iter_mut().filter(|a| a.on) {
+        a.seen |= aiming;
+        if player::lowering() {
+            a.since = now;
+        } else if player::idle() {
+            if now - a.since > TOGGLE_RAISE || !player::has_weapon() {
+                a.on = false;
+                s.aim_held = false;
+                log_input(|| format!("gameplay: toggled aim off ({})", if a.seen { "the game put the gun away" } else { "the gun didn't come up" }));
+            } else {
+                again = true;
+            }
+        }
+    }
+    again
+}
+
+/// A toggled aim goes off, and the gun down as soon as the game takes it, also
+/// after a menu.
+fn toggle_off(s: &mut State, set: Set) {
+    if std::mem::take(&mut s.aims[set as usize].on) && std::mem::take(&mut s.aim_held) {
+        s.lower = true;
+        s.lower_waits = true;
+    }
+}
+
+/// `b` is down, held since before a screen change or not.
+fn held(s: &State, b: Bind, group: Group) -> bool {
+    match b {
+        Bind::Button(b) => s.pad.iter().any(|&p| pad_role(s, p, group) == b),
+        Bind::LeftTrigger => s.lt > 0.5,
+        Bind::RightTrigger => s.rt > 0.5,
+        Bind::OtherStick(d) => other_stick(s, d),
+        Bind::Key(k) => s.keys.contains(&k),
+        Bind::Mouse(m) => s.mouse.contains(&m),
+        Bind::WheelUp | Bind::WheelDown => false,
+    }
+}
+
+/// `b` is down, and wasn't held when the screen changed.
+fn fresh(s: &State, b: Bind, group: Group) -> bool {
+    match b {
+        // (Behind Steam's pad R3 is the trackpad's click in menus.)
+        Bind::Button(Button::RightStick) if group == Group::Menus && trackpad::steams_pad() => false,
+        Bind::Button(b) => s.pad.iter().any(|&p| !s.stale_pad.contains(&p) && pad_role(s, p, group) == b),
+        Bind::Key(k) => s.keys.contains(&k) && !s.stale_keys.contains(&k),
+        b => held(s, b, group) && !s.stale_in.contains(&b),
+    }
+}
+
+/// An action's buttons, of both sets.
+fn places(s: &State, a: Action) -> impl Iterator<Item = Bind> {
+    let (pad, keys) = (s.binds.controller.places(a), s.binds.keyboard.places(a));
+    pad.into_iter().chain(keys).flatten()
+}
+
+/// One of an action's buttons is down (not held since the screen changed; in
+/// play a trigger, a stick or a mouse button counts anyway).
+fn act_down(s: &State, a: Action) -> bool {
+    places(s, a).any(|b| place_down(s, b, a.group()))
+}
+
+fn place_down(s: &State, b: Bind, group: Group) -> bool {
+    match b {
+        Bind::Button(_) | Bind::Key(_) => fresh(s, b, group),
+        _ if group == Group::Menus => fresh(s, b, group),
+        _ => held(s, b, group),
+    }
+}
+
+/// What the wheel turned this pass, as presses.
+fn notch(s: &State) -> Option<Bind> {
+    match s.wheel.n {
+        0 => None,
+        n => Some(if n > 0 { Bind::WheelUp } else { Bind::WheelDown }),
+    }
+}
+
+/// What is held now does nothing in what comes next, until it is let go.
+fn spend_held(s: &mut State) {
+    s.stale_keys = s.keys.clone();
+    s.stale_pad = s.pad.clone();
+    let sticks = [Dir::Up, Dir::Down, Dir::Left, Dir::Right].map(Bind::OtherStick);
+    let mouse: Vec<Bind> = s.mouse.iter().map(|&m| Bind::Mouse(m)).collect();
+    let others = [Bind::LeftTrigger, Bind::RightTrigger].into_iter().chain(sticks).filter(|&b| held(s, b, Group::Play));
+    s.stale_in = others.chain(mouse).collect();
+}
+
+/// What a held button is in this group: in play X and Y go by their place, on
+/// the controller the press came from (`bindings::printed`; the user's choice,
+/// 2026-12-10, after playing on a Switch Pro: Y, left, reloads; X, top, opens
+/// the menu).
+fn pad_role(s: &State, b: Button, group: Group) -> Button {
+    bindings::printed(b, group, s.pad_kind.get(&b) == Some(&actions::Device::Switch))
 }
 
 /// Whether an action's keys / buttons are down (not held since the mode
@@ -862,6 +1068,30 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     // The Deck's right trackpad the same, while L2 is held or the knife is out.
     let (dx, dy) = std::mem::take(&mut s.mouse_delta);
     let swipe = std::mem::take(&mut s.swipe);
+    // Esc / Backspace / B close the controls picture, and do only that: the
+    // keys are spent until released, so Esc doesn't also open the menu, nor B
+    // do what the player gave it. B by its printed label, as Back in menus.
+    if active && controls::shown() && down(s, &[K::Escape, K::Backspace], &[Button::B]) {
+        controls::hide();
+        for k in [K::Escape, K::Backspace] {
+            if s.keys.contains(&k) {
+                s.stale_keys.insert(k);
+            }
+        }
+        if s.pad.contains(&Button::B) {
+            s.stale_pad.insert(Button::B);
+        }
+        for set in bindings::SETS {
+            let own = &mut s.aims[set as usize];
+            let by = |b| s.binds.of(set).has(Action::Aim, b);
+            if !own.down && [Bind::Key(K::Backspace), Bind::Button(Button::B)].into_iter().any(by) {
+                (own.down, own.spent) = (true, true);
+            }
+        }
+        log_input(|| format!("gameplay: controls picture closed (back), frame {frame}"));
+    }
+    let toggled = aim_buttons(s, active, aiming, now);
+    let raise_again = active && toggle_check(s, aiming, now);
     let mouse = mouse_aiming(s) || trigger_aim(s) && trackpad::steams_pad();
     let finger = trigger_aim(s) || s.knife_up;
     if !active || !(mouse || finger) {
@@ -875,7 +1105,8 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         // Gaming Mode without the finger: the stick Steam makes of it turns
         // the aim, the further off the centre the faster. Not in the scope: the
         // stick zooms it, and which of the two it is can't be told.
-        if trackpad::stick_aims() && !player::scoped() {
+        // (With the sticks swapped that stick turns it as the moving one.)
+        if trackpad::stick_aims() && !player::scoped() && s.binds.controller.stick() == Stick::Left {
             let (x, y) = dead_zone(s.rstick);
             let k = (x.hypot(y) - DEAD_ZONE).max(0.0) / (1.0 - DEAD_ZONE) * STICK_TURN * (now - s.stick_turned).clamp(0.0, 0.1) as f32;
             if k > 0.0 {
@@ -915,15 +1146,26 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     }
 
     let mut bits = 0;
-    let aim = s.right_mouse || trigger_aim(s);
+    let aim = aim_on(s, Set::Keyboard) || trigger_aim(s);
+    let scoped = player::scoped();
+    // What was only tapped: the wheel, and the Deck's left trackpad
+    // (trackpad.rs `Tap`), which is the D-pad.
+    let tap = s.pad_tap.take();
+    if tap.is_some() && active {
+        notice::used(Scheme::Controller, now);
+    }
+    let tapped = [tap.map(Bind::Button), notch(s)];
+    let tapped = |s: &State, a: Action| active && tapped.into_iter().flatten().any(|b| places(s, a).any(|p| p == b));
     // Nothing equipped (out of grenades): no aim, as the HUD's gun button
     // is off then.
-    if pressed(s, "aim", aim) && active && (aiming || player::has_weapon()) {
+    if (pressed(s, "aim", aim) || toggled) && active && (aiming || player::has_weapon()) {
         if !aiming {
             bits |= player::GUN;
         }
         s.aim_held = true;
         s.lower = false;
+    } else if raise_again {
+        bits |= player::GUN;
     }
     if !aim && s.aim_held {
         s.aim_held = false;
@@ -935,17 +1177,21 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     if s.lower {
         // Kept through a reload (the gun is up again after it): given up
         // only once the gun is down.
-        if !active || player::idle() {
+        // (A menu puts the gun away by itself; a toggled aim's wish waits for
+        // play to go on all the same.)
+        if !active && !s.lower_waits || player::idle() {
             s.lower = false;
         } else if player::ready_to_lower() {
             bits |= player::POST;
             s.knife_up = false;
         }
     }
+    s.lower_waits &= s.lower;
     // With the knife out (and no gun aim held) the fire controls slash.
     let knife_out = s.knife_up && !aim;
-    let fire = s.mouse_fire || s.rt > 0.5 || down(s, &[K::Space], &[]);
-    let fire_press = pressed(s, "fire", fire);
+    // (A mouse button only from its press while the mouse aims, `pump`.)
+    let fire = s.mouse_fire.is_some() || places(s, Action::Fire).any(|b| !matches!(b, Bind::Mouse(_)) && place_down(s, b, Group::Play));
+    let fire_press = pressed(s, "fire", fire) || tapped(s, Action::Fire);
     if fire_press && active {
         if knife_out {
             bits |= player::KNIFE;
@@ -956,8 +1202,13 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     // The knife (F / the left shoulder): a press raises it, a press with it
     // out puts it away (the user's choice, 2026-12-10: the fire controls
     // slash). Held, it stays out until released; a quick tap leaves it out.
-    let knife = down(s, &[K::F], &[Button::LeftShoulder]);
-    if pressed(s, "knife", knife) && active {
+    // (With a toggled aim it ends that first: the fire controls slash again.)
+    let knife = act_down(s, Action::Knife);
+    if (pressed(s, "knife", knife) || tapped(s, Action::Knife)) && active {
+        if s.aims.iter().any(|a| a.on) {
+            s.aims.iter_mut().for_each(|a| a.on = false);
+            s.aim_held = false;
+        }
         if s.knife_up {
             s.lower = true;
             s.knife_hold = None;
@@ -989,47 +1240,32 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     // The stick's double flicks, as in RE:VS: D-pad or Shift + W A S D.
     // Aiming: left / right dodge, back turns, forward steps; standing, back
     // turns around (C too).
-    let flicks: [(&'static str, Button, K, u32); 4] = [
-        ("flick_f", Button::DPadUp, K::W, player::FLICK_FORWARD),
-        ("flick_b", Button::DPadDown, K::S, player::FLICK_BACK),
-        ("flick_l", Button::DPadLeft, K::A, player::FLICK_LEFT),
-        ("flick_r", Button::DPadRight, K::D, player::FLICK_RIGHT),
+    // (A button that zooms too only zooms while a scope is looked through.)
+    let flicks = [
+        ("flick_f", Action::StepForward, Action::MoveForward, player::FLICK_FORWARD),
+        ("flick_b", Action::TurnAround, Action::MoveBack, player::FLICK_BACK),
+        ("flick_l", Action::DodgeLeft, Action::MoveLeft, player::FLICK_LEFT),
+        ("flick_r", Action::DodgeRight, Action::MoveRight, player::FLICK_RIGHT),
     ];
-    // (Or a tap on the Deck's left trackpad, trackpad.rs `Tap`.)
-    let tap = s.pad_tap.take();
-    if tap.is_some() && active {
-        notice::used(Scheme::Controller, now);
-    }
-    for (name, pad, key, bit) in flicks {
-        let d = down(s, &[], &[pad]) || (shift(s) && down(s, &[key], &[]));
-        if pressed(s, name, d) || tap == Some(pad) {
+    let zooms = |s: &State, b: Bind| scoped && [Action::ZoomIn, Action::ZoomOut].into_iter().any(|z| places(s, z).any(|p| p == b));
+    for (name, act, key, bit) in flicks {
+        let with_key = s.binds.keyboard.places(key)[0].is_some_and(|b| dodge_hold(s) && place_down(s, b, Group::Play));
+        let free = with_key || places(s, act).any(|b| place_down(s, b, Group::Play) && !zooms(s, b));
+        let d = with_key || act_down(s, act);
+        let tap = tapped(s, act) && ![tap.map(Bind::Button), notch(s)].into_iter().flatten().any(|b| zooms(s, b));
+        if pressed(s, name, d) && free || tap {
             bits |= bit;
         }
     }
-    // Esc / Backspace / B close the controls picture, and do only that: the
-    // keys are spent until released, so Esc doesn't also open the menu (B
-    // does nothing in gameplay). B by its printed label, as Back in menus.
-    if active && controls::shown() && down(s, &[K::Escape, K::Backspace], &[Button::B]) {
-        controls::hide();
-        for k in [K::Escape, K::Backspace] {
-            if s.keys.contains(&k) {
-                s.stale_keys.insert(k);
-            }
-        }
-        if s.pad.contains(&Button::B) {
-            s.stale_pad.insert(Button::B);
-        }
-        log_input(|| format!("gameplay: controls picture closed (back), frame {frame}"));
-    }
-    let actions: [(&'static str, &[K], &[Button], u32); 4] = [
-        ("event", &[K::E], &[Button::A], player::EVENT),
-        ("reload", &[K::R], &[RELOAD], 0),
-        ("menu", &[K::Tab, K::Escape], &[MENU, Button::Start], player::MENU),
-        ("ashley", &[K::Q], &[Button::RightShoulder], player::ASHLEY),
+    let actions = [
+        ("event", Action::Act, player::EVENT),
+        ("reload", Action::Reload, 0),
+        ("menu", Action::Menu, player::MENU),
+        ("ashley", Action::Ashley, player::ASHLEY),
     ];
-    for (name, keys, pad, bit) in actions {
-        let d = down(s, keys, &[]) || pad.iter().any(|&b| pad_role_down(s, b));
-        if pressed(s, name, d) {
+    for (name, act, bit) in actions {
+        let d = act_down(s, act);
+        if pressed(s, name, d) || tapped(s, act) {
             // Not while the picture is still black after the last menu: the
             // press is dropped, not kept for later.
             if name == "menu" && active && !player::menu_ready() {
@@ -1067,14 +1303,15 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
             }
         }
     }
-    // Looking through a scope: the right stick up / down zooms in / out
-    // (the mouse wheel too, `pump`).
+    // Looking through a scope: the right stick up / down zooms in / out, step
+    // by step while it is held (the mouse wheel by its notches, `pump`).
     // (Not a stick the trackpad's finger moves: that aims.)
-    let zoom = if active && player::scoped() && !trackpad::on_stick() {
-        (s.rstick.1 < -ZOOM_TILT) as i32 - (s.rstick.1 > ZOOM_TILT) as i32
-    } else {
-        0
-    };
+    let zoom = if active && scoped { act_down(s, Action::ZoomIn) as i32 - act_down(s, Action::ZoomOut) as i32 } else { 0 };
+    let zoom_tap = tap.filter(|_| active && scoped).map_or(0, |b| wheel_way(s, Bind::Button(b), Action::ZoomIn, Action::ZoomOut));
+    if zoom_tap != 0 {
+        player::zoom(zoom_tap);
+        log_input(|| format!("gameplay: zoom {}, frame {frame}", if zoom_tap > 0 { "in" } else { "out" }));
+    }
     if zoom == 0 {
         s.zoom_dir = 0;
     } else if zoom != s.zoom_dir || now >= s.zoom_next {
@@ -1084,8 +1321,8 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         log_input(|| format!("gameplay: zoom {}, frame {frame}", if zoom > 0 { "in" } else { "out" }));
     }
     // F1 / View: the controls picture.
-    let help = down(s, &[K::F1], &[Button::Back]);
-    if pressed(s, "controls", help) && active && (controls::shown() || player::menu_ready()) {
+    let help = act_down(s, Action::Picture);
+    if (pressed(s, "controls", help) || tapped(s, Action::Picture)) && active && (controls::shown() || player::menu_ready()) {
         controls::toggle();
         log_input(|| format!("gameplay: controls picture, frame {frame}"));
     }
@@ -1093,6 +1330,12 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         player::press(bits);
         log_input(|| format!("gameplay bits {bits:#x}, frame {frame}"));
     }
+}
+
+/// `b` pressed once: 1 when it does `more`, -1 when it does `less`.
+fn wheel_way(s: &State, b: Bind, more: Action, less: Action) -> i32 {
+    let does = |a| places(s, a).any(|p| p == b) as i32;
+    does(more) - does(less)
 }
 
 /// The D-pad, arrows, W A S D or the left stick as a direction (-1, 0, 1).
@@ -1357,8 +1600,7 @@ fn open_over(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, which: Over) 
     s.bar = None;
     s.nav_dir = menu_dir(s);
     s.nav_next = h.ui.now() + NAV_DELAY;
-    s.stale_keys = s.keys.clone();
-    s.stale_pad = s.pad.clone();
+    spend_held(s);
     (s.press, s.released, s.hover) = (None, None, None);
     s.wheel = Notches::default();
     s.taps.clear();
@@ -1377,8 +1619,7 @@ fn close_over(s: &mut State, now: f64, frame: u64) {
     }
     s.over_open = false;
     s.bar = None;
-    s.stale_keys = s.keys.clone();
-    s.stale_pad = s.pad.clone();
+    spend_held(s);
     (s.press, s.released, s.hover) = (None, None, None);
     s.nav_dir = menu_dir(s);
     s.nav_next = now + NAV_DELAY;
@@ -1615,9 +1856,9 @@ fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
     let confirm = pressed(s, "over_confirm", confirm);
     let back = down(s, &[K::Escape, K::Backspace], &[Button::B]);
     let back = pressed(s, "over_back", back) | std::mem::take(&mut s.right_back);
-    let prev = down(s, &[K::Q, K::PageUp], &[Button::LeftShoulder]);
-    let next = down(s, &[K::E, K::PageDown], &[Button::RightShoulder]);
-    let page = pressed(s, "over_next", next) as i32 - pressed(s, "over_prev", prev) as i32;
+    let turned = take_notch(s, &[Action::PrevPage, Action::NextPage]).map_or(0, |b| wheel_way(s, b, Action::NextPage, Action::PrevPage));
+    let (prev, next) = (act_down(s, Action::PrevPage), act_down(s, Action::NextPage));
+    let page = pressed(s, "over_next", next) as i32 - pressed(s, "over_prev", prev) as i32 + turned;
     let wheel = std::mem::take(&mut s.wheel).n;
     let released = s.released.take();
     match which {
@@ -1971,6 +2212,10 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         s.focus = Some(b.centre());
     }
     stick_pointer(s, now, s.focus);
+    // The wheel, when the player gave it something to press here, does only that.
+    let window = btns.iter().any(|b| is_primary(btns, b));
+    let turned = take_notch(s, &[Action::PrevPage, Action::NextPage, Action::Help, Action::Use, Action::Combine]);
+    let acted = window && notch(s).is_some_and(|b| s.binds.keyboard.takes().any(|t| t == b));
     if s.map.on {
         map_input(s, frame, btns, now);
     }
@@ -2043,8 +2288,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     // it does nothing on the menu that follows.
     let any = std::mem::take(&mut s.any_press);
     if list.is_empty() && lyt::title_tap(frame).is_some() {
-        s.stale_keys = s.keys.clone();
-        s.stale_pad = s.pad.clone();
+        spend_held(s);
         if any && !s.title_go {
             log_input(|| format!("menu: title, any key, frame {frame}"));
             s.title_go = true;
@@ -2120,8 +2364,10 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     }
     // The take / message windows: E (the gameplay action key) presses the
     // checkmark / arrow, as A and Enter do.
-    let action = down(s, &[K::E], &[]);
-    if pressed(s, "window_action", action) {
+    // (The player's action button, on a controller too, unless it is one the
+    // menus need: B stays No.)
+    let action = bindings::SETS.into_iter().any(|set| s.binds.of(set).takes().any(|b| fresh(s, b, Group::Play)));
+    if pressed(s, "window_action", action) || acted {
         if let Some(b) = btns.iter().find(|b| is_primary(btns, b)) {
             log_input(|| format!("menu: action {} ({}), frame {frame}", b.name, b.root));
             let b = b.clone();
@@ -2164,8 +2410,9 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         }
     }
     // Help: the screen's "?" button.
-    let help = down(s, &[K::F1], &[Button::Back]);
-    if pressed(s, "help", help) {
+    let turned = |s: &State, a: Action| turned.is_some_and(|b| places(s, a).any(|p| p == b));
+    let help = act_down(s, Action::Help);
+    if pressed(s, "help", help) || turned(s, Action::Help) {
         if let Some(b) = btns.iter().find(|b| b.name == "BtnHelp" && b.enabled) {
             log_input(|| format!("menu: help ({}), frame {frame}", b.root));
             let b = b.clone();
@@ -2173,9 +2420,9 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         }
     }
     // The inventory's item menu: its commands' own keys / buttons.
-    for (act, key, pad, name) in ITEM_ACTS {
-        let d = down(s, &[key], &[]) || pad.map_or(s.rt > 0.5, |p| down(s, &[], &[p]));
-        if pressed(s, name, d) {
+    for (act, action, name) in ITEM_ACTS {
+        let d = act_down(s, action);
+        if pressed(s, name, d) || turned(s, action) {
             if let Some(b) = btns.iter().find(|b| b.name == name && b.enabled) {
                 log_input(|| format!("menu: {act:?} ({}), frame {frame}", b.root));
                 let b = b.clone();
@@ -2184,9 +2431,9 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         }
     }
     // Pages (the inventory's categories): a sideways swipe across the list.
-    let prev = down(s, &[K::Q, K::PageUp], &[Button::LeftShoulder]);
-    let next = down(s, &[K::E, K::PageDown], &[Button::RightShoulder]);
-    let (p_prev, p_next) = (pressed(s, "page_prev", prev), pressed(s, "page_next", next));
+    let (prev, next) = (act_down(s, Action::PrevPage), act_down(s, Action::NextPage));
+    let p_prev = pressed(s, "page_prev", prev) || turned(s, Action::PrevPage);
+    let p_next = pressed(s, "page_next", next) || turned(s, Action::NextPage);
     if p_prev || p_next {
         if let Some(b) = btns.iter().find(|b| b.kind == lyt::Kind::Page && b.enabled) {
             log_input(|| format!("menu: {} page ({}), frame {frame}", if p_next { "next" } else { "previous" }, b.root));
@@ -2215,6 +2462,13 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
 /// The entry looks pressed this long when a key or button presses it (s).
 const ENTRY_DOWN: f64 = 0.12;
 
+/// The wheel's notch, taken from the lists if it is a press of one of `acts`.
+fn take_notch(s: &mut State, acts: &[Action]) -> Option<Bind> {
+    let b = notch(s).filter(|&b| acts.iter().any(|&a| places(s, a).any(|p| p == b)))?;
+    s.wheel = Notches::default();
+    Some(b)
+}
+
 /// The Map page comes or goes (its help over it too): what is held then does
 /// nothing until it is let go.
 fn turn_map(h: &mut Host, c: &mut Cpu, s: &mut State, on: bool) {
@@ -2223,8 +2477,7 @@ fn turn_map(h: &mut Host, c: &mut Cpu, s: &mut State, on: bool) {
     }
     s.map = OnMap { on, stick_stale: true, lt_stale: true, rt_stale: true, ..OnMap::default() };
     map::forget();
-    s.stale_keys = s.keys.clone();
-    s.stale_pad = s.pad.clone();
+    spend_held(s);
     (s.press, s.released) = (None, None);
     s.wheel = Notches::default();
     s.focus = None;
@@ -2264,8 +2517,18 @@ fn map_input(s: &mut State, frame: u64, btns: &[lyt::Btn], now: f64) {
     s.map.lt_stale &= s.lt > MAP_TRIGGER;
     s.map.rt_stale &= s.rt > MAP_TRIGGER;
     let trigger = |v: f32, stale: bool| if stale { 0.0 } else { ((v - MAP_TRIGGER) / (1.0 - MAP_TRIGGER)).max(0.0) };
-    let mut zoom = trigger(s.rt, s.map.rt_stale) - trigger(s.lt, s.map.lt_stale) + zoom_keys(s);
-    let mut notches = std::mem::take(&mut s.wheel).n;
+    // (A trigger by how far it is pressed, anything else at full speed.)
+    let speed = |s: &State, a: Action| {
+        let of = places(s, a).map(|b| match b {
+            Bind::LeftTrigger => trigger(s.lt, s.map.lt_stale),
+            Bind::RightTrigger => trigger(s.rt, s.map.rt_stale),
+            b => fresh(s, b, Group::Menus) as i32 as f32,
+        });
+        of.fold(0.0, f32::max)
+    };
+    let mut zoom = speed(s, Action::MapIn) - speed(s, Action::MapOut) + zoom_keys(s);
+    let way = notch(s).map_or(0, |b| wheel_way(s, b, Action::MapIn, Action::MapOut));
+    let mut notches = std::mem::take(&mut s.wheel).n.abs() * way;
     // A clicks where the controller's pointer is, once the right stick has
     // shown it: "?", "+" and "-", or it drags the map or the knob.
     let a = down(s, &[], &[Button::A]);
@@ -2359,7 +2622,7 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     if has("BtnOK") && options::ok(btns).is_none() {
         acts.push(Act::Ok);
     }
-    for (act, _, _, name) in ITEM_ACTS {
+    for (act, _, name) in ITEM_ACTS {
         if has(name) {
             acts.push(act);
         }
@@ -2500,7 +2763,7 @@ pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
             // Scripted: the controller in use (RE4_DEVICE in tests).
             Scripted::Pad(b, down) => Input::Pad(b, down, actions::device()),
             Scripted::Axis(a, v) => Input::Axis(a, v),
-            Scripted::RightMouse(d) => Input::RightMouse(d),
+            Scripted::MouseButton(b, d) => Input::MouseButton(b, d),
             Scripted::MouseMove(x, y) => Input::MouseDelta(x, y),
             // These go through SDL's queue: the window reads them at the
             // next pass, as real ones.
@@ -2656,6 +2919,38 @@ fn let_go_pad(s: &mut State) {
     s.rstick = (0.0, 0.0);
     s.lt = 0.0;
     s.rt = 0.0;
+    toggle_off(s, Set::Controller);
+}
+
+/// A mouse button went down: whether it fires (or slashes): it is one of the
+/// fire buttons and the mouse aims, or its aim button went down just before.
+fn mouse_fires(s: &mut State, b: Mouse, in_game: bool) -> bool {
+    let set = Set::Keyboard;
+    let fires = in_game && s.binds.of(set).has(Action::Fire, Bind::Mouse(b));
+    if fires && (mouse_aiming(s) || !s.aims[set as usize].down && aim_down(s, set)) {
+        s.mouse_fire = Some(b);
+        return true;
+    }
+    false
+}
+
+/// The buttons were changed: the aim is off, and what is held does nothing
+/// until it is let go.
+fn take_bindings(s: &mut State) {
+    let new = bindings::now();
+    if *new == *s.binds {
+        return;
+    }
+    for set in bindings::SETS {
+        let (old, new) = (s.binds.of(set), new.of(set));
+        if old.places(Action::Aim) != new.places(Action::Aim) || old.aim_mode() != new.aim_mode() {
+            toggle_off(s, set);
+            let a = &mut s.aims[set as usize];
+            (a.down, a.spent) = (true, true);
+        }
+    }
+    s.binds = new;
+    spend_held(s);
 }
 
 /// Window events and scripted input: called by the run loop on every pass.
@@ -2664,6 +2959,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     let s = guard.get_or_insert_with(State::default);
     let frame = h.gfx.as_ref().map_or(0, |g| g.frames);
     let now = h.ui.now();
+    bindings::test_change(frame, now);
+    take_bindings(s);
     for e in events {
         match e {
             Input::Key(k, true, _) => {
@@ -2714,10 +3011,19 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 axis(s, a, v);
                 s.any_press |= trigger && before <= 0.5 && s.lt.max(s.rt) > 0.5;
             }
-            Input::RightMouse(d) => {
-                s.right_mouse = d;
-                // A new press in a menu: back (one held from gameplay isn't).
-                s.right_back = d && !player::in_gameplay(frame);
+            Input::MouseButton(b, d) => {
+                let in_game = player::in_gameplay(frame);
+                if d {
+                    s.mouse.insert(b);
+                    mouse_fires(s, b, in_game);
+                } else {
+                    s.mouse.remove(&b);
+                    s.mouse_fire = s.mouse_fire.filter(|&f| f != b);
+                }
+                if b == Mouse::Right {
+                    // A new press in a menu: back (one held from gameplay isn't).
+                    s.right_back = d && !in_game;
+                }
                 notice::used(Scheme::Keyboard, now);
             }
             Input::Hover(x, y) => {
@@ -2750,6 +3056,15 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     log_input(|| format!("click at ({x:.0}, {y:.0}), {}, frame {frame}", if g { "gameplay (not passed on)" } else { "menu" }));
                 }
                 s.any_press |= p == 0;
+                match p {
+                    0 => {
+                        s.mouse.insert(Mouse::Left);
+                    }
+                    3 => {
+                        s.mouse.remove(&Mouse::Left);
+                    }
+                    _ => {}
+                }
                 let at = touch::window_to_landscape(h, x, y);
                 s.hover = at;
                 s.mouse_at = at;
@@ -2757,13 +3072,12 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 if own_press(s, false, p, at) || blocked(s, p, at, frame) {
                     continue;
                 }
-                // Left click while aiming with the right button (or with the
-                // knife out): fire / slash.
-                if p == 0 && mouse_aiming(s) && player::in_gameplay(frame) {
-                    s.mouse_fire = true;
-                } else if s.mouse_fire {
+                // Left click while the mouse aims (or with the knife out):
+                // fire / slash, if it is still a fire button.
+                if p == 0 && mouse_fires(s, Mouse::Left, player::in_gameplay(frame)) {
+                } else if s.mouse_fire == Some(Mouse::Left) {
                     if p == 3 {
-                        s.mouse_fire = false;
+                        s.mouse_fire = None;
                     }
                 } else if p != 3 && player::in_gameplay(frame) {
                     // Captured (no cursor): a click doesn't touch the HUD. (A
@@ -2800,8 +3114,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 if !on {
                     // Nothing stays held while another window has the keys.
                     s.keys.clear();
-                    s.right_mouse = false;
-                    s.mouse_fire = false;
+                    s.mouse.clear();
+                    s.mouse_fire = None;
+                    toggle_off(s, Set::Keyboard);
                     s.mouse_blocked = false;
                     s.right_back = false;
                     s.any_press = false;
@@ -2847,6 +3162,8 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     }
     s.stale_keys.retain(|k| s.keys.contains(k));
     s.stale_pad.retain(|b| s.pad.contains(b));
+    let stale = std::mem::take(&mut s.stale_in);
+    s.stale_in = stale.into_iter().filter(|&b| held(s, b, Group::Play)).collect();
     if !down(s, &[], &[Button::A]) {
         pad_let_go(h, c, s, ClickBy::A, frame);
     }
@@ -2860,8 +3177,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             turn_map(h, c, s, false);
         }
         controls::hide();
-        s.stale_keys = s.keys.clone();
-        s.stale_pad = s.pad.clone();
+        spend_held(s);
         s.signature.clear();
         s.row_before_popup = None;
         // Out of gameplay the captured mouse comes back at the window's
@@ -2891,9 +3207,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         s.any_press = false;
         // The wheel steps a scope's zoom: away from the user in, towards
         // the user out (player.rs `zoom`).
-        if s.wheel.n != 0 && player::scoped() {
-            player::zoom(s.wheel.n);
-            log_input(|| format!("gameplay: wheel zoom {}, frame {frame}", if s.wheel.n > 0 { "in" } else { "out" }));
+        let way = notch(s).map_or(0, |b| wheel_way(s, b, Action::ZoomIn, Action::ZoomOut));
+        if way != 0 && player::scoped() {
+            player::zoom(way);
+            log_input(|| format!("gameplay: wheel zoom {}, frame {frame}", if way > 0 { "in" } else { "out" }));
         }
         s.wheel = Notches::default();
         if !s.taps.is_empty() {
@@ -2903,6 +3220,10 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     }
     if c.halt == 0 {
         achievement_notice(h, s, frame);
+        // The mission is over, or a cutscene is on: a toggled aim ends.
+        if !in_game && (!s.in_mission || lyt::cutscene_up()) {
+            bindings::SETS.into_iter().for_each(|set| toggle_off(s, set));
+        }
         play_sounds(h, c, s, frame);
     }
 }

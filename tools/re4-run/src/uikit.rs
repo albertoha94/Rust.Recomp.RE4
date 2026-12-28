@@ -337,7 +337,8 @@ fn pass(h: &mut Host, c: &mut Cpu, poll: bool) -> Option<(f64, f64, bool)> {
             // Presses go to the movie; releases still reach the game (a key
             // held from before the movie mustn't stay down).
             use crate::window::Input as I;
-            events.retain(|e| !matches!(e, I::Key(_, true, _) | I::Pad(_, true, _) | I::Mouse(0 | 1, ..) | I::Tap(0 | 1, ..)));
+            use crate::bindings::Mouse as M;
+            events.retain(|e| !matches!(e, I::Key(_, true, _) | I::Pad(_, true, _) | I::Mouse(0 | 1, ..) | I::Tap(0 | 1, ..) | I::MouseButton(M::Middle | M::Side1 | M::Side2, true)));
         }
         crate::input::pump(h, c, events);
         movie_frame(h);
@@ -602,14 +603,17 @@ fn end_movie(h: &mut Host) {
 }
 
 /// A key, button or click that skips a movie (not a key going up, so the
-/// press that started it isn't taken twice).
+/// press that started it isn't taken twice). The keys: the menus' own, E, and
+/// the player's action key.
 fn skips_movie(e: &crate::window::Input) -> bool {
     use crate::window::Input;
+    let acts = |b| crate::bindings::now().keyboard.takes().any(|t| t == b);
     match e {
         Input::Key(k, true, _) => {
             use crate::window::Scancode as S;
-            matches!(k, S::Return | S::KpEnter | S::Space | S::Escape | S::E | S::Backspace)
+            matches!(k, S::Return | S::KpEnter | S::Space | S::Escape | S::E | S::Backspace) || acts(crate::bindings::Bind::Key(*k))
         }
+        Input::MouseButton(b, true) => acts(crate::bindings::Bind::Mouse(*b)),
         Input::Pad(_, true, _) | Input::PadClick(true) => true,
         Input::Mouse(0, ..) | Input::Tap(0, ..) => true,
         _ => false,

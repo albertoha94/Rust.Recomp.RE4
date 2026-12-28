@@ -2054,8 +2054,39 @@ E and A still work the door, E still breaks free.
 
 **Not checked:** a finger's tap on the icon, macOS and the Deck (same code).
 
+## 2026-12-27: Customize controls, first part: the buttons' module, Aim mode, saving
+
+The spec: [DESIGN-REMAPPING.md](DESIGN-REMAPPING.md), steps 1, 2, 2b and 3. No page yet: the buttons can only be changed in `settings.json` or with `RE4_BIND`. Prompts and controls pictures
+still show the default buttons (steps 4 to 7).
+
+- **`bindings.rs`** (new): the 26 actions, their two places on the controller and on the keyboard and mouse, the defaults, what a button may be given to, and swaps. `now()` is the set in use,
+  `change()` changes and saves it. `Table::put`, `clear`, `reset_row`, `reset`, `check`, `shown` and `rows()` are for the page and the prompts.
+- **`input.rs`** reads every action from it: play, menus, the item menu, the map, the achievements list, the message windows. `uikit.rs`: the action key also skips a movie. `window.rs`: the
+  mouse's middle and side buttons arrive (`Input::MouseButton`).
+- **Aim mode** (`AimButton`, `aim_buttons`, `toggle_check`): Hold or Toggle, for each of the two sets. The gun put away by the game ends a toggled aim: the player is idle after the gun was up.
+  Pressing Aim on the other device takes the aim over.
+- **Saving:** `"controls"` in `settings.json`, only what isn't the default.
+- **Tests:** `RE4_BIND="controller.reload=b;keyboard.reload=G,MouseMiddle;controller.aim_mode=toggle;controller.move=right_stick"`, `RE4_BIND_AT=F:...` the same at frame F (saved, as the
+  page will do), scripted `MouseMiddle`, `MouseSide1`, `MouseSide2`. `RE4_SETTINGS=1` to read and write the file in a test run.
+
+**Found on the way (v1.4.3 has it too):**
+- The game puts the gun away when the inventory opens, even with the aim held through it. So a toggled aim is off after a pause, and the fault the spec suspected (aim let go in the menu, gun stays
+  up) doesn't happen.
+- Aim pressed with the knife out does nothing until the first shot: that one switches to the gun, the next one fires.
+
+**Checked** (hidden, muted, copied saves, Beginner), v1.4.3 and this build with the same scripts, 165 unit tests:
+- **Nothing changed:** play (moving, aim by mouse and stick, shots, automatic fire, knife, reload, dodges, turn, Ashley, scope and zoom, inventory, map, controls picture) on the keyboard and as an
+  Xbox, PS5, Switch and Deck controller; the Deck's trackpads (`RE4_PLUG_DECK`, `RE4_PLUG_STEAM`); a locked door and its message; the item menu; the achievements list. The same presses, states and
+  aim angles in every step (1617 in the long script). The camera's place, the laser and a far enemy's place vary, in v1.4.3 against itself too.
+- **Toggle** on LT, right mouse, a key and L3: up and down, second press in mid-shot and mid-reload, pause, knife, focus loss, held through a menu, a trigger resting at half; both devices in all
+  four mixes; automatic weapon; scope; unplugging; hit by El Gigante (one press raises the gun again); death and Retry; the mode changed while the aim is on.
+- **Changed buttons:** all actions in play on a controller and on the keyboard (side and middle mouse button, wheel), sticks swapped, page, help and map zoom; saved, read again, read by v1.4.3.
+
+**Not checked:** a real controller or mouse, macOS, a real Deck, the item menu's Use, a grab, the last grenade, a cutscene that starts while a toggled aim is on, a movie skipped by a changed key.
+
 ### Next
 
+- Customize controls: the prompts, the page, the controls pictures, then the Deck and the Mac (DESIGN-REMAPPING.md, steps 4 to 9).
 - The "?" and the other round icons have the same soft edges the wrench had.
 - The selection box and the button hints stay about 2 steps over the next screen when a menu is left.
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).

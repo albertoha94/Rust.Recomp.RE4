@@ -11,7 +11,8 @@
 //! value is the default for that setting, and what another version wrote in it
 //! stays. It is written to a second file and renamed over the old one.
 //!
-//! Every value is a number: see `Key`. settings_ui.rs is the page, input.rs
+//! Every value of the page is a number: see `Key`. The buttons ("controls") are
+//! bindings.rs's (`other`). settings_ui.rs is the page, input.rs
 //! puts a change to use.
 
 use serde_json::{Map, Value};
@@ -234,6 +235,20 @@ impl Settings {
         true
     }
 
+    /// Something in the file that isn't one of the page's values (the buttons,
+    /// bindings.rs).
+    pub fn other(&self, name: &str) -> Option<Value> {
+        self.saved.get(name).cloned()
+    }
+
+    pub fn set_other(&mut self, name: &str, value: Option<Value>, now: f64) {
+        match value {
+            Some(v) => self.saved.insert(name.into(), v),
+            None => self.saved.remove(name),
+        };
+        self.unsaved = Some(now);
+    }
+
     /// Writes a change that has waited long enough (`now`), or any (None).
     pub fn write(&mut self, now: Option<f64>) {
         if !self.unsaved.is_some_and(|t| now.is_none_or(|now| now - t >= WRITE_AFTER)) {
@@ -315,6 +330,14 @@ pub fn waits(key: Key) -> bool {
 
 pub fn set(key: Key, value: i32, now: f64) -> bool {
     with(|s| s.set(key, value, now))
+}
+
+pub fn other(name: &str) -> Option<Value> {
+    with(|s| s.other(name))
+}
+
+pub fn set_other(name: &str, value: Option<Value>, now: f64) {
+    with(|s| s.set_other(name, value, now));
 }
 
 /// The last change couldn't be written.
@@ -411,6 +434,23 @@ mod tests {
         s.write(None);
         let v: Value = serde_json::from_str(&std::fs::read_to_string(&f).unwrap()).unwrap();
         assert_eq!(v, serde_json::json!({ "frame_rate": 120, "hud": { "size": 2 }, "volume": 40, "laser_color": "blue" }));
+    }
+
+    /// The buttons (bindings.rs) are in the same file, and Reset leaves them.
+    #[test]
+    fn buttons_in_the_file() {
+        let f = folder("buttons").join(FILE);
+        std::fs::write(&f, r#"{"volume": 40, "controls": {"keyboard": {"reload": ["G", null]}}}"#).unwrap();
+        let mut s = Settings::new(Some(f.clone()), Given::default());
+        assert_eq!(s.other("controls"), Some(serde_json::json!({ "keyboard": { "reload": ["G", null] } })));
+        assert!(s.set(Volume, 100, 0.0));
+        s.write(None);
+        s.set_other("controls", s.other("controls"), 5.0);
+        s.write(Some(5.5));
+        assert_eq!(Settings::new(Some(f.clone()), Given::default()).saved.len(), 1);
+        s.set_other("controls", None, 5.0);
+        s.write(Some(6.0));
+        assert_eq!(std::fs::read_to_string(&f).unwrap().trim(), "{}");
     }
 
     #[test]

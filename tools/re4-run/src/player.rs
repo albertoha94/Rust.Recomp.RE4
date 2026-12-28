@@ -310,6 +310,11 @@ pub fn idle() -> bool {
     STATE.load(Ordering::Relaxed) == 0
 }
 
+/// The gun or knife is on its way down.
+pub fn lowering() -> bool {
+    STATE.load(Ordering::Relaxed) == AIM_END
+}
+
 /// The gun is up and steady (aiming, not mid-shot): "Post" lowers it now.
 pub fn ready_to_lower() -> bool {
     matches!(STATE.load(Ordering::Relaxed), AIM | SCOPE)

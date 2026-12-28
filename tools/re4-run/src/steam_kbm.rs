@@ -204,7 +204,8 @@ impl SteamKbm {
         self.matched(Sent::Key(k.to_i32()), down, || format!("key {}", k.name()))
     }
 
-    /// Drop the window's mouse button event? (0 left, 1 right, 2 middle.)
+    /// Drop the window's mouse button event? (0 left, 1 right, 2 middle, 3 and 4
+    /// the side ones.)
     pub fn button(&mut self, b: u8, down: bool) -> bool {
         self.matched(Sent::Button(b), down, || format!("mouse button {b}"))
     }
