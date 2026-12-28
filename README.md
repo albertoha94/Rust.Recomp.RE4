@@ -24,14 +24,11 @@ With the AI-upscaled graphics (the default), chapter 1.
 
 | | |
 |---|---|
-| ![Chapter list](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-2-chapters.png) | ![Gameplay](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-3-gameplay.png) |
-| Chapter list: selection box and actions bar | The village |
-| ![Aiming](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-4-aiming.png) | ![Item taken](https://github.com/user-attachments/assets/99fc0244-f37a-42d0-b8b7-b28e210f2918) |
-| Aiming with the mouse | An item taken: E goes on |
-| ![Inventory](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-6-inventory.png) | ![Recomp settings](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-7-recomp-settings.png) |
-| The inventory: Q / E pages, actions bar | Recomp settings, in the game's Options |
-| ![Achievements](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-8-achievements.png) | ![Controls picture](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.4.0/readme-9-controls-picture.png) |
-| Achievements: the list with your progress | The controls picture: F1 |
+| ![Chapter list with the selection box, and the bar with the keys at the bottom](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-1-chapters.png) | ![Leon in the village of chapter 1](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-2-gameplay.png) |
+| ![Aiming the handgun at a villager with the mouse, the laser dot on his chest](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-3-aiming.png) | ![Window of an item taken, with E under its button](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-4-item-taken.png) |
+| ![Inventory, Weapons page, with the shotgun selected](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-5-inventory.png) | ![Achievements list with the progress of each one](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-6-achievements.png) |
+| ![Recomp settings page: full screen, graphics, sharpness, frame rate, laser color, volume, Customize controls and Reset to defaults](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-7-recomp-settings.png) | ![Controls picture for keyboard and mouse](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-8-controls-picture.png) |
+| ![Customize controls page, Controller tab, after Reload and Knife swapped buttons](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/01_customize-controller.png) | ![Customize controls page, Keyboard and mouse tab, with mouse side buttons for the dodges](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/02_customize-keyboard.png) |
 
 ## Features
 
