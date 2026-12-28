@@ -8,6 +8,9 @@ full screen; Graphics and Sharpness after a restart; the case, count and money a
 **Status: built 2026-12-20** (`DEVELOPMENT.md`, "Recomp settings"), tried by the user on Windows 2026-12-20. The "To check" points below are
 answered there.
 
+**Added 2026-12-27:** "Customize controls" beside "Reset to defaults" opens a second page on the same panel (`DESIGN-REMAPPING.md`). Reset puts back the settings of this page only, never the buttons.
+Left and right go between the two buttons; down from the volume goes to the left one.
+
 One page inside the game for the port's own settings, on every system. No text file or launcher needed.
 Read from the source at 2bce017; the game was not run. "To check" marks what the source doesn't prove.
 Sizes are landscape points (480 x 320).

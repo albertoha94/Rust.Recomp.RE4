@@ -1353,7 +1353,7 @@ right stick and the mouse wheel as symbols.
 
 **New test switches:** `RE4_ACH_TEST=F:id,id` (notices as if unlocked at frame F; nothing is written) and
 `RE4_ACH_TEST=start:id,id` (as if found at start); `RE4_TEST_CLEAR=F` clears the running mission from frame F on (results
-pages without playing it); `RE4_LYT_EVERY=N` prints `RE4_LYT` every N frames.
+pages without playing it); `RE4_TEST_ITEM=F[,F...]` lays an item at Leon's feet at frame F (2026-12-28: "Take ...?"); `RE4_LYT_EVERY=N` prints `RE4_LYT` every N frames.
 
 **Checked on Windows** (hidden, muted, copied or made-up saves):
 
@@ -2056,8 +2056,7 @@ E and A still work the door, E still breaks free.
 
 ## 2026-12-27: Customize controls, first part: the buttons' module, Aim mode, saving
 
-The spec: [DESIGN-REMAPPING.md](DESIGN-REMAPPING.md), steps 1, 2, 2b and 3. No page yet: the buttons can only be changed in `settings.json` or with `RE4_BIND`. Prompts and controls pictures
-still show the default buttons (steps 4 to 7).
+The spec: [DESIGN-REMAPPING.md](DESIGN-REMAPPING.md), steps 1, 2, 2b and 3. The page, the prompts and the pictures are the next section.
 
 - **`bindings.rs`** (new): the 26 actions, their two places on the controller and on the keyboard and mouse, the defaults, what a button may be given to, and swaps. `now()` is the set in use,
   `change()` changes and saves it. `Table::put`, `clear`, `reset_row`, `reset`, `check`, `shown` and `rows()` are for the page and the prompts.
@@ -2084,12 +2083,79 @@ still show the default buttons (steps 4 to 7).
 
 **Not checked:** a real controller or mouse, macOS, a real Deck, the item menu's Use, a grab, the last grenade, a cutscene that starts while a toggled aim is on, a movie skipped by a changed key.
 
+## 2026-12-27: Customize controls, second part: prompts, the page, the controls pictures
+
+Steps 4 to 7 and 9 of [DESIGN-REMAPPING.md](DESIGN-REMAPPING.md); what differs from the spec is in its section 14.
+
+- **`glyphs.rs`** (new): the picture of any button, key or part of the mouse (`of`), of a pair (`pair`), of an action (`action`). A key's name is the one of the player's keyboard layout
+  (`key_name`; `window::printed_on`), the US one if the game's font lacks the letter.
+- **`actions.rs`**: a bar's entry asks `Act::mark` for its picture. An action without a button is left off. The interact prompt, "?" and the message windows use the same.
+- **`customize.rs`** (new): the page. `Page::input` gets everything pressed in a pass (`Asks`) and says what came of it (`Did`), so the logic has unit tests. `input.rs` has only the glue: `custom_input`,
+  and `custom_event`, which takes every event while "Press a button" is on.
+- **`settings_ui.rs`**: two buttons side by side, `plate()` for the panel both pages share; they fade over it from one to the other. `quit.rs` asks the reset question.
+- **`controls_rows.rs`** (new): the rows and lines of the four controllers' pictures, from the bindings. The generator now writes the drawing, the places of the lines' ends and the rows' glyphs
+  apart (`tools/controls-art/README.md`). Unit tests: the default pictures have the fingerprint of v1.4.3's shapes; 20,000 random sets on the four pictures, no words over each other or outside, no
+  crossing lines.
+- **`controls.rs`**: the actions' words, and the keyboard's list once a key used in play was changed.
+- **Test switches:** `RE4_KEYS="W=Z,A=Q"` stands for another keyboard layout. With `RE4_DEVICE` a controller counts as connected on the page.
+
+- **Checked** (hidden, muted, copies of a save; 176 unit tests):
+  - **Nothing changed:** 75 screens on keyboard, Xbox, PS5, Switch and Deck (title, menus, options, play, the controls picture, inventory, map, item menu) against v1.4.3: 74 equal in every pixel, one differs
+    only in the pulsing "Press any key". Play, door, items and achievements again as in the first part: same inputs, same steps.
+  - **Everything empty and the sticks swapped, then reset with one device only:** controller, keyboard, mouse with Esc, touch; each from a mission, the first two from the main menu too.
+    This found that nothing led to the page any more when Previous and Next page had no key (see `Table::working`).
+  - v1.4.3 saving over the new settings file keeps the player's buttons.
+  - Setting a button: held buttons, half pulled triggers, refused ones, cancel by Start / Esc / focus / 5 s, a resting stick; clear, default, swap; reset with No and Yes; no controller; a file that can't be written.
+  - Prompts with changed, only-second and no buttons; zoom on the D-pad; the item menu's Use; a movie skipped with a changed key; Toggle with a Deck's and a Steam Controller's trackpads; French letters; the
+    longest key names.
+- **After a review by reading** (180 unit tests, 184 on Linux in WSL; hidden runs of each point but the side buttons in Steam's copies; play on keyboard and Xbox controller again as in v1.4.3):
+  - A key named "Front" in the settings file stopped every start: SDL has a scancode the `sdl3` crate's `Scancode::from_name` doesn't know, and it unwraps. `bindings::key_named` asks SDL and gives none.
+  - "Press a button": a thumb on a Deck's stick kept it from getting ready; a stick still tilted afterwards moved the box and the pointer (`stick_spent`).
+  - What the controller in use can press is `actions::reaches` (paddles and touchpad from `SDL_GamepadHasButton`, R3 in menus behind Steam's pad). `Table::working` and `Table::prompt` use it.
+  - The wheel as Use / Combine took the map's zoom; as Action it did nothing in a window when Help had it too.
+  - `toggle_check` tells the game's lowering from the port's own (`lowering`). In every logged run state 3 came from the port's Post; by itself the game goes there only after a reload started standing (state 8).
+  - Fire on two mouse buttons: both are kept (`mouse_fire` is a set). Side buttons in Steam's copies (`steam_kbm.rs`, Linux).
+  - **Different from v1.4.3 on purpose:** after one of the port's windows was opened with a key, the first left click in play did nothing. A new press now always counts (`blocked`).
+- **Pages of the pause menu by mouse or finger** turn with a swipe on the title, as in v1.4.3; a click on its arrows does nothing.
+- **Not tested:** real controllers and back buttons pressed by a person. The Mac and the Deck: see the 2026-12-28 section.
+
 ### Next
 
-- Customize controls: the prompts, the page, the controls pictures, then the Deck and the Mac (DESIGN-REMAPPING.md, steps 4 to 9).
+- Customize controls: the last three fixes passed their recheck on the Mac and the Deck (2026-12-28). Left, by hand: real controllers with back buttons, the Deck in both modes, a MacBook's keyboard.
 - The "?" and the other round icons have the same soft edges the wrench had.
 - The selection box and the button hints stay about 2 steps over the next screen when a menu is left.
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
 - RecompLauncher: the list on its site (the user), then one real unlock there, with one notice only. Its guide recommends building on Ubuntu 22.04 (glibc 2.35) and a `.tar.gz` besides the
   AppImage.
 - Movies on Linux: other systems than the Steam Deck and other FFmpeg versions: not tried. Gaming Mode: OK (the user, 2026-12-19).
+
+## 2026-12-28: Customize controls: the Mac's delete key, names of keys
+
+- **Backspace on a Mac** (the key that says "delete") clears a place on the Customize page instead of going back: `customize::backspace_clears`, used by `input.rs` `custom_input`. `glyphs::mac_keys()` is macOS, or
+  `RE4_MAC_KEYS=1` to see it on another system.
+- **"?" on keycaps:** the menu font lacks `[ ] \ ^ _ { | } ~ < >`, the backtick and the accents, and the US name taken instead of a missing letter was one of these too. `marks.rs` (new) draws them as strokes.
+  `glyphs::key_name` now names the 51 keys that write something together (`writing_names`), so that no two are the same; the others have fixed short names (`named`, `long`).
+- **What SDL says for a dead key:** Windows and macOS the accent itself, Linux the US keyboard's sign in that place.
+- `RE4_KEYS` takes signs too: `RE4_KEYS="[=´,\=},'={"`; the "=" key is `==+`.
+- Test `every_key_can_be_read`: every key that can be chosen, on 21 layouts, with the font's own list of characters: a name, readable, at most 40 points wide, no two the same.
+- **X or Y pressed with the new button also ran Clear or Default** (Windows tester): `spend_page` marked only what was down when the press was taken, so one that came later in the same pass, or a pass later, was new
+  to the page. `input.rs` `quiet_page` now drops everything until all is let go (`QUIET`, 0.5 s at most); `customize.rs` `Asks::one_press` lets one press a pass through, and `Wait::deaf` keeps Start / Esc / a tap that came
+  with another press from cancelling. `custom_step` is a pass of the page without the game, so the tests play real presses.
+- **The line says it when an action loses one of two buttons** (Windows tester: Aim back to default took Fire's main button, and nothing said so): "Fire is now only on [Space]". `Moved::left` is what it has
+  left; `reset_row` names each action once, as it is at the end. Unit tests: 120,000 random changes, every action that changed is named.
+- **"Take ...?" by script:** `RE4_TEST_ITEM=1230` calls the game's `GM_CtrlMain_Field::Set_DropItemEntry` (0x83798) with set 3 (a hand grenade) at the player's body. Enemies and broken things leave their items with
+  the same function. It does nothing without the switch.
+- **Tests on three machines** (scripted input, hidden; `out/customize-controls/<machine>/RESULTS.md`), build abeaed13 / archive 106e1e4c:
+  - **Mac** (M1, macOS 15.4.1): setup, page, Aim modes, saving, damaged files, nothing changed as v1.4.3. Two faults: the "delete" key, key names.
+  - **Windows:** all the page, play with every action moved, Toggle, damaged files. One fault: two buttons at once.
+  - **Steam Deck** (Desktop Mode, Gaming Mode simulated): page, trackpads, back buttons, nothing changed as v1.4.3. The ISO key's and "²" key's names.
+- **Seen in the game after the fixes** (Windows, hidden, 189 unit tests, 193 on Linux in WSL; pictures in `out/customize-controls/final/`):
+  - Key signs with a Latin American, a US and a Czech layout: the page, the F1 picture; the first two on the door prompt and its message window too.
+  - `RE4_MAC_KEYS=1`: "delete" clears a place, does nothing on an empty one, can be chosen as a key; the bar and the picture say "delete" and "fwd delete".
+  - Two buttons at once, on a controller and on the keyboard, and in the reset question: only the first counts.
+  - "Take ...?" with Action moved: G and a click on Back; X on a controller (A takes too); R3 in Gaming Mode picks up but doesn't take, the window shows A.
+  - Nothing changed, against v1.4.3: play on keyboard and Xbox controller (`play-*-new4F`): the same 1617 steps, inputs and player states; the camera's place and the laser vary as between two runs of v1.4.3.
+    75 pictures of the five devices (`px-*-new4`, `pm-*-new4`): 57 equal in every pixel, 18 differ only in the pulsing "Press any key" or the inventory's pulsing arrow, which differs in v1.4.3 against itself too.
+- **Aim let go in the same instant as Knife or Reload** (runs `low-*`, 2026-12-28): Hold and Toggle do the same, the gun goes down and there is no knife and no reload, so it stays. Reload one step
+  earlier reloads in both. Knife one step earlier comes out in both; with Toggle the aim press after it then raises the gun, since the knife had ended the aim.
+- **Not tested:** a person's hands on a real controller, the Deck's back buttons through Steam, a MacBook's keyboard; a cutscene or a grab that starts during a toggled aim; "Take ...?" with an item from the level itself.

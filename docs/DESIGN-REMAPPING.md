@@ -1,6 +1,7 @@
 # Customize controls
 
-**Status: approved for building, 2026-12-27.** The user saw the mocks and said "Build it all". Built so far: steps 1, 2, 2b and 3 (section 9).
+**Status: approved for building, 2026-12-27.** The user saw the mocks and said "Build it all". Built in the source on branch `customize-controls`, not released: steps 1 to 7
+and 9. Left: step 8, real devices. What differs from the text below is in section 14.
 
 The request (the user, 2026-12-27): "Design me a screen in the recomp settings where we the user can fully customize the
 controllers of the game. It should reflect in the help screen and in all the toggles." Added the same day: "Add Aim: Hold or Toggle option pls."
@@ -133,11 +134,11 @@ or W A S D turn the aim, fire, automatic weapons, reload, dodge and step, scope 
 | Scope | the same: it stays until the second press; zoom works in it. The rifle leaves the scope to reload or between shots as with a held aim. |
 | Moving | Leon doesn't walk with the gun up, as today: the move controls turn the aim. To walk, press Aim again. The port has no run key. |
 | Knife pressed | Toggle goes off without lowering, and the knife comes out as today. Otherwise fire would shoot instead of slash (`knife_out = knife_up && !aim`, `:946`). |
-| Aim pressed with the knife out | what a held aim does today, and the second press puts it away. **To check:** the source sends no gun press then (`:921-924`). |
+| Aim pressed with the knife out | what a held aim does today: nothing until the first shot, which changes to the gun; the next one fires. |
 | Action or Ashley pressed | the aim stays on, unless the game itself puts the gun away |
 | Hit, grabbed, knocked down, an event, death: the game puts the gun away | Toggle goes off. The gun never comes back up by itself, and the next press raises it. |
 | Cutscene, results, mission end, checkpoint, quitting | off |
-| Pause, inventory, map | stays on, as the game keeps the gun up under a pause. If the gun is down when play resumes (another weapon chosen, for example), it is off. |
+| Pause, inventory, map | goes off. The game itself puts the gun away when the menu opens, also with the aim held. After it, one press raises the gun. (Corrected 2026-12-27 after running it; the user was told and it was accepted.) |
 | Focus loss | off, and the gun goes down: today it lets go of everything too (`:2800-2809`) |
 | The controller unplugged | off if the controller turned it on. The mouse's stays on. |
 | Aim mode or the Aim button changed on the page | off; the gun goes down when play resumes. A button still held does nothing until let go. |
@@ -159,7 +160,7 @@ Not "any state that isn't aiming": the lock-on (5), reload (7), dodges and steps
 - Any other input of the other device changes the prompts, not the aim.
 - The pointer is captured all through play as today, aiming or not.
 
-**A fault to look at first (read in the source, not tried):** `gameplay()` also runs in menus, and there a wish to lower is dropped (`if !active`, `:938`). Holding aim, pausing and letting go in the
+**Tried 2026-12-27, there is no such fault:** the game puts the gun away when a menu opens, so nothing is left up. What was suspected from the source: `gameplay()` also runs in menus, and there a wish to lower is dropped (`if !active`, `:938`). Holding aim, pausing and letting go in the
 menu may leave the gun up after the pause with nothing held. The wish should wait for play to resume and be dropped only at `idle()`. Toggle needs the same.
 
 **Words**
@@ -236,7 +237,7 @@ A refused press changes nothing. The bottom line says why, and the 5 seconds sta
 | The stick that moves Leon | in play |
 | Windows / Cmd, Alt, Caps Lock, Print Screen, volume, media and power keys | everywhere. Alt would fire on Alt+Tab and Alt+Enter. |
 | Wheel | for Move, Aim, Dodge / step (hold) and Fire: a notch can't be held |
-| The fixed menu controls: A, B, D-pad and sticks; arrows, W A S D, Enter, Space, Backspace, left and right click | in menus |
+| The fixed menu controls: A, B, D-pad and sticks; arrows, W A S D, Enter, Space, Backspace (on a Mac it clears a place on this page), left and right click | in menus |
 | Steam Deck: the left trackpad's press; R3 for the "In menus" rows | In Gaming Mode Steam sends the right trackpad's click as R3 (`input.rs:2686-2690`). |
 
 **Clear** empties a place. The other place of the same action stays.
@@ -280,7 +281,7 @@ One set, not one per type (approved, 2026-12-27).
 - **Pairs** (Page, Zoom): if both halves have a button, both are shown; if one, that one. The combined symbols (LB and RB, right stick with two arrows, wheel
   with two arrows) stay for the default pairs.
 - **Key names** come from the player's keyboard layout: the key where a US keyboard has W says Z on a French one. Today's labels are fixed US letters, so this also fixes them. A letter the
-  game's font lacks falls back to the US name. **To check:** the font's letters.
+  game's font lacks is drawn, or the key gets a short name (section 14).
 - **Long names are short on a keycap:** L Shift, R Ctrl, PgUp, PgDn, Bksp, Del, Ins, Home, End, Num 5, Num Enter; arrows are drawn. If both Shift keys do the same thing the cap says "Shift". Caps grow
   with the name already (`actions.rs:330-335`); none may be wider than 40 points.
 - **New glyphs:** L3 / R3, one lit D-pad arm, a stick with one arrow, paddles (Xbox P1 to P4, Deck L4 / L5 / R4 / R5, others by number), PS5 touchpad, mouse left / right /
@@ -416,11 +417,11 @@ In `settings.json`, beside the page's other values, under one name:
 | Move | W / S, up / down | hover | D-pad, left stick | - |
 | Main or second place | A / D, left / right | hover | D-pad, left stick | - |
 | Set a button | Enter, Space | click the place | A | tap the place |
-| Clear | Delete | the small "x" in the place with the box | X (printed) | tap the "x" |
+| Clear | Delete; on a Mac also Backspace (its "delete" key) | the small "x" in the place with the box | X (printed) | tap the "x" |
 | Back to default | R | the row's arrow | Y (printed) | tap the arrow |
 | Other tab | Q / E | click the tab | LB / RB | tap the tab |
 | Scroll | past the edge | wheel, scroll bar | past the edge | drag |
-| Back | Esc, Backspace | right click, click outside | B | tap outside |
+| Back | Esc, Backspace (on a Mac Esc only) | right click, click outside | B | tap outside |
 
 - **These are fixed on this page,** Q / E and LB / RB too, whatever "In menus" says: the page must always work.
 - Held up / down repeats after 0.22 s, then every 0.055 s. Left / right moves once a press and stops at the ends.
@@ -602,3 +603,39 @@ Answers of 2026-12-27, after seeing the first mocks:
 - **Changed by the user's request:** `DESIGN-CONTROLS.md` rules 1 and 2 say that mouse aiming needs the right button held. With Toggle it needs the aim switched on. Hold stays the default. That file describes what is in the game,
   so it gets this in step 9, not before.
 - **Changed for everybody:** key names follow the keyboard's layout, and the Action button also takes / goes on in message windows on controllers (with the defaults it is A, so nothing is different).
+
+## 14. As built: where it differs
+
+- **Clashes in the file** (and in `RE4_BIND`): the place that loses is empty. Only a change on the page swaps.
+- **R3 for the "In menus" rows, and the left trackpad's press, on a Deck** are refused by the page (`refused_on_deck`), not by the file: a set made elsewhere (a PS5 controller's touchpad) keeps them.
+- **Action on R3 on a Deck:** with Steam's pad R3 is the trackpad's click in the "Take ...?" and message windows too, so there only A takes, and A is shown.
+- **The larger stick direction wins** in play only if the other one has an action too; otherwise the one with an action works.
+- **A trigger held when a menu opens** must be let go before it does anything there (Use, map zoom).
+- **Clicking the middle or a side mouse button** changes the prompts to the keyboard's.
+- **The controllers' rows** are placed by `controls_rows.rs`; `controls.rs` has the names and the keyboard's list. The generator writes the drawing, the places its lines go to, and the rows' glyphs.
+- **View with long words** (more than fit between the shoulder rows) stands 16 points higher; on a Deck its row goes to the middle at the bottom, without a line. So do two or more directions of a stick
+  that has no room for them.
+- **"More: Recomp settings"** comes after 6 rows on a Deck and a PS5 controller, 8 on the others.
+- **Right trackpad on a Deck:** "Aim" alone when Aim is on a D-pad or stick direction and the middle rows reach up to it.
+- **Paddles** are on the picture if a controller that has them was connected, and always on a Deck.
+- **Four long key names in a row** ("Num Enter" and the like, for Move or Dodge) are drawn smaller in the keyboard's list. The name stays.
+- **"Press a button":** the page is dimmed by a dark veil, its own row less. A stick counts as let go under 40 %, so one that rests off its middle can still be used. A stick still tilted
+  when it ends moves neither the box nor the pointer until it is let go (in the middle, or under 40 % for 0.3 s). A thumb resting on a Deck's stick (Misc1) doesn't count as a held button.
+- **An action that loses one of its two buttons,** to a press or to Default, is named in the line too: "Fire is now only on [Space]".
+- **When nothing else moved,** the bottom line says where the action is now: "Aim is now on [LB]".
+- **Previous and Next page on back buttons or the touchpad only:** on a controller without them the same stand-in works too, and the prompts show it. The row's line: "Not on this controller: [LB] does it too."
+  Any other action's prompt shows the first of its two buttons that the controller in use has.
+- **The wheel:** on the Map page it zooms, also when Use or Combine has it. In the message windows a wheel direction that is Action goes on.
+- **Toggle:** a gun the game itself lowers stays down. A tap on the Deck's left trackpad switches a toggled aim that is on the D-pad (with Hold it does nothing: a tap can't be held).
+- **Previous and Next page never stop working.** This page is behind a page of the pause menu, and with only a keyboard there was no way to it once both had nothing (found by the stuck test). Without a
+  button of their own they keep LB / RB or Q / E, or the next free one if that has another job in menus. The prompts show it, and the row's line says so: "While it has none, [LB] does it: the way here must stay."
+- **Reset starts with the page at the end of the list,** where the button is reached; after Yes the box is on the first row.
+- **A Mac's "delete" key** is Backspace, and a MacBook has no other (Delete is fn+delete). On a Mac, on this page, it clears the place with the box and never goes back; where there is nothing to clear it does
+  nothing. In the reset question it is still No, and during "Press a button" it can still be chosen. The bar says "delete". On caps Backspace is "delete" and Delete "fwd delete" there, instead of Bksp and Del.
+- **Signs on keys:** the game's font has no `[ ] \ ^ _ { | } ~ < >`, no backtick and no accents alone, so these are drawn (`marks.rs`), and so are ² and letters with other accents (Č, Ş, Ł). A sign nobody can
+  show, or one that another key already has, becomes the US keyboard's sign if no key has that, or else a word: "Quote", "L Bracket". The key beside the left Shift is "ISO key" then.
+- **Buttons pressed together are one press.** When "Press a button" begins, takes one, refuses one or is cancelled, and when the reset question comes or is answered, whatever else is pressed in that pass, or in the next
+  0.5 s while something is still held, does nothing until it is let go. (After 0.5 s a new press counts again: a stuck button must not lock the page.) After a refused press everything must be let go before the
+  next one is taken, and Start, Esc or a tap that came with a press doesn't cancel. Several of the page's own buttons in one pass: only one counts, in the order Set, Back, Clear, Default.
+- **No two keys have the same name.** On Linux a key that waits for a letter (an accent) shows the US keyboard's sign in that place, because SDL doesn't tell which accent it is.
+- **The drawn keyboard's letters** in the controls picture are text: a sign the font lacks stays the US letter there.

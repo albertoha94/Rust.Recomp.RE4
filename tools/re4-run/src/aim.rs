@@ -161,6 +161,11 @@ fn parts(h: &Host, p: u32, main: u32) -> Option<Parts> {
     })
 }
 
+/// The player's body: a `GM_ObjBase`.
+pub fn body(h: &Host, p: u32, main: u32) -> Option<u32> {
+    parts(h, p, main).map(|t| t.obj)
+}
+
 /// The mouse moved by these counts while it aims.
 pub fn add(dx: f32, dy: f32) {
     let mut c = COUNTS.lock().unwrap();

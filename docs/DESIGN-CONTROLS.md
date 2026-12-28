@@ -192,6 +192,16 @@ The port's own page, in the Options of both menus (`DESIGN-SETTINGS.md`). It wor
 - **Full screen:** a click picks the half it is on; left, right, Enter and A go to the other one. The wheel doesn't change it.
 - **No new key:** the F1 picture is as it was.
 
+## Customize controls (2026-12-27, user)
+
+Every table above has the default buttons. The player can change them in Recomp settings, "Customize controls" (`DESIGN-REMAPPING.md`), for all controllers together and for keyboard and mouse.
+
+- **A main and a second place** for each action. A used button swaps without a question, and the bottom line says what moved.
+- **Fixed:** Start and Esc open the menu in play; directions, Select and Back in menus; Alt+Enter; the mouse and the right trackpad aim.
+- **Aim: Hold or Toggle,** each tab has its own.
+- **Everything that names a button follows:** actions bar, interact prompt, "?" icon, message windows, controls pictures. With nothing changed they are as before, to the pixel.
+- **A new action** goes into `bindings.rs`; its row on the page, its words on the pictures (`controls.rs` `words`) and its default come with it, in the same change.
+
 ## macOS (2026-12-13, user)
 
 - **Green window button:** native full screen, in its own Space. The game keeps running while the green

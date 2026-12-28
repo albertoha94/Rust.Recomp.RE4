@@ -24,6 +24,7 @@
 //! toggle"` changes them at that frame, as the page does.
 
 use crate::settings;
+use crate::actions;
 use crate::window::{Button, Scancode as K};
 use serde_json::{Map, Value};
 use std::sync::{Arc, RwLock};
@@ -257,11 +258,16 @@ pub enum Refused {
     WrongDevice,
 }
 
-/// On a Steam Deck: `b` can't be chosen for `a` (the page asks this beside
+/// On a Steam Deck: why `b` can't be chosen for `a` (the page asks this beside
 /// `Table::check`, with the Deck in hand). In menus Steam sends the right
-/// trackpad's click as R3; the left trackpad's press reaches no action.
-pub fn refused_on_deck(a: Action, b: Bind) -> bool {
-    a.group() == Group::Menus && b == Bind::Button(Button::RightStick)
+/// trackpad's click as R3; the left trackpad's press only comes when Steam
+/// doesn't have the controller.
+pub fn refused_on_deck(a: Action, b: Bind) -> Option<Refused> {
+    match b {
+        Bind::Button(Button::RightStick) if a.group() == Group::Menus => Some(Refused::Menus),
+        Bind::Button(Button::Touchpad) => Some(Refused::System),
+        _ => None,
+    }
 }
 
 /// The menus' own controls: directions, Select, Back, OK.
@@ -288,7 +294,15 @@ fn system_key(k: K) -> bool {
             | K::Mute | K::VolumeUp | K::VolumeDown
             | K::MediaPlay | K::MediaPause | K::MediaRecord | K::MediaFastForward | K::MediaRewind | K::MediaNextTrack
             | K::MediaPreviousTrack | K::MediaStop | K::MediaEject | K::MediaPlayPause | K::MediaSelect
-    ) || K::from_name(k.name()) != Some(k)
+    ) || key_named(k.name()) != Some(k)
+}
+
+/// The key SDL has this name for. Not `Scancode::from_name`: that one stops
+/// the program at a name SDL knows and it doesn't ("Front").
+pub fn key_named(name: &str) -> Option<K> {
+    let name = std::ffi::CString::new(name).ok()?;
+    let code = unsafe { sdl3::sys::keyboard::SDL_GetScancodeFromName(name.as_ptr()) };
+    K::from_i32(code.0).filter(|&k| k != K::Unknown)
 }
 
 /// A face button by what it is printed as on this controller, or the other way
@@ -347,6 +361,8 @@ pub struct Moved {
     pub action: Action,
     /// The button it has now where it lost one.
     pub got: Option<Bind>,
+    /// What it has left: its main button, else its second one.
+    pub left: Option<Bind>,
     /// It has no button at all any more.
     pub lost: bool,
 }
@@ -393,11 +409,47 @@ impl Table {
         self.places[a as usize]
     }
 
-    /// The one a prompt shows: the main one, else the second. None: it can't
-    /// be done.
+    /// The one a prompt shows: the main one, else the second. None: it has
+    /// none (`working`: the pages' is found by glyphs.rs).
     pub fn shown(&self, a: Action) -> Option<Bind> {
         let [main, second] = self.places(a);
         main.or(second)
+    }
+
+    /// What does an action: its places. The pages of the pause menu must always
+    /// be reached (this page is behind one of them): without any button of
+    /// their own that the controller in use has (`can`) they keep the first of
+    /// these that has nothing else to do in menus.
+    pub fn working_with(&self, a: Action, can: impl Fn(Bind) -> bool) -> [Option<Bind>; 3] {
+        let [main, second] = self.places(a);
+        if !matches!(a, Action::PrevPage | Action::NextPage) || [main, second].into_iter().flatten().any(can) {
+            return [main, second, None];
+        }
+        let back = a == Action::PrevPage;
+        let all: &[Bind] = match (self.set, back) {
+            (Set::Controller, true) => &[Bind::Button(Button::LeftShoulder), LeftTrigger, Bind::Button(Button::X), Bind::Button(Button::LeftStick)],
+            (Set::Controller, false) => &[Bind::Button(Button::RightShoulder), RightTrigger, Bind::Button(Button::Y), Bind::Button(Button::Back)],
+            (Set::Keyboard, true) => &[Bind::Key(K::Q), Bind::Key(K::PageUp), Bind::Key(K::F2), Bind::Key(K::F4)],
+            (Set::Keyboard, false) => &[Bind::Key(K::E), Bind::Key(K::PageDown), Bind::Key(K::F3), Bind::Key(K::F5)],
+        };
+        let used = |b: Bind| ACTIONS.into_iter().any(|o| o.group() == Group::Menus && self.has(o, b));
+        [main, second, all.iter().copied().find(|&b| !used(b))]
+    }
+
+    /// The same, with the controller in use.
+    pub fn working(&self, a: Action) -> [Option<Bind>; 3] {
+        self.working_with(a, |b| actions::reaches(b, a.group()))
+    }
+
+    /// The one of them a prompt shows: the first the controller in use has.
+    pub fn prompt(&self, a: Action) -> Option<Bind> {
+        let all = self.working(a);
+        all.into_iter().flatten().find(|&b| actions::reaches(b, a.group())).or(all.into_iter().flatten().next())
+    }
+
+    /// The pages' button that isn't one of their own (`working`).
+    pub fn stands_in(&self, a: Action) -> Option<Bind> {
+        self.working(a)[2]
     }
 
     pub fn has(&self, a: Action, b: Bind) -> bool {
@@ -409,6 +461,11 @@ impl Table {
     /// job: B is No). None: only A and Enter take.
     pub fn takes(&self) -> impl Iterator<Item = Bind> {
         self.places(Action::Act).into_iter().flatten().filter(|&b| !fixed_in_menus(b))
+    }
+
+    /// The same, now: behind Steam's pad R3 is the trackpad's click there.
+    pub fn takes_now(&self) -> impl Iterator<Item = Bind> {
+        self.takes().filter(|&b| actions::reaches(b, Group::Menus))
     }
 
     /// Whether `b` can be set for `a`.
@@ -458,7 +515,8 @@ impl Table {
             self.places[o as usize][at] = None;
             let got = old.filter(|&old| self.check(o, old).is_ok() && !self.has(o, old) && !self.taken(o, old));
             self.places[o as usize][at] = got;
-            moved.push(Moved { action: o, got, lost: self.shown(o).is_none() });
+            let left = self.shown(o);
+            moved.push(Moved { action: o, got, left, lost: left.is_none() });
         }
         Ok(moved)
     }
@@ -480,7 +538,7 @@ impl Table {
     /// Puts one row back. Its buttons are taken from the actions that have them
     /// now, as in `put`.
     pub fn reset_row(&mut self, row: Row) -> Vec<Moved> {
-        let mut moved = Vec::new();
+        let mut moved: Vec<Moved> = Vec::new();
         match row {
             Row::Stick => self.stick = Stick::default(),
             Row::AimMode => self.aim_mode = AimMode::default(),
@@ -496,7 +554,21 @@ impl Table {
                 }
             }
         }
-        moved
+        // (Both places may have taken one from the same action: said once, as it
+        // is now.)
+        let mut each: Vec<Moved> = Vec::new();
+        for m in moved {
+            match each.iter_mut().find(|e| e.action == m.action) {
+                Some(e) => e.got = m.got.or(e.got),
+                None => each.push(m),
+            }
+        }
+        for m in &mut each {
+            m.got = m.got.filter(|&b| self.has(m.action, b));
+            m.left = self.shown(m.action);
+            m.lost = m.left.is_none();
+        }
+        each
     }
 
     /// Puts the whole set back, its choices included.
@@ -653,7 +725,7 @@ impl Bind {
                 let same = |n: &str| plain(n) == plain(name);
                 BUTTONS.iter().find(|e| same(e.1)).map(|e| Bind::Button(e.0)).or_else(|| of(&OTHERS, &same))
             }
-            Set::Keyboard => of(&MOUSE, &|n| n.eq_ignore_ascii_case(name)).or_else(|| K::from_name(name).map(Bind::Key)),
+            Set::Keyboard => of(&MOUSE, &|n| n.eq_ignore_ascii_case(name)).or_else(|| key_named(name).map(Bind::Key)),
         }
     }
 }
@@ -837,8 +909,12 @@ mod tests {
     #[test]
     fn r3_in_menus_on_a_deck() {
         let r3 = Bind::Button(Button::RightStick);
-        assert!(refused_on_deck(Action::Help, r3) && !refused_on_deck(Action::Knife, r3));
-        assert!(!refused_on_deck(Action::Help, Bind::Button(Button::LeftStick)));
+        assert_eq!((refused_on_deck(Action::Help, r3), refused_on_deck(Action::Knife, r3)), (Some(Refused::Menus), None));
+        assert_eq!(refused_on_deck(Action::Help, Bind::Button(Button::LeftStick)), None);
+        // The left trackpad's press, in both groups; the file (a PS5's) keeps it.
+        let pad = Bind::Button(Button::Touchpad);
+        assert_eq!([Action::Help, Action::Knife].map(|a| refused_on_deck(a, pad)), [Some(Refused::System); 2]);
+        assert_eq!([Action::Help, Action::Knife].map(|a| Table::new(Controller).check(a, pad)), [Ok(()); 2]);
     }
 
     #[test]
@@ -858,12 +934,12 @@ mod tests {
     #[test]
     fn a_used_button_swaps() {
         let mut t = Table::new(Controller);
-        assert_eq!(t.put(Action::Reload, 0, LB), Ok(vec![Moved { action: Action::Knife, got: Some(X), lost: false }]));
+        assert_eq!(t.put(Action::Reload, 0, LB), Ok(vec![Moved { action: Action::Knife, got: Some(X), left: Some(X), lost: false }]));
         assert_eq!((t.shown(Action::Reload), t.shown(Action::Knife)), (Some(LB), Some(X)));
         // LB is still Previous page's in menus, X Combine's.
         assert_eq!((t.shown(Action::PrevPage), t.shown(Action::Combine)), (Some(LB), Some(X)));
         // Into an empty place: the other action's is empty then.
-        assert_eq!(t.put(Action::Ashley, 1, X), Ok(vec![Moved { action: Action::Knife, got: None, lost: true }]));
+        assert_eq!(t.put(Action::Ashley, 1, X), Ok(vec![Moved { action: Action::Knife, got: None, left: None, lost: true }]));
         assert_eq!(t.shown(Action::Knife), None);
         // The same action's other place.
         let rb = Bind::Button(Button::RightShoulder);
@@ -873,7 +949,7 @@ mod tests {
         assert_eq!(t.put(Action::Ashley, 0, X), Ok(vec![]));
         sound(&t);
         // Back: the row takes its button again, in both directions.
-        assert_eq!(t.reset_row(Row::Places(Action::Reload)), vec![Moved { action: Action::Ashley, got: Some(LB), lost: false }]);
+        assert_eq!(t.reset_row(Row::Places(Action::Reload)), vec![Moved { action: Action::Ashley, got: Some(LB), left: Some(LB), lost: false }]);
         assert_eq!(t.reset_row(Row::Places(Action::Ashley)), vec![]);
         assert_eq!(t.reset_row(Row::Places(Action::Knife)), vec![]);
         assert!(t.is_default());
@@ -884,9 +960,9 @@ mod tests {
         let mut t = Table::new(Keyboard);
         // Aim can't take the wheel.
         let right = Bind::Mouse(Mouse::Right);
-        assert_eq!(t.put(Action::ZoomIn, 0, right), Ok(vec![Moved { action: Action::Aim, got: None, lost: true }]));
+        assert_eq!(t.put(Action::ZoomIn, 0, right), Ok(vec![Moved { action: Action::Aim, got: None, left: None, lost: true }]));
         // It has a second one: not lost.
-        assert_eq!(t.put(Action::ZoomOut, 0, Bind::Key(K::Space)), Ok(vec![Moved { action: Action::Fire, got: None, lost: false }]));
+        assert_eq!(t.put(Action::ZoomOut, 0, Bind::Key(K::Space)), Ok(vec![Moved { action: Action::Fire, got: None, left: Some(Bind::Mouse(Mouse::Left)), lost: false }]));
         sound(&t);
         t.reset();
         assert!(t.is_default());
@@ -899,12 +975,12 @@ mod tests {
         assert!(t.has(Action::ZoomIn, UP) && t.has(Action::StepForward, UP));
         // Both lose it to a third: the first of the page, then the next.
         let moved = t.put(Action::Reload, 0, UP).unwrap();
-        assert_eq!(moved, [Action::StepForward, Action::ZoomIn].map(|action| Moved { action, got: Some(X), lost: false }));
+        assert_eq!(moved, [Action::StepForward, Action::ZoomIn].map(|action| Moved { action, got: Some(X), left: Some(X), lost: false }));
         sound(&t);
         // The button given up is still another's: nobody gets it.
         let mut t = Table::new(Controller);
         t.put(Action::ZoomIn, 0, UP).unwrap();
-        assert_eq!(t.put(Action::ZoomIn, 0, X), Ok(vec![Moved { action: Action::Reload, got: None, lost: true }]));
+        assert_eq!(t.put(Action::ZoomIn, 0, X), Ok(vec![Moved { action: Action::Reload, got: None, left: None, lost: true }]));
         sound(&t);
         // The two zooms don't share, nor two dodges.
         assert!(Action::ZoomIn.clashes(Action::ZoomOut) && Action::DodgeLeft.clashes(Action::DodgeRight));
@@ -960,10 +1036,38 @@ mod tests {
     fn action_in_message_windows() {
         let mut t = Table::new(Controller);
         assert_eq!(t.takes().count(), 0); // (A takes anyway.)
+        // The pages keep one, and not one that is used.
+        for p in 0..2 {
+            t.clear(Action::PrevPage, p);
+        }
+        assert_eq!(t.working(Action::PrevPage), [None, None, Some(LB)]);
+        t.put(Action::Help, 0, LB).unwrap();
+        assert_eq!((t.working(Action::PrevPage), t.shown(Action::PrevPage)), ([None, None, Some(Bind::Button(Button::LeftStick))], None));
         t.put(Action::Act, 0, B).unwrap();
         t.put(Action::Act, 1, LB).unwrap();
         assert_eq!(t.takes().collect::<Vec<_>>(), [LB]);
         assert_eq!(Table::new(Keyboard).takes().collect::<Vec<_>>(), [Bind::Key(K::E)]);
+    }
+
+    /// Pages on buttons only some controllers have: on the others the first
+    /// free one does it too, on a controller with them it doesn't.
+    #[test]
+    fn pages_on_buttons_not_every_controller_has() {
+        let (paddle, pad) = (Bind::Button(Button::Paddle2), Bind::Button(Button::Touchpad));
+        let mut t = Table::new(Controller);
+        t.put(Action::PrevPage, 0, paddle).unwrap();
+        t.put(Action::PrevPage, 1, pad).unwrap();
+        let none = |b| b != paddle && b != pad;
+        assert_eq!(t.working_with(Action::PrevPage, none), [Some(paddle), Some(pad), Some(LB)]);
+        assert_eq!(t.working_with(Action::PrevPage, |b| b != paddle), [Some(paddle), Some(pad), None]);
+        // (No forced controller: an Xbox pad without paddles.)
+        assert_eq!((t.prompt(Action::PrevPage), t.stands_in(Action::PrevPage)), (Some(LB), Some(LB)));
+        t.put(Action::PrevPage, 1, Bind::Button(Button::LeftStick)).unwrap();
+        assert_eq!((t.prompt(Action::PrevPage), t.stands_in(Action::PrevPage)), (Some(Bind::Button(Button::LeftStick)), None));
+        // Any other action keeps to its own, and shows them.
+        t.put(Action::Reload, 0, paddle).unwrap();
+        t.clear(Action::Reload, 1);
+        assert_eq!((t.working(Action::Reload), t.prompt(Action::Reload)), ([Some(paddle), None, None], Some(paddle)));
     }
 
     #[test]
@@ -1019,8 +1123,15 @@ mod tests {
                     }
                     1 => {
                         let row = rows[dice(&mut seed) % rows.len()];
-                        t.reset_row(row);
+                        let was = t.clone();
+                        let moved = t.reset_row(row);
                         assert!(!t.changed(row), "{row:?}");
+                        // Every other action that has something else now is told, once.
+                        for o in ACTIONS.into_iter().filter(|&o| row != Row::Places(o)) {
+                            let told: Vec<_> = moved.iter().filter(|m| m.action == o).collect();
+                            assert_eq!(told.len(), (t.places(o) != was.places(o)) as usize, "{row:?} {o:?}");
+                            assert!(told.iter().all(|m| m.left == t.shown(o) && m.lost == m.left.is_none() && m.got.is_none_or(|b| t.has(o, b))));
+                        }
                     }
                     2 => t.choose_aim_mode([AimMode::Hold, AimMode::Toggle][place]),
                     3 => t.choose_stick([Stick::Left, Stick::Right][place]),
@@ -1082,6 +1193,9 @@ mod tests {
         for v in [json!(7), json!([]), json!({}), json!({ "controller": 3, "keyboard": "x" }), json!({ "controller": { "reload": "x" } })] {
             assert_eq!(read(v), d);
         }
+        // A name SDL has and its Rust side doesn't: it stopped the program.
+        assert_eq!(read(json!({ "keyboard": { "reload": ["Front", null], "knife": ["", "\0"] } })), d);
+        assert_eq!((key_named("Front"), key_named("R")), (None, Some(K::R)));
         // One bad action is its default, the others count.
         let v = json!({
             "controller": { "reload": ["nothing", null], "knife": ["guide", null], "fire": [1], "aim": [], "ashley": ["b"], "aim_mode": "sometimes", "move": 4 },

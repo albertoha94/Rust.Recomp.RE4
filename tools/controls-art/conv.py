@@ -174,20 +174,22 @@ def tidy(pts):
         for i in range(len(p)):
             if abs(cross(p[i - 1], p[i], p[(i + 1) % len(p)])) < 1e-3: p.pop(i); changed = True; break
     return p if len(p) >= 3 and abs(area(p)) > 0.01 else None
-def rust(name, items, doc):
-    lines = [f'/// {doc}', f'pub const {name}: &[Art] = &[']
+def shapes(items, f=f):
+    """the shapes as Rust; f: how a place is written (sizes always with 2 decimals)."""
+    two = lambda v: f'{v:.2f}'; lines = []
     for it in items:
         if it[0] == 'P':
-            q = tidy(it[1])
+            q = tidy(it[1]) if f(0) == '0.00' else it[1]
             if q is None: continue
             it = ('P', q, it[2], it[3])
         k = it[0]
-        if k == 'R': lines.append(f'    R([{", ".join(f(v) for v in it[1])}], {col(it[2])}),')
-        elif k == 'RR': lines.append(f'    RR([{", ".join(f(v) for v in it[1])}], {f(it[2])}, {col(it[3])}, {col(it[4])}),')
-        elif k == 'C': lines.append(f'    C(({f(it[1][0])}, {f(it[1][1])}), {f(it[2])}, {col(it[3])}),')
+        if k == 'R': lines.append(f'    R([{f(it[1][0])}, {f(it[1][1])}, {two(it[1][2])}, {two(it[1][3])}], {col(it[2])}),')
+        elif k == 'RR': lines.append(f'    RR([{f(it[1][0])}, {f(it[1][1])}, {two(it[1][2])}, {two(it[1][3])}], {two(it[2])}, {col(it[3])}, {col(it[4])}),')
+        elif k == 'C': lines.append(f'    C(({f(it[1][0])}, {f(it[1][1])}), {two(it[2])}, {col(it[3])}),')
         elif k == 'P': lines.append(f'    P(&[{", ".join(f"({f(x)}, {f(y)})" for x, y in it[1])}], {col(it[2])}, {col(it[3])}),')
-        elif k == 'T': lines.append(f'    T({it[1]!r}, ({f(it[2])}, {f(it[3])}), {f(it[4])}, {f(it[5])}, {col(it[6])}, {it[7]}),'.replace("'", '"'))
-    lines.append('];'); return '\n'.join(lines)
+        elif k == 'T': lines.append(f'    T({it[1]!r}, ({f(it[2])}, {f(it[3])}), {two(it[4])}, {two(it[5])}, {col(it[6])}, {it[7]}),'.replace("'", '"'))
+    return lines
+def rust(name, items, doc): return '\n'.join([f'/// {doc}', f'pub const {name}: &[Art] = &['] + shapes(items) + ['];'])
 
 def rec(fn):
     s = Rec(); fn(s); assert not s.stack; return s.out
@@ -195,9 +197,26 @@ def rec(fn):
 def panel(s, title): w = L.tw(title, 15); L.text(s, title, 240 - w / 2, 44, 15)
 L.panel = panel
 
+# What a row can say (controls.rs `words`, controls_rows.rs `short`): measured here, so that the places don't depend on the
+# game's font being loaded, and stay those of the mock.
+WORDS = ['Aim (hold)', 'Aim (toggle)', 'Fire (aiming) / Slash', 'Action / Pick up', 'Knife / Put away', 'Reload', 'Ashley: follow / wait',
+         'Inventory / Map', 'Turn around / Step back', 'Aiming - Step forward', 'Aiming - Dodge left', 'Aiming - Dodge right', 'Scope - Zoom in',
+         'Scope - Zoom out', 'Scope - Zoom in / out', 'Controls', 'Move / aim', 'Turn around', 'Aiming - Dodge', 'Aiming - Step fwd / back',
+         'Step forward / Zoom in', 'Step forward / Zoom out', 'Turn around / Zoom in', 'Turn around / Zoom out', 'Dodge left / Zoom in',
+         'Dodge left / Zoom out', 'Dodge right / Zoom in', 'Dodge right / Zoom out', 'As D-pad left / right', 'Aim (hold L2)', 'Aim (after L2)',
+         'More: Recomp settings']
+
 parts = []
 for dev, name in (('xbox', 'XBOX'), ('ps5', 'PS5'), ('switch', 'SWITCH'), ('deck', 'DECK')):
-    parts.append(rust(name, rec(lambda s: L.controller_picture(s, dev)), f'The controls picture for {dev}: drawing, leader lines, glyphs and labels (panel points).'))
+    spots = {}
+    def pic(s): L.panel(s, 'Controller'); spots.update(d3.deck_drawing(s) if dev == 'deck' else grp.drawing(s, dev))
+    parts.append(rust(name, rec(pic), f'The controls picture for {dev}: the drawing and its title (panel points). controls_rows.rs adds the rows.'))
+    at = ', '.join(f'{k}: ({v[0]!r}, {v[1]!r})' if isinstance(v, tuple) else f'{k}: {v!r}' for k, v in spots.items())
+    parts.append(f'/// Where the lines of its rows go.\npub const {name}_SPOTS: Spots = Spots {{ {at} }};')
+lines = ["/// The rows' glyphs, centred: name, half its width, shapes.", 'pub const ROW_GLYPHS: &[(&str, f64, &[Art])] = &[']
+for name, half, fn in grp.glyphs(): lines += [f'    ("{name}", {half!r}, &['] + ['    ' + l for l in shapes(rec(fn), lambda v: f'{v:.6f}')] + ['    ]),']
+parts.append('\n'.join(lines + ['];']))
+parts.append('\n'.join(["/// How wide a row's words are (points, at size 12).", 'pub const WIDTHS: &[(&str, f64)] = &['] + [f'    ("{t}", {L.tw(t)!r}),' for t in WORDS] + ['];']))
 parts.append(rust('KEYBOARD', rec(lambda s: kbd2.keyboard_picture(s)), 'The controls picture for the keyboard and mouse (panel points).'))
 for k, name in (('ps5', 'ICON_PS5'), ('switch', 'ICON_SWITCH'), ('deck', 'ICON_DECK')):
     parts.append(rust(name, rec(lambda s: L.ICONS[k](s, (0.0, 0.0))), f'The {k} scheme icon around its centre (points; drawn at alpha 1).'))
@@ -223,6 +242,25 @@ pub enum Art {
 }
 use Art::*;
 
+/// Places on a controller's drawing, for the lines of its rows: shoulders, View, sticks, D-pad, face buttons, trackpads (the
+/// Deck's); the right edge of the face buttons, and the drawing's bottom; where the Deck's right stick has its row, and turns to it.
+pub struct Spots {
+    pub lt: (f64, f64),
+    pub lb: (f64, f64),
+    pub rt: (f64, f64),
+    pub rb: (f64, f64),
+    pub view: (f64, f64),
+    pub ls: (f64, f64),
+    pub rs: (f64, f64),
+    pub dp: (f64, f64),
+    pub face: (f64, f64),
+    pub face_x: f64,
+    pub bottom: f64,
+    pub tl: (f64, f64),
+    pub tr: (f64, f64),
+    pub rs_row: (f64, f64),
+}
+
 '''
 open(sys.argv[2], 'w', encoding='utf-8', newline='\r\n').write(hdr + '\n\n'.join(parts) + '\n')
-print('ok', {n: p.count('\n') for n, p in zip(['xbox', 'ps5', 'switch', 'deck', 'kbd'], parts)})
+print('ok', sum(p.count('\n') for p in parts), 'lines')

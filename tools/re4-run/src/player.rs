@@ -175,6 +175,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
                 }
             }
             crate::aim::step(h, c, frame, r[0], r[1], STATE.load(Ordering::Relaxed));
+            test_item(h, c, frame, r[0], r[1]);
             let dir = ZOOM_STEP.swap(0, Ordering::Relaxed);
             if dir != 0 && STATE.load(Ordering::Relaxed) == SCOPE {
                 zoom_step(h, frame, r[0], dir);
@@ -244,6 +245,27 @@ pub fn test_clear(h: &Host, c: &mut crate::Cpu, frame: u64) {
     let mis = crate::guest_call(c, MIS_CONDUCT, &[]);
     crate::guest_call(c, SET_CLEAR, &[mis, 1]);
     println!("test: mission cleared at frame {frame} (flags {:#x})", h.rd32(mis + 8));
+}
+
+/// RE4_TEST_ITEM=F[,F...] (tests): at the player's first step from presented
+/// frame F on, an item lies at his feet, as an enemy leaves one
+/// (`GM_CtrlMain_Field::Set_DropItemEntry`, set 3): Action opens "Take ...?".
+/// No script reaches an item otherwise. Test homes only.
+fn test_item(h: &Host, c: &mut Cpu, frame: u64, p: u32, main: u32) {
+    const DROP_ITEM: u32 = 0x83798;
+    const FIELD: u32 = 0x2c;
+    const PLACE: u32 = 0x94;
+    static AT: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let at = AT.get_or_init(|| std::env::var("RE4_TEST_ITEM").map_or(Vec::new(), |v| v.split(',').filter_map(|f| f.parse().ok()).collect()));
+    let n = NEXT.load(Ordering::Relaxed);
+    if at.get(n as usize).is_none_or(|&f| frame < f) {
+        return;
+    }
+    let Some(body) = crate::aim::body(h, p, main) else { return };
+    NEXT.store(n + 1, Ordering::Relaxed);
+    let done = crate::guest_call(c, DROP_ITEM, &[h.rd32(main + FIELD), main, 3, body + PLACE]);
+    println!("test: an item at the player's feet, frame {frame} ({done:#x})");
 }
 
 /// Whether `addr` is one of hooks().
@@ -323,6 +345,12 @@ pub fn ready_to_lower() -> bool {
 /// The player can fire (aiming, or between shots).
 pub fn can_fire() -> bool {
     matches!(STATE.load(Ordering::Relaxed), AIM | SCOPE | FIRE)
+}
+
+/// The player's state, for tests of what looks at it.
+#[cfg(test)]
+pub fn set_state(s: u32) {
+    STATE.store(s, Ordering::Relaxed);
 }
 
 #[cfg(test)]

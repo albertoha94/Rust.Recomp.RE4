@@ -20,6 +20,7 @@ impl GLContext {
 }
 
 /// One input event from the window, keyboard or a game controller.
+#[cfg_attr(test, derive(Clone, Debug))]
 pub enum Input {
     /// Left mouse button: (phase 0 down / 1 move / 3 up, window x, y).
     Mouse(u32, f32, f32),
@@ -242,6 +243,7 @@ impl Window {
         let attached: Vec<u32> = self.pads.iter().filter(|p| p.1.connected()).map(|p| p.0).collect();
         // The prompts follow the kind of controller that sent the input.
         let kinds: Vec<(u32, crate::actions::Device)> = self.pads.iter().map(|p| (p.0, pad_device(&p.1))).collect();
+        let extras: Vec<u8> = self.pads.iter().map(|p| pad_extras(&p.1)).collect();
         // SDL3 names face buttons by place; the game's are by printed label.
 
         let kind = |which: u32| kinds.iter().find(|k| k.0 == which).map_or_else(crate::actions::device, |k| k.1);
@@ -261,8 +263,9 @@ impl Window {
         let pad = |which: u32, e: Input, out: &mut Vec<Input>| {
             let _ = &attached;
             crate::trackpad::set_direct(trackpads.contains(&which));
-            if let Some(&(_, d)) = kinds.iter().find(|k| k.0 == which) {
-                crate::actions::set_device(d);
+            if let Some(i) = kinds.iter().position(|k| k.0 == which) {
+                crate::actions::set_device(kinds[i].1);
+                crate::actions::set_extras(extras[i]);
             }
             out.push(e);
         };
@@ -491,6 +494,10 @@ impl Window {
                     );
                     crate::steam_kbm::trace(|| format!("controller {} has {} trackpads, Steam's pad: {}", which.raw(), pad.touchpads_count(), is_steams(which.raw(), &pad)));
                     crate::actions::set_device(pad_device(&pad));
+                    crate::actions::set_extras(pad_extras(&pad));
+                    if [P::RightPaddle1, P::LeftPaddle1].into_iter().any(|b| pad.has_button(b)) {
+                        crate::actions::has_paddles();
+                    }
                     self.pads.push((which.raw(), pad));
                     out.push(Input::PadPlugged(true));
                 }
@@ -906,6 +913,21 @@ fn steams_test_pad() -> bool {
     *ON.get_or_init(|| std::env::var_os("RE4_PLUG_STEAM").is_some() && std::env::var_os("RE4_PLUG_DECK").is_none())
 }
 
+/// The buttons this controller has that not every one has.
+fn pad_extras(p: &sdl3::gamepad::Gamepad) -> u8 {
+    use sdl3::gamepad::Button as P;
+    crate::actions::extras(|b| {
+        let place = match b {
+            Button::Paddle1 => P::RightPaddle1,
+            Button::Paddle2 => P::LeftPaddle1,
+            Button::Paddle3 => P::RightPaddle2,
+            Button::Paddle4 => P::LeftPaddle2,
+            _ => P::Touchpad,
+        };
+        p.has_button(place)
+    })
+}
+
 /// Controller `id` is the pad Steam puts in a Valve controller's place. SDL
 /// gives it the real controller's name and ids when Steam started the game
 /// (28de 1205 for a Deck's; `SDL_steam_virtual_gamepad.c`), so they don't tell:
@@ -979,6 +1001,16 @@ pub use sdl3::keyboard::Scancode;
 pub fn prints(k: Scancode) -> Option<char> {
     let code = sdl3::keyboard::Keycode::from_scancode(k, sdl3::keyboard::Mod::NOMOD, false)?;
     char::from_u32(code.to_ll().0)
+}
+
+/// What is printed on a key, as SDL tells it to programs: the letter of the
+/// layout, the Latin one on a Cyrillic or Greek keyboard, the digits of a French
+/// one. (Not through `Keycode`: it doesn't know every letter.)
+pub fn printed_on(k: Scancode) -> Option<char> {
+    let code = unsafe {
+        sdl3::sys::keyboard::SDL_GetKeyFromScancode(sdl3::sys::scancode::SDL_Scancode(k as i32), sdl3::sys::keycode::SDL_KMOD_NONE, true)
+    };
+    char::from_u32(code.0)
 }
 
 /// A controller button, named by the label printed on it (as SDL2 did with

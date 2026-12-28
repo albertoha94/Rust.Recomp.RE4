@@ -215,7 +215,16 @@ def switch(s, cx, cy):
 def install():
     grp.DRAW['xbox'] = (xbox, 182.0); grp.DRAW['deck'] = (deck, 180.0); grp.DRAW['switch'] = (switch, 186.0)
 
-# ------------------------------------------------------------------ Steam Deck, large: labels above and below the drawing
+# ------------------------------------------------------------------ Steam Deck, large: its rows are above and below the drawing
+def deck_drawing(s):
+    cx, cy, f = 240.0, 168.0, 0.2 / KD                       # drawn at KD, scaled to 0.2 pt per photo pixel (349 pt wide)
+    s.raw(f'<g transform="translate({cx:.2f},{cy:.2f}) scale({f:.4f})">'); deck(s, 0.0, 0.0); s.raw('</g>')
+    K = KD * f; U = lambda x, y: (cx + (x - DC) * K, cy + (y - DY) * K)
+    return dict(lt=U(172, 325), lb=U(135, 412), rt=U(2007 - 172, 325), rb=U(2007 - 135, 412), view=U(320, 467 - 15), ls=U(395, 545 - 6.6 / KD),
+                rs=U(1610, 545 - 6.6 / KD), dp=U(222, 512 + 7.2 / KD + 2), face=U(1777, 553 + 3.1 / KD + 9), face_x=0.0, bottom=U(0, 851)[1],
+                tl=U(392, 655), tr=U(1615, 655), rs_row=(U(1362, 0)[0], U(0, 435)[1]))
+
+# ------------------------------------------------------------------ Steam Deck, large: with its rows as in the approved mock, for gen3.py only
 def deck_picture(s, title='Controller'):
     L.panel(s, title)
     cx, cy, f = 240.0, 168.0, 0.2 / KD                       # drawn at KD, scaled to 0.2 pt per photo pixel (349 pt wide)

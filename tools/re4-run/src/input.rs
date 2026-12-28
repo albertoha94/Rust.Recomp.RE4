@@ -2,7 +2,8 @@
 //!
 //! The mouse is finger 0 on the game's touch screen (menus, the HUD).
 //! Gameplay (only while the player's step runs, player.rs), with the buttons as
-//! they are at first. Which button does what is bindings.rs, here only the
+//! they are at first; the player changes them on "Customize controls"
+//! (customize.rs). Which button does what is bindings.rs, here only the
 //! actions' names are used (Start, Esc and the menus' own controls are fixed):
 //!
 //! | Action | Keyboard / mouse | Controller |
@@ -91,9 +92,11 @@
 use crate::achievements;
 use crate::achievements_ui::{self, Screen};
 use crate::actions::{self, Act, Scheme};
+use crate::glyphs::{self, Glyph};
 use crate::aim;
 use crate::bindings::{self, Action, AimMode, Bind, Bindings, Dir, Group, Mouse, Set, Stick};
 use crate::controls;
+use crate::customize::{self, Got};
 use crate::lyt;
 use crate::map;
 use crate::notice;
@@ -155,9 +158,9 @@ struct State {
     away: bool,
     /// The game's menu was asked for (to pause) and hasn't opened yet.
     pause_ask: bool,
-    /// The mouse button that is firing (pressed while the mouse aims): the left
+    /// The mouse buttons that are firing (pressed while the mouse aims): the left
     /// one doesn't touch the screen then.
-    mouse_fire: Option<Mouse>,
+    mouse_fire: HashSet<Mouse>,
     /// Last pass's state of each action, for presses.
     was: HashSet<&'static str>,
     /// Aim was pressed by the port (released: lower the gun).
@@ -181,6 +184,9 @@ struct State {
     stick_turned: f64,
     /// The aim was let go: lower the gun as soon as the game takes it.
     lower: bool,
+    /// The game was asked for it: until then the gun seen up may be on its way
+    /// down.
+    lowering: f64,
     /// That wish came from a toggled aim: it outlasts a menu.
     lower_waits: bool,
     /// Keys / buttons held when the mode (gameplay, menu) changed: ignored
@@ -215,6 +221,12 @@ struct State {
     /// The menu pointer is drawn: the mouse moved, or the right stick (with
     /// the controller it is hidden on each new screen until the stick moves).
     pointer_on: bool,
+    /// The left and the right stick were tilted when "Press a button" ended: they
+    /// don't move the box and the pointer until they are let go (when they were
+    /// last seen far out).
+    stick_spent: [Option<f64>; 2],
+    /// Customize controls: a press was used up (when): `quiet_page`.
+    quiet: Option<f64>,
     /// When the menu last ran (s): the right stick moves the pointer by time.
     menu_t: f64,
     /// Mouse wheel notches not yet played (positive: away from the user,
@@ -259,6 +271,12 @@ struct State {
     bar: Option<achievements_ui::Hold>,
     /// The Recomp settings page.
     set: OnSettings,
+    /// "Customize controls" over it: the page, still there while it fades out;
+    /// its fade over the settings, and that of its question.
+    custom: Option<customize::Page>,
+    custom_on: bool,
+    custom_fade: Fade,
+    ask_fade: Fade,
     /// The window was full screen at the last pass.
     full: Option<bool>,
     /// The frame of the last `move_sound` (+1).
@@ -477,6 +495,8 @@ const ZOOM_REPEAT: f64 = 0.35;
 const TOGGLE_RELEASE: f32 = 0.25;
 /// Toggled on, the gun has this long to come up (s).
 const TOGGLE_RAISE: f64 = 0.5;
+/// The gun is on its way down this soon after it was asked for (s).
+const POST_TAKES: f64 = 0.3;
 
 /// Mouse wheel: each notch flicks the list this many rows' worth (it then
 /// glides further on its own), over this many frames.
@@ -717,7 +737,7 @@ pub fn parse_keys(args: &[String]) {
                 _ => println!("--key: bad axis {ax:?}"),
             }
         } else {
-            match K::from_name(name) {
+            match bindings::key_named(name) {
                 Some(k) => {
                     v.push((f1, Scripted::Key(k, true)));
                     v.push((f2, Scripted::Key(k, false)));
@@ -892,13 +912,15 @@ fn aim_down(s: &State, set: Set) -> bool {
 }
 
 /// The aim's buttons, once a pass: which device has the aim, and Toggle's on
-/// and off. True: it was switched on now.
-fn aim_buttons(s: &mut State, active: bool, aiming: bool, now: f64) -> bool {
+/// and off. True: it was switched on now. `tap`: the Deck's left trackpad was
+/// tapped, a press of the D-pad that is over at once.
+fn aim_buttons(s: &mut State, tap: Option<Button>, active: bool, aiming: bool, now: f64) -> bool {
     let mut new = false;
     for set in bindings::SETS {
         let (i, o) = (set as usize, 1 - set as usize);
         let down = aim_down(s, set);
-        let press = down && !s.aims[i].down;
+        let tapped = tap.is_some_and(|b| set == Set::Controller && s.binds.of(set).has(Action::Aim, Bind::Button(b)));
+        let press = down && !s.aims[i].down || tapped && !down && s.binds.of(set).aim_mode() == AimMode::Toggle;
         s.aims[i].down = down;
         s.aims[i].spent &= down;
         // (A press in a menu is used up there.)
@@ -910,7 +932,7 @@ fn aim_buttons(s: &mut State, active: bool, aiming: bool, now: f64) -> bool {
             AimMode::Hold => s.aims[o].on = false,
             AimMode::Toggle if s.aims[i].on => toggle_off(s, set),
             AimMode::Toggle if aiming || player::has_weapon() => {
-                s.aims[i] = AimButton { down, on: true, since: now, seen: aiming, ..Default::default() };
+                s.aims[i] = AimButton { down, on: true, since: now, seen: aiming && now >= s.lowering, ..Default::default() };
                 s.aims[o].on = false;
                 s.aims[o].spent = s.aims[o].down;
                 new = true;
@@ -922,17 +944,17 @@ fn aim_buttons(s: &mut State, active: bool, aiming: bool, now: f64) -> bool {
 }
 
 /// A toggled aim is on and Leon has no gun in hand: the game put it away (a
-/// hit, an event, a menu), and it doesn't come up again by itself. Just
-/// switched on it may only be late (the gun was still on its way down): true,
-/// ask again.
+/// hit, an event, a menu), or it lowers it now, and it doesn't come up again by
+/// itself. Just switched on it may only be late (the gun was still on its way
+/// down, by our own asking): true, ask again.
 fn toggle_check(s: &mut State, aiming: bool, now: f64) -> bool {
     let mut again = false;
     for a in s.aims.iter_mut().filter(|a| a.on) {
-        a.seen |= aiming;
-        if player::lowering() {
+        a.seen |= aiming && now >= s.lowering;
+        if player::lowering() && !a.seen {
             a.since = now;
-        } else if player::idle() {
-            if now - a.since > TOGGLE_RAISE || !player::has_weapon() {
+        } else if player::lowering() || player::idle() {
+            if a.seen || now - a.since > TOGGLE_RAISE || !player::has_weapon() {
                 a.on = false;
                 s.aim_held = false;
                 log_input(|| format!("gameplay: toggled aim off ({})", if a.seen { "the game put the gun away" } else { "the gun didn't come up" }));
@@ -979,7 +1001,7 @@ fn fresh(s: &State, b: Bind, group: Group) -> bool {
 
 /// An action's buttons, of both sets.
 fn places(s: &State, a: Action) -> impl Iterator<Item = Bind> {
-    let (pad, keys) = (s.binds.controller.places(a), s.binds.keyboard.places(a));
+    let (pad, keys) = (s.binds.controller.working(a), s.binds.keyboard.working(a));
     pad.into_iter().chain(keys).flatten()
 }
 
@@ -1013,6 +1035,17 @@ fn spend_held(s: &mut State) {
     let mouse: Vec<Bind> = s.mouse.iter().map(|&m| Bind::Mouse(m)).collect();
     let others = [Bind::LeftTrigger, Bind::RightTrigger].into_iter().chain(sticks).filter(|&b| held(s, b, Group::Play));
     s.stale_in = others.chain(mouse).collect();
+}
+
+/// What was let go counts again.
+fn note_let_go(s: &mut State, now: f64) {
+    s.stale_keys.retain(|k| s.keys.contains(k));
+    s.stale_pad.retain(|b| s.pad.contains(b));
+    for (i, at) in [s.stick, s.rstick].into_iter().enumerate() {
+        stick_let_go(&mut s.stick_spent[i], at, now);
+    }
+    let stale = std::mem::take(&mut s.stale_in);
+    s.stale_in = stale.into_iter().filter(|&b| held(s, b, Group::Play)).collect();
 }
 
 /// What a held button is in this group: in play X and Y go by their place, on
@@ -1090,7 +1123,8 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         }
         log_input(|| format!("gameplay: controls picture closed (back), frame {frame}"));
     }
-    let toggled = aim_buttons(s, active, aiming, now);
+    let tap = s.pad_tap.take();
+    let toggled = aim_buttons(s, tap, active, aiming, now);
     let raise_again = active && toggle_check(s, aiming, now);
     let mouse = mouse_aiming(s) || trigger_aim(s) && trackpad::steams_pad();
     let finger = trigger_aim(s) || s.knife_up;
@@ -1150,7 +1184,6 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
     let scoped = player::scoped();
     // What was only tapped: the wheel, and the Deck's left trackpad
     // (trackpad.rs `Tap`), which is the D-pad.
-    let tap = s.pad_tap.take();
     if tap.is_some() && active {
         notice::used(Scheme::Controller, now);
     }
@@ -1184,13 +1217,16 @@ fn gameplay(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64) {
         } else if player::ready_to_lower() {
             bits |= player::POST;
             s.knife_up = false;
+            // This lowering is no sign of the game's.
+            s.lowering = now + POST_TAKES;
+            s.aims.iter_mut().for_each(|a| a.seen = false);
         }
     }
     s.lower_waits &= s.lower;
     // With the knife out (and no gun aim held) the fire controls slash.
     let knife_out = s.knife_up && !aim;
     // (A mouse button only from its press while the mouse aims, `pump`.)
-    let fire = s.mouse_fire.is_some() || places(s, Action::Fire).any(|b| !matches!(b, Bind::Mouse(_)) && place_down(s, b, Group::Play));
+    let fire = !s.mouse_fire.is_empty() || places(s, Action::Fire).any(|b| !matches!(b, Bind::Mouse(_)) && place_down(s, b, Group::Play));
     let fire_press = pressed(s, "fire", fire) || tapped(s, Action::Fire);
     if fire_press && active {
         if knife_out {
@@ -1341,7 +1377,7 @@ fn wheel_way(s: &State, b: Bind, more: Action, less: Action) -> i32 {
 /// The D-pad, arrows, W A S D or the left stick as a direction (-1, 0, 1).
 fn menu_dir(s: &State) -> (i32, i32) {
     let on = |b: Button, k: K, w: K| down(s, &[k, w], &[b]);
-    let (sx, sy) = s.stick;
+    let (sx, sy) = if s.stick_spent[0].is_some() { (0.0, 0.0) } else { s.stick };
     let x = (on(Button::DPadRight, K::Right, K::D) || sx > 0.6) as i32 - (on(Button::DPadLeft, K::Left, K::A) || sx < -0.6) as i32;
     let y = (on(Button::DPadDown, K::Down, K::S) || sy > 0.6) as i32 - (on(Button::DPadUp, K::Up, K::W) || sy < -0.6) as i32;
     (x, y)
@@ -1618,6 +1654,7 @@ fn close_over(s: &mut State, now: f64, frame: u64) {
         settings::write_now();
     }
     s.over_open = false;
+    s.custom_on = false;
     s.bar = None;
     spend_held(s);
     (s.press, s.released, s.hover) = (None, None, None);
@@ -1653,7 +1690,7 @@ fn nav_to(s: &mut State, dir: (i32, i32), now: f64) -> Option<(i32, i32)> {
 fn stick_pointer(s: &mut State, now: f64, from: Option<(f32, f32)>) {
     let dt = (now - s.menu_t).clamp(0.0, 0.1) as f32;
     s.menu_t = now;
-    let (rx, ry) = dead_zone(s.rstick);
+    let (rx, ry) = if s.stick_spent[1].is_some() { (0.0, 0.0) } else { dead_zone(s.rstick) };
     if (rx, ry) != (0.0, 0.0) {
         let from = if s.pointer_on { s.mouse_at } else { None }.or(from).unwrap_or(POINTER_START);
         // Kept on screen (its tip is its spot; the arrow is drawn below
@@ -1708,7 +1745,7 @@ fn note_full_screen(h: &Host, s: &mut State, now: f64) {
 
 /// The Recomp settings page.
 fn settings_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
-    use settings_ui::{Part, RESET, VOLUME};
+    use settings_ui::{Part, CUSTOMIZE, RESET, VOLUME};
     let view = settings_view(h, s);
     if !s.set.sel.is_some_and(|r| view.enabled(r)) {
         s.set.sel = view.first();
@@ -1760,9 +1797,14 @@ fn settings_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64
             }
         }
         let (n, press) = s.set.hold.go(x, now, NAV_DELAY, NAV_REPEAT);
+        if let Some(r) = s.set.sel.filter(|_| press).and_then(|r| view.beside(r, n)) {
+            s.set.by_pointer = false;
+            s.set.sel = Some(r);
+            move_sound(s, frame);
+        }
         match s.set.sel {
             Some(VOLUME) if n != 0 => to = Some((VOLUME, view.stepped(VOLUME, n), press)),
-            Some(r) if r != RESET && press => to = Some((r, view.stepped(r, n), true)),
+            Some(r) if r < CUSTOMIZE && press => to = Some((r, view.stepped(r, n), true)),
             _ => {}
         }
         // The wheel: the slider under the mouse, else the row with the box.
@@ -1773,18 +1815,19 @@ fn settings_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64
                     s.set.sel = Some(VOLUME);
                     to = Some((VOLUME, view.stepped(VOLUME, notches), true));
                 }
-                Some(r) if r != 0 && r != RESET && steps != 0 => to = Some((r, view.stepped(r, steps), true)),
+                Some(r) if r != 0 && r < CUSTOMIZE && steps != 0 => to = Some((r, view.stepped(r, steps), true)),
                 _ => {}
             }
         }
         // A click or a tap: let go on what it began on.
         let clicked = released.and_then(|p| settings_ui::part_at(p.at).filter(|&b| settings_ui::part_at(p.from) == Some(b)));
-        let mut reset = false;
+        let (mut reset, mut customize) = (false, false);
         if let Some((r, part)) = clicked.filter(|b| view.enabled(b.0)) {
             s.set.sel = Some(r);
             match part {
                 Part::Arrow(n) => to = Some((r, view.stepped(r, n), true)),
                 Part::Side(v) => to = Some((r, v, true)),
+                Part::Customize => customize = true,
                 Part::Reset => reset = true,
                 Part::Track => {}
             }
@@ -1798,9 +1841,21 @@ fn settings_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64
         } else if confirm {
             match s.set.sel {
                 Some(0) => to = Some((0, view.stepped(0, 1), true)),
+                Some(CUSTOMIZE) => customize = true,
                 Some(RESET) => reset = true,
                 _ => {}
             }
+        }
+        if customize {
+            log_input(|| format!("settings: customize controls, frame {frame}"));
+            press_sound(s, frame);
+            s.set.sel = Some(CUSTOMIZE);
+            s.set.by_pointer = false;
+            s.custom = Some(customize::Page::new(s.scheme));
+            s.custom_on = true;
+            spend_page(s, now);
+            play_taps(h, c, s, frame);
+            return;
         }
         if reset {
             log_input(|| format!("settings: reset to defaults, frame {frame}"));
@@ -1834,6 +1889,235 @@ fn settings_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64
     play_taps(h, c, s, frame);
 }
 
+/// The page changed under what is held (another page, "Press a button", a
+/// question): it does nothing there until it is let go.
+fn spend_page(s: &mut State, now: f64) {
+    s.quiet = Some(now);
+    drop_presses(s, now);
+}
+
+/// For this long after a press was used up, others that come while something is
+/// still held belong to it. (Not for ever: a button that is stuck, or a stick
+/// that rests off its middle, must not lock the page.)
+const QUIET: f64 = 0.5;
+
+/// Buttons pressed together are one press on this page: what comes in the pass in
+/// which one was used up, and until all are let go, does nothing until it is let
+/// go itself.
+fn quiet_page(s: &mut State, now: f64) {
+    let Some(since) = s.quiet else { return };
+    let tilted = |(x, y): (f32, f32)| x.abs().max(y.abs()) >= STICK_NEAR;
+    // (Misc1: on a Deck a thumb resting on a stick.)
+    let buttons = !s.keys.is_empty() || !s.mouse.is_empty() || s.pad.iter().any(|b| !matches!(b, Button::Misc1 | Button::Guide));
+    let held = buttons || s.lt.max(s.rt) > 0.5 || tilted(s.stick) || tilted(s.rstick) || s.wheel.n != 0;
+    drop_presses(s, now);
+    if !held || now - since > QUIET {
+        s.quiet = None;
+    }
+}
+
+/// What is held, clicked or turned now does nothing until it is let go.
+fn drop_presses(s: &mut State, now: f64) {
+    for (i, at) in [s.stick, s.rstick].into_iter().enumerate() {
+        if dead_zone(at) != (0.0, 0.0) {
+            s.stick_spent[i].get_or_insert(now);
+        }
+    }
+    // (The release of a press that is down now is dropped with it.)
+    s.mouse_blocked |= s.press.is_some();
+    spend_held(s);
+    (s.press, s.released, s.hover, s.right_back) = (None, None, None, false);
+    s.wheel = Notches::default();
+    s.nav_dir = menu_dir(s);
+    s.nav_next = now + NAV_DELAY;
+    if s.scheme == Scheme::Controller {
+        s.pointer_on = false;
+    }
+}
+
+const STICK_NEAR: f32 = 0.4;
+const STICK_RESTS: f64 = 0.3;
+
+/// "Press a button" is on: the presses are the page's (`custom_event`).
+fn capturing(s: &State) -> bool {
+    s.over_open && s.custom_on && s.custom.as_ref().is_some_and(|p| p.waits())
+}
+
+/// The page takes a press while it waits for one.
+fn custom_got(s: &mut State, got: Got, frame: u64, now: f64) {
+    let Some(page) = s.custom.as_mut() else { return };
+    let did = page.got(got, now);
+    if did.pressed {
+        log_input(|| format!("customize: {got:?}, frame {frame}"));
+        press_sound(s, frame);
+    }
+    if did.spend {
+        s.stick_spent = [None; 2];
+        spend_page(s, now);
+    }
+}
+
+/// A stick that was tilted when "Press a button" ended: let go once it is in the
+/// middle, or near it for a moment (one that rests a little off it).
+fn stick_let_go(spent: &mut Option<f64>, at: (f32, f32), now: f64) {
+    let Some(t) = *spent else { return };
+    if dead_zone(at) == (0.0, 0.0) || at.0.abs().max(at.1.abs()) < STICK_NEAR && now - t > STICK_RESTS {
+        *spent = None;
+    } else if at.0.abs().max(at.1.abs()) >= STICK_NEAR {
+        *spent = Some(now);
+    }
+}
+
+/// An input while the page waits for a press: noted as held, and given to the
+/// page. The prompts stay as they are, and nothing else hears of it. False:
+/// not one of these.
+fn custom_event(s: &mut State, e: &Input, frame: u64, now: f64) -> bool {
+    let got = match *e {
+        Input::Key(k, down, _) => {
+            if down {
+                log_input(|| format!("key {} down, frame {frame}", k.name()));
+                // (A key held repeats: only its press counts.)
+                s.keys.insert(k).then_some(Got::Button(Bind::Key(k)))
+            } else {
+                s.keys.remove(&k);
+                None
+            }
+        }
+        Input::Pad(b, true, d) => {
+            log_input(|| format!("controller {b:?} down, frame {frame}"));
+            s.pad.insert(b);
+            s.pad_kind.insert(b, d);
+            // In play X and Y are places: what is printed on a Switch
+            // controller's left button is Y.
+            let group = s.custom.as_ref().map_or(Group::Play, |p| p.group());
+            Some(Got::Button(Bind::Button(pad_role(s, b, group))))
+        }
+        Input::Pad(b, false, _) => {
+            s.pad.remove(&b);
+            None
+        }
+        // The Deck's trackpads.
+        Input::PadClick(_) | Input::PadTap(_) | Input::Swipe(..) | Input::MouseDelta(..) | Input::Hover(..) => None,
+        Input::Axis(a, v) => {
+            axis(s, a, v);
+            None
+        }
+        Input::MouseButton(b, down) => {
+            if down {
+                s.mouse.insert(b);
+            } else {
+                s.mouse.remove(&b);
+            }
+            down.then_some(Got::Button(Bind::Mouse(b)))
+        }
+        Input::Mouse(p, ..) => {
+            match p {
+                0 => _ = s.mouse.insert(Mouse::Left),
+                3 => _ = s.mouse.remove(&Mouse::Left),
+                _ => {}
+            }
+            (p == 0).then_some(Got::Button(Bind::Mouse(Mouse::Left)))
+        }
+        Input::Wheel(w) => match w.n {
+            0 => None,
+            n => Some(Got::Button(if n > 0 { Bind::WheelUp } else { Bind::WheelDown })),
+        },
+        Input::Tap(p, ..) => {
+            // (Its release must not reach the game.)
+            s.mouse_blocked = p != 3;
+            (p == 0).then_some(Got::Tap)
+        }
+        _ => return false,
+    };
+    if let Some(got) = got {
+        custom_got(s, got, frame, now);
+    }
+    true
+}
+
+/// "Customize controls" (customize.rs).
+fn custom_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
+    let connected = pads(h) > 0 || actions::forced_device().is_some();
+    if custom_step(s, connected, frame, now).close {
+        log_input(|| format!("customize: closed, frame {frame}"));
+        settings::write_now();
+        s.custom_on = false;
+        s.set.stale = true;
+        s.set.hold.spend();
+    }
+    play_taps(h, c, s, frame);
+}
+
+/// One pass of the page.
+fn custom_step(s: &mut State, connected: bool, frame: u64, now: f64) -> customize::Did {
+    let Some(mut page) = s.custom.take() else { return customize::Did::default() };
+    if page.waits() {
+        let (other, moving) = match s.binds.controller.stick() {
+            // (Not what a finger on the Deck's trackpad does to the stick.)
+            _ if trackpad::on_stick() => ((0.0, 0.0), s.stick),
+            Stick::Left => (s.rstick, s.stick),
+            Stick::Right => (s.stick, s.rstick),
+        };
+        let got = page.trigger(s.lt, s.rt).or_else(|| page.stick(other, moving));
+        let gone = page.tab() == Set::Controller && !connected;
+        let got = got.or((gone || page.late(now)).then_some(Got::Cancel));
+        let far = |(x, y): (f32, f32)| x.abs().max(y.abs());
+        let buttons = if page.tab() == Set::Controller { s.pad.iter().filter(|b| !matches!(b, Button::Misc1 | Button::Guide)).count() } else { s.keys.len() + s.mouse.len() };
+        // (Misc1: on a Deck a thumb resting on a stick.)
+        page.held(buttons, s.lt.max(s.rt), far(other).max(far(moving)));
+        s.custom = Some(page);
+        if let Some(got) = got {
+            custom_got(s, got, frame, now);
+        }
+        return customize::Did::default();
+    }
+    quiet_page(s, now);
+    let r = page.rect();
+    stick_pointer(s, now, Some((r[0] + r[2] / 2.0, r[1] + r[3] / 2.0)));
+    let (x, y) = menu_dir(s);
+    let y = nav_to(s, (0, y), now).map_or(0, |d| d.1);
+    let mut press = |name, keys: &[K], pad: &[Button]| {
+        let is = down(s, keys, pad);
+        pressed(s, name, is)
+    };
+    let confirm = press("over_confirm", &[K::Return, K::KpEnter, K::Space], &[Button::A]);
+    // (On its own: the press that says No in the question must not clear next.)
+    let backspace = press("custom_backspace", &[K::Backspace], &[]);
+    let backspace_clears = customize::backspace_clears(glyphs::mac_keys(), page.asking());
+    let clear = press("custom_clear", &[K::Delete], &[Button::X]) | (backspace && backspace_clears);
+    let default = press("custom_default", &[K::R], &[Button::Y]);
+    let tab = press("over_next", &[K::E], &[Button::RightShoulder]) as i32 - press("over_prev", &[K::Q], &[Button::LeftShoulder]) as i32;
+    let back = press("over_back", &[K::Escape], &[Button::B]) | (backspace && !backspace_clears);
+    let own = |p: Press| customize::Press { touch: p.touch, from: p.from, at: p.at, top: p.top, on_bar: p.on_bar };
+    let asks = customize::Asks {
+        x,
+        y,
+        confirm,
+        clear,
+        default,
+        tab,
+        back: back | std::mem::take(&mut s.right_back),
+        wheel: std::mem::take(&mut s.wheel).n,
+        hover: s.hover.take(),
+        pointer: pointer(s).filter(|_| s.mouse_at.is_some()),
+        scheme: s.scheme,
+        down: s.press.map(own),
+        released: s.released.take().map(own),
+        pads: connected,
+    };
+    let did = page.input(&asks, now);
+    s.custom = Some(page);
+    if did.pressed {
+        press_sound(s, frame);
+    } else if did.moved {
+        move_sound(s, frame);
+    }
+    if did.spend || did.close {
+        spend_page(s, now);
+    }
+    did
+}
+
 /// The volume sounds at most this often while it is held or dragged (s).
 const VOLUME_SOUND: f64 = 0.15;
 
@@ -1842,6 +2126,7 @@ fn over_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, now: f64) {
     let Some(which) = s.over else { return };
     s.any_press = false;
     let box_at = match which {
+        Over::Settings if s.custom_on => return custom_input(h, c, s, frame, now),
         Over::Settings => return settings_input(h, c, s, frame, now),
         Over::Quit => (if s.quit_yes { 285.0 } else { 195.0 }, 176.0),
         Over::Achievements => {
@@ -2077,7 +2362,7 @@ fn slider_touch(h: &Host, s: &mut State, phase: u32, at: Option<(f32, f32)>, win
 
 /// Where the pointer is, while it is drawn.
 fn pointer(s: &State) -> Option<(f32, f32)> {
-    let shown = !s.away && (s.pointer_on || s.scheme != Scheme::Controller);
+    let shown = !s.away && !capturing(s) && (s.pointer_on || s.scheme != Scheme::Controller);
     shown.then(|| s.mouse_at.unwrap_or(POINTER_START))
 }
 
@@ -2214,8 +2499,14 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     stick_pointer(s, now, s.focus);
     // The wheel, when the player gave it something to press here, does only that.
     let window = btns.iter().any(|b| is_primary(btns, b));
-    let turned = take_notch(s, &[Action::PrevPage, Action::NextPage, Action::Help, Action::Use, Action::Combine]);
+    // (In a window the action first; on the map the zoom may share it with an
+    // item's Use and Combine, which aren't there.)
     let acted = window && notch(s).is_some_and(|b| s.binds.keyboard.takes().any(|t| t == b));
+    if acted {
+        s.wheel = Notches::default();
+    }
+    let acts = [Action::PrevPage, Action::NextPage, Action::Help, Action::Use, Action::Combine];
+    let turned = take_notch(s, &acts[..if s.map.on { 3 } else { 5 }]);
     if s.map.on {
         map_input(s, frame, btns, now);
     }
@@ -2366,7 +2657,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     // checkmark / arrow, as A and Enter do.
     // (The player's action button, on a controller too, unless it is one the
     // menus need: B stays No.)
-    let action = bindings::SETS.into_iter().any(|set| s.binds.of(set).takes().any(|b| fresh(s, b, Group::Play)));
+    let action = bindings::SETS.into_iter().any(|set| s.binds.of(set).takes_now().any(|b| fresh(s, b, Group::Play)));
     if pressed(s, "window_action", action) || acted {
         if let Some(b) = btns.iter().find(|b| is_primary(btns, b)) {
             log_input(|| format!("menu: action {} ({}), frame {frame}", b.name, b.root));
@@ -2648,21 +2939,29 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     let over = s.over_fade.go(now, s.over_open);
     if over <= 0.0 && !s.over_open {
         s.over = None;
+        s.custom = None;
     }
     // (The pause menu's case, count and money would show under the page.)
     lyt::hide_strip(if s.over == Some(Over::Settings) { over } else { 0.0 });
     let under = 1.0 - over;
     let mut ui: Vec<crate::gfx::Ui> = actions::frame(s.scheme, &acts).into_iter().map(|u| u.faded(under)).collect();
     for b in take {
-        let (key, face) = if is_primary(btns, b) { ("E", "A") } else { ("Esc", "B") };
+        let key = match s.scheme {
+            _ if is_primary(btns, b) => glyphs::take(s.scheme),
+            Scheme::Controller => Glyph::Face("B"),
+            Scheme::Keyboard => Glyph::key("Esc"),
+        };
         let (cx, cy) = b.centre();
-        ui.extend(actions::prompt(s.scheme, key, face, (cx, cy + b.rect[3] / 2.0 + TAKE_KEY_GAP), TAKE_KEY));
+        ui.extend(key.at((cx, cy + b.rect[3] / 2.0 + TAKE_KEY_GAP), TAKE_KEY));
     }
     // The difficulty screen: each arrow's key beside it.
     if let Some([dec, inc]) = arrows {
         let cy = dec.centre().1;
-        ui.extend(actions::prompt_pad(s.scheme, "Q", actions::Pad::Pill("LB"), (dec.rect[0] - ARROW_KEY_GAP, cy), ARROW_KEY));
-        ui.extend(actions::prompt_pad(s.scheme, "E", actions::Pad::Pill("RB"), (inc.rect[0] + inc.rect[2] + ARROW_KEY_GAP, cy), ARROW_KEY));
+        for (a, x, side) in [(Action::PrevPage, dec.rect[0], -1.0), (Action::NextPage, inc.rect[0] + inc.rect[2], 1.0)] {
+            if let Some(g) = glyphs::action(s.scheme, a) {
+                ui.extend(actions::beside(&g, x, cy, ARROW_KEY_GAP, side, ARROW_KEY));
+            }
+        }
     }
     // The title: "Press any key" where the game's "Tap" was (lyt.rs).
     if let Some((r, fade)) = lyt::title_tap(frame) {
@@ -2679,12 +2978,15 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         use crate::gfx::Ui;
         ui.extend(focus.take().map(|r| Ui::Select(r, under)));
         ui.push(Ui::Rect([0.0, 0.0, 480.0, 320.0], crate::palette::rgba(crate::palette::INK, 0.6 * over)));
-        let (window, acts) = match which {
-            Over::Quit => (quit::ui(s.quit_yes), vec![Act::Select, Act::Back]),
-            Over::Achievements => (achievements_ui::list(&achievements::rows(), s.list, s.bar), vec![Act::Move, Act::Page, Act::Back]),
-            Over::Settings => (settings_ui::ui(&settings_view(h, s), s.set.sel, s.scheme), settings_ui::acts(s.set.sel)),
+        let bar = |acts: &[Act]| actions::frame(s.scheme, acts);
+        let window: Vec<Ui> = match which {
+            Over::Quit => quit::ui(quit::QUIT, s.quit_yes).into_iter().chain(bar(&[Act::Select, Act::Back])).collect(),
+            Over::Achievements => {
+                achievements_ui::list(&achievements::rows(), s.list, s.bar).into_iter().chain(bar(&[Act::Move, Act::Page, Act::Back])).collect()
+            }
+            Over::Settings => settings_draw(h, s, now),
         };
-        ui.extend(window.into_iter().chain(actions::frame(s.scheme, &acts)).map(|u| u.faded(over)));
+        ui.extend(window.into_iter().map(|u| u.faded(over)));
     }
     ui.extend(header(h));
     if let Some(g) = h.gfx.as_mut() {
@@ -2698,6 +3000,38 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         g.pointer = pointer(s);
         g.window.set_cursor(s.away);
     }
+}
+
+/// The Recomp settings page and "Customize controls", from one to the other over
+/// the same panel, each with its actions bar.
+fn settings_draw(h: &Host, s: &mut State, now: f64) -> Vec<crate::gfx::Ui> {
+    use crate::gfx::Ui;
+    let shown = s.custom_fade.go(now, s.custom_on);
+    if shown <= 0.0 && !s.custom_on {
+        s.custom = None;
+    }
+    let mut ui = settings_ui::plate();
+    let mut add = |a: f32, part: Vec<Ui>| ui.extend(part.into_iter().map(|u| u.faded(a)));
+    if shown < 1.0 {
+        let view = settings_view(h, s);
+        let page = settings_ui::ui(&view, s.set.sel, s.scheme);
+        add(1.0 - shown, page.into_iter().chain(actions::frame(s.scheme, &settings_ui::acts(&view, s.set.sel))).collect());
+    }
+    let Some(page) = s.custom.as_ref() else { return ui };
+    // The question over it: its box and bar give way.
+    let ask = s.ask_fade.go(now, page.asks());
+    add(shown, page.ui(now, 1.0 - ask));
+    if !page.asks() {
+        add(shown * (1.0 - ask), actions::frame(s.scheme, &page.acts()));
+    }
+    if ask > 0.0 {
+        add(shown * ask, vec![Ui::Rect([0.0, 0.0, 480.0, 320.0], crate::palette::rgba(crate::palette::INK, 0.6))]);
+        add(shown * ask, page.question_ui());
+        if page.asks() {
+            add(shown * ask, actions::frame(s.scheme, &page.acts()));
+        }
+    }
+    ui
 }
 
 /// What B / Esc presses: the back button, else a dialog's No, else a
@@ -2730,10 +3064,14 @@ fn gameplay_ui(h: &mut Host, s: &mut State) {
     }
     let mut ui = Vec::new();
     // Top left: the game's "?" with F1 / View under it (the controls
-    // picture).
+    // picture). Neither when the player gave it no button.
     let (c, r) = (HELP_AT, HELP_SIZE / 2.0);
-    ui.push(crate::gfx::Ui::Icon([c.0 - r, c.1 - r, HELP_SIZE, HELP_SIZE], crate::textures::ICON_HELP, HELP_TINT));
-    ui.extend(actions::prompt_pad(s.scheme, "F1", actions::Pad::View, (c.0, c.1 + r + HELP_KEY_GAP), HELP_KEY));
+    if let Some(g) = glyphs::action(s.scheme, Action::Picture) {
+        ui.push(crate::gfx::Ui::Icon([c.0 - r, c.1 - r, HELP_SIZE, HELP_SIZE], crate::textures::ICON_HELP, HELP_TINT));
+        // (A wide key stays on the screen.)
+        let x = c.0.max(g.w() / 2.0 * HELP_KEY / glyphs::PROMPT + 2.0);
+        ui.extend(g.at((x, c.1 + r + HELP_KEY_GAP), HELP_KEY));
+    }
     // Looking through a scope: it zooms (the controls are on the picture).
     let zoom = s.zoom_bar.go(h.ui.now(), player::scoped());
     if zoom > 0.0 {
@@ -2817,9 +3155,10 @@ pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
 /// The hidden back and store buttons can't be clicked by accident: a press on
 /// one is dropped, with its moves and its release.
 fn blocked(s: &mut State, phase: u32, at: Option<(f32, f32)>, frame: u64) -> bool {
-    if phase == 0 && !player::in_gameplay(frame) {
+    if phase == 0 {
+        // (A new press: what an earlier one left, a window that opened, is over.)
         let on_back = |b: &lyt::Btn| (b.name == lyt::BACK || b.name == lyt::STORE) && b.enabled && at.is_some_and(|q| inside(b.rect, q));
-        s.mouse_blocked = lyt::buttons().iter().any(on_back);
+        s.mouse_blocked = !player::in_gameplay(frame) && lyt::buttons().iter().any(on_back);
     }
     let b = s.mouse_blocked;
     if phase == 3 {
@@ -2836,8 +3175,12 @@ fn own_press(s: &mut State, touch: bool, phase: u32, at: Option<(f32, f32)>) -> 
     if phase == 0 {
         let entry = || lyt::buttons().iter().any(|b| b.name == lyt::SETTINGS && b.enabled && inside(b.rect, at));
         let own = s.over_open || s.button_on && inside(achievements_ui::BUTTON_RECT, at) || s.map.on && map::button_at(at) != 0 || entry();
-        let on_bar = s.over_open && s.over == Some(Over::Achievements) && achievements_ui::on_bar(at, achievements::LIST.len());
-        s.press = own.then_some(Press { touch, from: at, at, top: s.list.top, on_bar });
+        let custom = s.custom.as_ref().filter(|_| s.over_open && s.custom_on);
+        let (on_bar, top) = match custom {
+            Some(page) => (customize::on_bar(page.tab(), at), page.top()),
+            None => (s.over_open && s.over == Some(Over::Achievements) && achievements_ui::on_bar(at, achievements::LIST.len()), s.list.top),
+        };
+        s.press = own.then_some(Press { touch, from: at, at, top, on_bar });
         return s.press.is_some();
     }
     let Some(p) = s.press.as_mut() else { return false };
@@ -2928,7 +3271,7 @@ fn mouse_fires(s: &mut State, b: Mouse, in_game: bool) -> bool {
     let set = Set::Keyboard;
     let fires = in_game && s.binds.of(set).has(Action::Fire, Bind::Mouse(b));
     if fires && (mouse_aiming(s) || !s.aims[set as usize].down && aim_down(s, set)) {
-        s.mouse_fire = Some(b);
+        s.mouse_fire.insert(b);
         return true;
     }
     false
@@ -2962,6 +3305,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     bindings::test_change(frame, now);
     take_bindings(s);
     for e in events {
+        if capturing(s) && custom_event(s, &e, frame, now) {
+            continue;
+        }
         match e {
             Input::Key(k, true, _) => {
                 INPUT_LOG.lock().unwrap().keys += 1;
@@ -3018,7 +3364,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     mouse_fires(s, b, in_game);
                 } else {
                     s.mouse.remove(&b);
-                    s.mouse_fire = s.mouse_fire.filter(|&f| f != b);
+                    s.mouse_fire.remove(&b);
                 }
                 if b == Mouse::Right {
                     // A new press in a menu: back (one held from gameplay isn't).
@@ -3075,9 +3421,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 // Left click while the mouse aims (or with the knife out):
                 // fire / slash, if it is still a fire button.
                 if p == 0 && mouse_fires(s, Mouse::Left, player::in_gameplay(frame)) {
-                } else if s.mouse_fire == Some(Mouse::Left) {
+                } else if s.mouse_fire.contains(&Mouse::Left) {
                     if p == 3 {
-                        s.mouse_fire = None;
+                        s.mouse_fire.remove(&Mouse::Left);
                     }
                 } else if p != 3 && player::in_gameplay(frame) {
                     // Captured (no cursor): a click doesn't touch the HUD. (A
@@ -3110,12 +3456,15 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             Input::Focus(on) => {
                 log_input(|| format!("window {} the keyboard focus, frame {frame}", if on { "got" } else { "lost" }));
                 s.away = !on;
+                if capturing(s) {
+                    custom_got(s, Got::Cancel, frame, now);
+                }
                 s.pause_ask = !on && may_pause() && player::in_gameplay(frame);
                 if !on {
                     // Nothing stays held while another window has the keys.
                     s.keys.clear();
                     s.mouse.clear();
-                    s.mouse_fire = None;
+                    s.mouse_fire.clear();
                     toggle_off(s, Set::Keyboard);
                     s.mouse_blocked = false;
                     s.right_back = false;
@@ -3141,6 +3490,9 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                     log_input(|| format!("gameplay: controller unplugged, frame {frame}"));
                     s.pause_ask = true;
                 }
+                if capturing(s) {
+                    custom_got(s, Got::Cancel, frame, now);
+                }
                 notice::disconnected(pads(h), now);
                 let_go_pad(s);
                 pad_let_go(h, c, s, ClickBy::Trackpad, frame);
@@ -3160,10 +3512,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
     if c.halt != 0 || h.gfx.is_none() {
         return;
     }
-    s.stale_keys.retain(|k| s.keys.contains(k));
-    s.stale_pad.retain(|b| s.pad.contains(b));
-    let stale = std::mem::take(&mut s.stale_in);
-    s.stale_in = stale.into_iter().filter(|&b| held(s, b, Group::Play)).collect();
+    note_let_go(s, now);
     if !down(s, &[], &[Button::A]) {
         pad_let_go(h, c, s, ClickBy::A, frame);
     }
@@ -3193,6 +3542,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
             s.over_open = false;
             s.over = None;
             s.over_fade = Default::default();
+            (s.custom, s.custom_on) = (None, false);
             lyt::hide_strip(0.0);
         }
         s.zoom_bar = Fade::default();
@@ -3306,5 +3656,290 @@ mod tests {
         assert!(blocked(&mut s, 3, None, 0));
         assert!(!blocked(&mut s, 0, None, 0));
         assert!(!blocked(&mut s, 3, None, 0));
+        // A window that opened by key left it: the next press counts.
+        s.mouse_blocked = true;
+        assert!(!blocked(&mut s, 0, None, 0) && !blocked(&mut s, 3, None, 0));
+    }
+
+    #[test]
+    fn stick_tilted_for_a_button_does_nothing_until_let_go() {
+        let mut s = State { stick: (0.0, 1.0), rstick: (0.0, -1.0), stick_spent: [Some(1.0); 2], menu_t: 1.0, ..Default::default() };
+        stick_pointer(&mut s, 1.1, None);
+        assert_eq!((menu_dir(&s), s.pointer_on, s.hover), ((0, 0), false, None));
+        // The D-pad does.
+        s.pad.insert(Button::DPadUp);
+        assert_eq!(menu_dir(&s), (0, -1));
+        // On its way back it is still spent, in the middle not.
+        stick_let_go(&mut s.stick_spent[0], (0.0, 0.7), 2.0);
+        stick_let_go(&mut s.stick_spent[0], (0.0, 0.35), 2.1);
+        assert_eq!(s.stick_spent[0], Some(2.0));
+        stick_let_go(&mut s.stick_spent[0], (0.0, 0.0), 2.2);
+        assert_eq!(s.stick_spent, [None, Some(1.0)]);
+        // One that rests off the middle, after a moment.
+        stick_let_go(&mut s.stick_spent[1], (0.3, 0.0), 1.2);
+        assert!(s.stick_spent[1].is_some());
+        stick_let_go(&mut s.stick_spent[1], (0.3, 0.0), 1.4);
+        assert!(s.stick_spent[1].is_none());
+        stick_pointer(&mut s, 1.5, None);
+        assert!(s.pointer_on);
+    }
+
+    /// Customize controls with the box on an action's first button.
+    fn customizing(set: Set, on: Action, waits: bool) -> State {
+        let scheme = if set == Set::Controller { Scheme::Controller } else { Scheme::Keyboard };
+        let mut s = State { scheme, custom_on: true, over_open: true, menu_t: 1.0, custom: Some(customize::Page::at_action(set, on)), ..Default::default() };
+        if waits {
+            let k = if set == Set::Controller { Some(Button::A) } else { None };
+            s.pad.extend(k);
+            s.keys.extend(k.is_none().then_some(K::Return));
+            assert!(custom_step(&mut s, true, 0, 1.0).spend && capturing(&s));
+            (s.pad, s.keys) = Default::default();
+            custom_step(&mut s, true, 0, 2.0);
+        }
+        s
+    }
+
+    /// Something happens to the input, then a pass of the page.
+    fn pass(s: &mut State, now: f64, what: &[Input]) -> customize::Did {
+        for e in what {
+            if capturing(s) && custom_event(s, e, 0, now) {
+                continue;
+            }
+            // (As `pump` does.)
+            match *e {
+                Input::Key(k, true, _) => _ = s.keys.insert(k),
+                Input::Key(k, false, _) => _ = s.keys.remove(&k),
+                Input::Pad(b, true, d) => {
+                    s.pad.insert(b);
+                    s.pad_kind.insert(b, d);
+                }
+                Input::Pad(b, false, _) => _ = s.pad.remove(&b),
+                Input::MouseButton(b, true) => {
+                    s.mouse.insert(b);
+                    s.right_back = b == Mouse::Right;
+                }
+                Input::MouseButton(b, false) => _ = s.mouse.remove(&b),
+                Input::Wheel(w) => s.wheel = w,
+                Input::Axis(a, v) => axis(s, a, v),
+                Input::Mouse(p, x, y) => {
+                    if p == 0 { s.mouse.insert(Mouse::Left); }
+                    if p == 3 { s.mouse.remove(&Mouse::Left); }
+                    own_press(s, false, p, Some((x, y)));
+                }
+                Input::Tap(p, x, y) => _ = own_press(s, true, p, Some((x, y))),
+                _ => unreachable!(),
+            }
+        }
+        note_let_go(s, now);
+        custom_step(s, true, 0, now)
+    }
+
+    fn pad(b: Button) -> Input {
+        Input::Pad(b, true, actions::Device::Xbox)
+    }
+
+    fn key(k: K) -> Input {
+        Input::Key(k, true, false)
+    }
+
+    /// "Press a button": a second press with the one it took, before or after it,
+    /// in the same pass or the next, does nothing until it is let go.
+    #[test]
+    fn one_press_at_a_time_on_the_customize_page() {
+        let notch = || Input::Wheel(Notches { n: -1, ..Default::default() });
+        let stick = |a| Input::Axis(a, 32767);
+        let by_pad = || vec![pad(Button::X), pad(Button::Y), pad(Button::B), pad(Button::LeftShoulder), pad(Button::DPadDown), stick(Axis::LeftY), stick(Axis::RightX), stick(Axis::TriggerRight), key(K::Delete), Input::MouseButton(Mouse::Right, true)];
+        let by_keys = || vec![key(K::Delete), key(K::Backspace), key(K::R), key(K::Q), key(K::Down), key(K::Return), notch(), Input::MouseButton(Mouse::Right, true), pad(Button::X), pad(Button::B)];
+        // What the action has now, so nothing is changed; the others.
+        let sets = [
+            (Set::Controller, Action::Act, pad(Button::A), by_pad()),
+            (Set::Controller, Action::Aim, stick(Axis::TriggerLeft), by_pad()),
+            (Set::Controller, Action::ZoomIn, Input::Axis(Axis::RightY, -32767), by_pad()),
+            (Set::Keyboard, Action::Act, key(K::E), by_keys()),
+            (Set::Keyboard, Action::Aim, Input::MouseButton(Mouse::Right, true), by_keys()),
+            (Set::Keyboard, Action::ZoomIn, Input::Wheel(Notches { n: 1, ..Default::default() }), by_keys()),
+        ];
+        for (set, on, taken, others) in sets {
+            for other in others {
+                for gap in [0, 1] {
+                    // (A trigger or a stick is looked at after the pass's
+                    // buttons: the button would be the one it takes. After a
+                    // notch nothing is held: what comes later is a new press.)
+                    if gap == 0 && matches!(taken, Input::Axis(..)) || gap == 1 && matches!(taken, Input::Wheel(..)) {
+                        continue;
+                    }
+                    let mut s = customizing(set, on, true);
+                    let was = s.custom.as_ref().unwrap().rect();
+                    let mut dids = Vec::new();
+                    if gap == 0 {
+                        dids.push(pass(&mut s, 2.1, &[taken.clone(), other.clone()]));
+                    } else {
+                        dids.push(pass(&mut s, 2.1, &[taken.clone()]));
+                        dids.push(pass(&mut s, 2.116, &[other.clone()]));
+                    }
+                    assert!(!capturing(&s), "{taken:?}");
+                    // Held on, long after.
+                    for i in 0..60 {
+                        dids.push(pass(&mut s, 2.13 + i as f64 / 60.0, &[]));
+                    }
+                    let page = s.custom.as_ref().unwrap();
+                    assert!(dids.iter().all(|d| *d == customize::Did::default()) && page.rect() == was && !s.pointer_on, "{taken:?} and {other:?}, {gap}: {dids:?}");
+                }
+            }
+        }
+        // A press that was let go counts again, and so does a new one beside a
+        // button that is stuck.
+        let mut s = customizing(Set::Controller, Action::Act, true);
+        pass(&mut s, 2.1, &[pad(Button::A), pad(Button::LeftShoulder)]);
+        let up = |b| Input::Pad(b, false, actions::Device::Xbox);
+        pass(&mut s, 2.2, &[up(Button::LeftShoulder), up(Button::A)]);
+        assert_eq!(pass(&mut s, 2.22, &[pad(Button::RightShoulder)]).moved, true);
+        let mut s = customizing(Set::Controller, Action::Act, true);
+        pass(&mut s, 2.1, &[pad(Button::A)]);
+        pass(&mut s, 2.7, &[]);
+        assert!(pass(&mut s, 2.8, &[pad(Button::RightShoulder)]).moved);
+    }
+
+    /// The other order: a press it doesn't take, then the one it takes; a refused
+    /// one with another; and the press that begins the wait.
+    #[test]
+    fn the_press_before_and_the_refused_one() {
+        // (On the controllers' page a key isn't taken.)
+        let mut s = customizing(Set::Controller, Action::Act, true);
+        pass(&mut s, 2.1, &[key(K::Delete), pad(Button::A)]);
+        assert!(!capturing(&s) && pass(&mut s, 2.12, &[]) == customize::Did::default());
+        // Refused, with another in the same pass or the next, even a cancel.
+        for second in [K::E, K::Escape] {
+            let mut s = customizing(Set::Keyboard, Action::Act, true);
+            pass(&mut s, 2.1, &[key(K::LAlt), key(second)]);
+            pass(&mut s, 2.12, &[]);
+            assert!(capturing(&s), "{second:?}");
+            // Let go and pressed again: it counts.
+            pass(&mut s, 2.2, &[Input::Key(K::LAlt, false, false), Input::Key(second, false, false)]);
+            pass(&mut s, 2.3, &[key(second)]);
+            assert!(!capturing(&s), "{second:?}");
+        }
+        // A cancel, and what comes with it.
+        let mut s = customizing(Set::Controller, Action::Act, true);
+        assert_eq!(pass(&mut s, 2.1, &[pad(Button::Start), pad(Button::X)]), customize::Did::default());
+        assert_eq!((capturing(&s), pass(&mut s, 2.12, &[pad(Button::B)])), (false, customize::Did::default()));
+        // The instant it begins: B, X, right click, a step or a tab with A; Start after it.
+        for other in [pad(Button::B), pad(Button::X), pad(Button::Y), pad(Button::RightShoulder), pad(Button::DPadDown), Input::MouseButton(Mouse::Right, true)] {
+            let mut s = customizing(Set::Controller, Action::Act, false);
+            let was = s.custom.as_ref().unwrap().rect();
+            let did = pass(&mut s, 2.0, &[other.clone(), pad(Button::A)]);
+            assert!(did.spend && !did.close && capturing(&s) && s.custom.as_ref().unwrap().rect() == was, "{other:?} {did:?}");
+            pass(&mut s, 2.02, &[pad(Button::Start)]);
+            assert!(capturing(&s), "{other:?}");
+        }
+        // Held longer, a stuck button doesn't keep the way out shut.
+        let mut s = customizing(Set::Controller, Action::Act, false);
+        pass(&mut s, 2.0, &[pad(Button::A)]);
+        pass(&mut s, 2.8, &[pad(Button::Start)]);
+        assert!(!capturing(&s));
+    }
+
+    /// Clicks and taps with a press that is taken; a click with the right button.
+    #[test]
+    fn a_click_with_another_press() {
+        let up = |b| Input::Pad(b, false, actions::Device::Xbox);
+        for click in [Input::Mouse, Input::Tap] {
+            // Outside the panel: that would close the page.
+            let mut s = customizing(Set::Controller, Action::Act, true);
+            assert_eq!(pass(&mut s, 2.1, &[pad(Button::A), click(0, 2.0, 2.0)]), customize::Did::default());
+            assert_eq!(pass(&mut s, 2.12, &[up(Button::A)]), customize::Did::default());
+            assert_eq!(pass(&mut s, 2.14, &[click(3, 2.0, 2.0)]), customize::Did::default());
+            let mut s = customizing(Set::Controller, Action::Act, true);
+            pass(&mut s, 2.1, &[pad(Button::A)]);
+            assert_eq!(pass(&mut s, 2.12, &[click(0, 2.0, 2.0), click(3, 2.0, 2.0)]), customize::Did::default());
+            // On its own it does.
+            pass(&mut s, 2.2, &[up(Button::A)]);
+            assert!(pass(&mut s, 2.3, &[click(0, 2.0, 2.0), click(3, 2.0, 2.0)]).close);
+        }
+        let mut s = customizing(Set::Keyboard, Action::Act, false);
+        let r = s.custom.as_ref().unwrap().rect();
+        let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+        let did = pass(&mut s, 2.0, &[Input::Mouse(0, x, y), Input::Mouse(3, x, y), Input::MouseButton(Mouse::Right, true)]);
+        assert!(did.spend && !did.close && capturing(&s), "{did:?}");
+    }
+
+    /// The press that answers the reset question isn't the page's behind it.
+    #[test]
+    fn an_answer_is_not_for_the_page_behind() {
+        for (answer, scheme) in [(pad(Button::B), Scheme::Controller), (pad(Button::A), Scheme::Controller), (key(K::Backspace), Scheme::Keyboard), (key(K::Escape), Scheme::Keyboard)] {
+            for other in [pad(Button::B), pad(Button::DPadUp), pad(Button::LeftShoulder), key(K::Escape), key(K::Up), key(K::Q), Input::MouseButton(Mouse::Right, true)] {
+                for gap in [0, 1] {
+                    let mut s = State { scheme, custom_on: true, over_open: true, menu_t: 1.0, custom: Some(customize::Page::with_question(scheme)), ..Default::default() };
+                    let mut v = vec![answer.clone()];
+                    v.extend((gap == 0).then(|| other.clone()));
+                    let first = pass(&mut s, 2.0, &v);
+                    assert!(first.spend && !first.close, "{answer:?} {other:?} {first:?}");
+                    let was = s.custom.as_ref().unwrap().rect();
+                    let v: Vec<Input> = (gap == 1).then(|| other.clone()).into_iter().collect();
+                    for i in 1..60 {
+                        assert_eq!(pass(&mut s, 2.0 + i as f64 / 60.0, if i == 1 { &v } else { &[] }), customize::Did::default(), "{answer:?} {other:?}, {gap}");
+                    }
+                    let page = s.custom.as_ref().unwrap();
+                    assert!(!page.asking() && page.rect() == was);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn second_fire_button_let_go_keeps_firing() {
+        let mut s = State::default();
+        let mut b = Bindings::default();
+        b.keyboard.put(Action::Fire, 1, Bind::Mouse(Mouse::Side1)).unwrap();
+        s.binds = std::sync::Arc::new(b);
+        s.mouse.insert(Mouse::Right);
+        for m in [Mouse::Left, Mouse::Side1] {
+            s.mouse.insert(m);
+            assert!(mouse_fires(&mut s, m, true));
+        }
+        s.mouse_fire.remove(&Mouse::Side1);
+        assert!(!s.mouse_fire.is_empty());
+        s.mouse_fire.remove(&Mouse::Left);
+        assert!(s.mouse_fire.is_empty());
+    }
+
+    /// The Deck's left trackpad tapped where the aim is, and what lowers a
+    /// toggled aim's gun: the game (it stays off) or the port, just before it was
+    /// switched on again (it comes up again). One test: the player's state is
+    /// one for all.
+    #[test]
+    fn toggled_aim() {
+        let mut s = State::default();
+        let mut b = Bindings::default();
+        b.controller.put(Action::Aim, 0, Bind::Button(Button::DPadUp)).unwrap();
+        s.binds = std::sync::Arc::new(b.clone());
+        let tap = Some(Button::DPadUp);
+        player::set_state(0);
+        // Held, a tap is no aim.
+        assert!(!aim_buttons(&mut s, tap, true, false, 1.0));
+        b.controller.choose_aim_mode(AimMode::Toggle);
+        s.binds = std::sync::Arc::new(b);
+        assert!(!aim_buttons(&mut s, Some(Button::DPadDown), true, false, 1.0));
+        assert!(aim_buttons(&mut s, tap, true, false, 1.0) && s.aims[0].on);
+        player::set_state(2);
+        assert!(!toggle_check(&mut s, true, 1.2) && s.aims[0].seen);
+        // The game lowers it: off, and no asking again.
+        player::set_state(3);
+        assert!(!toggle_check(&mut s, false, 1.3) && !s.aims[0].on);
+        player::set_state(0);
+        assert!(!toggle_check(&mut s, false, 1.4));
+        // Off and on again while the gun is still up: it was asked to go down.
+        player::set_state(2);
+        s.lowering = 2.3;
+        assert!(aim_buttons(&mut s, tap, true, true, 2.05) && !s.aims[0].seen);
+        assert!(!toggle_check(&mut s, true, 2.1));
+        player::set_state(3);
+        assert!(!toggle_check(&mut s, false, 2.15) && s.aims[0].on);
+        player::set_state(0);
+        assert!(toggle_check(&mut s, false, 2.4) && s.aims[0].on);
+        // Switched off with a tap.
+        s.aim_held = true;
+        assert!(!aim_buttons(&mut s, tap, true, true, 3.0) && !s.aims[0].on && s.lower);
+        player::set_state(u32::MAX);
     }
 }

@@ -217,6 +217,8 @@ don't have it. Delete it, or a line in it, to use the page instead. The command 
 
 ## Controls
 
+These are the defaults. **Options > Recomp settings > Customize controls** changes every button and key, and sets Aim to hold or toggle; the prompts and the controls picture follow. (On a Mac the delete key clears a button on that page; Esc goes back.)
+
 | Action | Keyboard / mouse | Controller |
 |---|---|---|
 | Move | W A S D, arrows | left stick |
@@ -281,7 +283,7 @@ is Back in menus) except close the controls picture.
 ## For developers
 
 How the recompiler, checker and native layer work, with every debug switch: `docs/DEVELOPMENT.md`. Design notes:
-`docs/DESIGN-CONTROLS.md` (controls and menus), `docs/DESIGN-SETTINGS.md` (Recomp settings),
+`docs/DESIGN-CONTROLS.md` (controls and menus), `docs/DESIGN-SETTINGS.md` (Recomp settings), `docs/DESIGN-REMAPPING.md` (Customize controls),
 `docs/DESIGN-ACHIEVEMENTS-UI.md` and `docs/ACHIEVEMENTS.md` (achievements). Handoffs:
 `docs/HANDOFF-THIRD-PERSON-SHOOTER.md` (mouse aim, the captured cursor), `docs/HANDOFF-MESSAGE-WINDOWS-AND-LISTS.md`
 (take / message windows, list scrolling), `docs/HANDOFF-FROM-REVS.md` (what came from the RE:VS port).

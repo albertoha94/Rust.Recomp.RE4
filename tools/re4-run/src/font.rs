@@ -122,6 +122,11 @@ impl Font {
         self.glyphs.get(&c).or_else(|| self.glyphs.get(&'?')).copied()
     }
 
+    /// It has a glyph of its own.
+    pub fn has(&self, c: char) -> bool {
+        self.glyphs.contains_key(&c)
+    }
+
     /// Width of `text` with cells `size` points high.
     pub fn width(&self, text: &str, size: f32) -> f32 {
         let k = size / self.cell_h;

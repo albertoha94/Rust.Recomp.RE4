@@ -14,8 +14,11 @@ pub fn button_at(p: (f32, f32)) -> Option<bool> {
     BUTTONS.iter().position(|(_, r)| p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3]).map(|i| i == 1)
 }
 
-/// The dialog with the box on No or Yes.
-pub fn ui(yes: bool) -> Vec<Ui> {
+/// The question on the main menu.
+pub const QUIT: &str = "Quit game?";
+
+/// A question with the box on No or Yes (customize.rs asks with it too).
+pub fn ui(question: &str, yes: bool) -> Vec<Ui> {
     let [x, y, w, h] = PANEL;
     let line = rgba(ACCENT_HI, 1.0);
     let centred = |text: &str, cx: f32, cy: f32, size: f32| Ui::Label((cx - label_width(text, size) / 2.0, cy), text.into(), size, rgba(WHITE, 1.0));
@@ -23,7 +26,7 @@ pub fn ui(yes: bool) -> Vec<Ui> {
         Ui::Rect(PANEL, rgba(INK, 0.95)),
         Ui::Rect([x, y, w, 1.0], line),
         Ui::Rect([x, y + h - 1.0, w, 1.0], line),
-        centred("Quit game?", x + w / 2.0, 133.0, 21.0),
+        centred(question, x + w / 2.0, 133.0, 21.0),
         Ui::Rect([156.0, 148.0, 168.0, 1.0], rgba(ACCENT_HI, 0.5)),
     ];
     for (name, r) in BUTTONS {

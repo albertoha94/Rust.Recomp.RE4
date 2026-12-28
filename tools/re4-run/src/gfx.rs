@@ -95,7 +95,7 @@ pub struct Badge {
 }
 
 /// One of the port's own menu parts, in landscape game points.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub enum Ui {
     /// Filled rectangle (x, y, w, h), RGBA.
     Rect([f32; 4], [f32; 4]),
@@ -801,7 +801,7 @@ impl Gfx {
         }
         // The interact prompt's key comes and goes with the game's icon.
         if let Some(c) = crate::lyt::event_key(self.frames - self.extra as u64) {
-            ui.extend(crate::actions::prompt(scheme, "E", "A", c, crate::lyt::ICON_KEY));
+            ui.extend(crate::actions::prompt(scheme, crate::bindings::Action::Act, c, crate::lyt::ICON_KEY));
         }
         ui.extend(self.ui.iter().cloned());
         let (mut fbo, mut tex) = (self.present_fbo, self.present_tex);

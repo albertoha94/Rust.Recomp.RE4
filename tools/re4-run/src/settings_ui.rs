@@ -11,9 +11,12 @@ use crate::laser;
 use crate::palette::{rgba, ACCENT, ACCENT_HI, FACE, INK, PLATE, WHITE};
 use crate::settings::{self, From, Key, KEYS};
 
-/// The rows: KEYS in their order, then "Reset to defaults".
+/// The rows: KEYS in their order, then the two buttons under them, side by side:
+/// "Customize controls" (customize.rs) and "Reset to defaults".
 pub const VOLUME: usize = 5;
-pub const RESET: usize = KEYS.len();
+const ROWS: usize = KEYS.len();
+pub const CUSTOMIZE: usize = ROWS;
+pub const RESET: usize = ROWS + 1;
 
 /// The panel; the rows, the first one and from one to the next.
 pub const PANEL: [f32; 4] = [40.0, 6.0, 400.0, 288.0];
@@ -28,8 +31,9 @@ const TRACK_X: f32 = 270.0;
 const TRACK_W: f32 = 100.0;
 /// Its touch area goes this much further on both sides.
 const TRACK_MORE: f32 = 8.0;
-const RESET_AT: [f32; 4] = [165.0, 236.5, 150.0, 23.5];
-const RESET_TOUCH: [f32; 4] = [165.0, 234.0, 150.0, 29.0];
+const BUTTONS_AT: [[f32; 4]; 2] = [[56.0, 236.5, 178.0, 23.5], [246.0, 236.5, 178.0, 23.5]];
+/// A button's touch area is this much higher and lower.
+const BUTTON_MORE: f32 = 2.75;
 /// One step of the volume.
 const VOLUME_STEP: i32 = 5;
 
@@ -61,14 +65,15 @@ impl View {
     pub fn enabled(&self, row: usize) -> bool {
         match row {
             0 => !self.gaming,
-            RESET => (0..RESET).any(|r| self.resets(r) && self.values[r] != KEYS[r].default()),
-            r => r < RESET && self.given[r].is_none(),
+            CUSTOMIZE => true,
+            RESET => (0..ROWS).any(|r| self.resets(r) && self.values[r] != KEYS[r].default()),
+            r => r < ROWS && self.given[r].is_none(),
         }
     }
 
     /// "Reset to defaults" is for this row too: no start option sets it.
     pub fn resets(&self, row: usize) -> bool {
-        self.enabled(row) && self.given[row].is_none()
+        row < ROWS && self.enabled(row) && self.given[row].is_none()
     }
 
     /// The first row that can be changed.
@@ -76,9 +81,23 @@ impl View {
         (0..=RESET).find(|&r| self.enabled(r))
     }
 
-    /// The next one above (-1) or below (1).
+    /// The next one above (-1) or below (1). The two buttons are one line: down
+    /// goes to the left one.
     pub fn next(&self, row: usize, dy: i32) -> Option<usize> {
-        if dy < 0 { (0..row).rev().find(|&r| self.enabled(r)) } else { (row + 1..=RESET).find(|&r| self.enabled(r)) }
+        match (dy < 0, row >= ROWS) {
+            (true, _) => (0..row.min(ROWS)).rev().find(|&r| self.enabled(r)),
+            (false, true) => None,
+            (false, false) => (row + 1..=CUSTOMIZE).find(|&r| self.enabled(r)),
+        }
+    }
+
+    /// The other button of the line, to the left (-1) or the right (1).
+    pub fn beside(&self, row: usize, dx: i32) -> Option<usize> {
+        match row {
+            CUSTOMIZE if dx > 0 => Some(RESET).filter(|&r| self.enabled(r)),
+            RESET if dx < 0 => Some(CUSTOMIZE),
+            _ => None,
+        }
     }
 
     /// The row's value after `n` steps to the right (left: negative). The
@@ -109,6 +128,7 @@ pub enum Part {
     /// A side of the switch: its value.
     Side(i32),
     Track,
+    Customize,
     Reset,
 }
 
@@ -122,8 +142,8 @@ fn row_rect(row: usize) -> [f32; 4] {
 
 /// Where the box goes around a row.
 pub fn box_rect(row: usize) -> [f32; 4] {
-    if row == RESET {
-        return RESET_AT;
+    if row >= ROWS {
+        return BUTTONS_AT[row - ROWS];
     }
     let [x, y, w, h] = row_rect(row);
     [x + 1.5, y + 1.5, w - 3.0, h - 3.0]
@@ -131,10 +151,11 @@ pub fn box_rect(row: usize) -> [f32; 4] {
 
 /// The row at a point of the screen, whether it can be changed or not.
 pub fn row_at(p: (f32, f32)) -> Option<usize> {
-    if inside(RESET_TOUCH, p) {
-        return Some(RESET);
+    let on = |[x, y, w, h]: [f32; 4]| inside([x, y - BUTTON_MORE, w, h + 2.0 * BUTTON_MORE], p);
+    if let Some(i) = BUTTONS_AT.into_iter().position(on) {
+        return Some(ROWS + i);
     }
-    (0..RESET).find(|&r| inside(row_rect(r), p))
+    (0..ROWS).find(|&r| inside(row_rect(r), p))
 }
 
 /// What is there to press at a point.
@@ -142,6 +163,7 @@ pub fn part_at(p: (f32, f32)) -> Option<(usize, Part)> {
     let row = row_at(p)?;
     let on = |x: f32, w: f32| p.0 >= x && p.0 < x + w;
     let part = match row {
+        CUSTOMIZE => Part::Customize,
         RESET => Part::Reset,
         VOLUME if on(TRACK_X - TRACK_MORE, TRACK_W + 2.0 * TRACK_MORE) => Part::Track,
         VOLUME => return None,
@@ -160,14 +182,14 @@ pub fn volume_at(x: f32) -> i32 {
 }
 
 /// The actions bar with the box on this row.
-pub fn acts(sel: Option<usize>) -> Vec<Act> {
-    let change = match sel {
-        None => return vec![Act::Back],
-        Some(VOLUME) => Act::Adjust,
-        Some(RESET) => Act::Select,
-        Some(_) => Act::Change,
-    };
-    vec![Act::Move, change, Act::Back]
+pub fn acts(view: &View, sel: Option<usize>) -> Vec<Act> {
+    match sel {
+        None => vec![Act::Back],
+        Some(VOLUME) => vec![Act::Move, Act::Adjust, Act::Back],
+        // (Left and right only while both can be chosen.)
+        Some(CUSTOMIZE | RESET) => vec![if view.enabled(RESET) { Act::MoveAll } else { Act::Move }, Act::Select, Act::Back],
+        Some(_) => vec![Act::Move, Act::Change, Act::Back],
+    }
 }
 
 fn name(row: usize) -> &'static str {
@@ -223,7 +245,8 @@ fn line(view: &View, sel: Option<usize>, scheme: Scheme) -> &'static str {
         Some(3) => "20 is the original. The game's speed stays the same.",
         Some(4) => "The beam and the dot when you aim.",
         Some(VOLUME) => "Music, effects and movies together.",
-        Some(RESET) => "Puts every setting on this page back.",
+        Some(CUSTOMIZE) => "Choose your own buttons and keys.",
+        Some(RESET) => "Puts every setting above back. Your buttons stay.",
         _ => "",
     }
 }
@@ -330,28 +353,38 @@ fn draw_row(ui: &mut Vec<Ui>, view: &View, row: usize) {
     arrow(ui, ARROWS[1], cy, false, all.last() != Some(&v));
 }
 
-/// The page with the box on `sel`.
-pub fn ui(view: &View, sel: Option<usize>, scheme: Scheme) -> Vec<Ui> {
+/// A button of the page, dimmed when it does nothing.
+pub fn button(ui: &mut Vec<Ui>, r: [f32; 4], text: &str, on: bool) {
+    let [x, y, w, h] = r;
+    let a = if on { 1.0 } else { 0.3 };
+    ui.push(Ui::RoundRect(r, 3.0, rgba(ACCENT_HI, a), rgba(ACCENT, a)));
+    ui.push(Ui::RoundRect([x + 1.0, y + 1.0, w - 2.0, h - 2.5], 2.2, rgba(FACE, 1.0), rgba(INK, 1.0)));
+    centred(ui, x + w / 2.0, y + h / 2.0 - 0.3, text, 14.5, rgba(WHITE, if on { 1.0 } else { 0.42 }));
+}
+
+/// The panel with its two lines: the same for this page and customize.rs's,
+/// which fade over it from one to the other.
+pub fn plate() -> Vec<Ui> {
     let [x, y, w, h] = PANEL;
-    let edge = rgba(ACCENT_HI, 1.0);
-    let divider = rgba(ACCENT_HI, 0.5);
-    let mut ui = vec![
+    let (edge, divider) = (rgba(ACCENT_HI, 1.0), rgba(ACCENT_HI, 0.5));
+    vec![
         Ui::Rect(PANEL, rgba(INK, 0.95)),
         Ui::Rect([x, y, w, 1.0], edge),
         Ui::Rect([x, y + h - 1.0, w, 1.0], edge),
-        Ui::Label((ROW[0], 20.5), "Recomp settings".into(), 17.0, rgba(WHITE, 1.0)),
         Ui::Rect([ROW[0], 32.5, ROW[2], 1.0], divider),
-    ];
-    for row in 0..RESET {
+        Ui::Rect([ROW[0], 266.0, ROW[2], 1.0], divider),
+    ]
+}
+
+/// The page on its panel, with the box on `sel`.
+pub fn ui(view: &View, sel: Option<usize>, scheme: Scheme) -> Vec<Ui> {
+    let mut ui = vec![Ui::Label((ROW[0], 20.5), "Recomp settings".into(), 17.0, rgba(WHITE, 1.0))];
+    for row in 0..ROWS {
         draw_row(&mut ui, view, row);
     }
-    let on = view.enabled(RESET);
-    let [x, y, w, h] = RESET_AT;
-    let a = if on { 1.0 } else { 0.3 };
-    ui.push(Ui::RoundRect(RESET_AT, 3.0, rgba(ACCENT_HI, a), rgba(ACCENT, a)));
-    ui.push(Ui::RoundRect([x + 1.0, y + 1.0, w - 2.0, h - 2.5], 2.2, rgba(FACE, 1.0), rgba(INK, 1.0)));
-    centred(&mut ui, x + w / 2.0, y + h / 2.0 - 0.3, "Reset to defaults", 14.5, rgba(WHITE, if on { 1.0 } else { 0.42 }));
-    ui.push(Ui::Rect([ROW[0], 266.0, ROW[2], 1.0], divider));
+    for (r, text) in [(CUSTOMIZE, "Customize controls"), (RESET, "Reset to defaults")] {
+        button(&mut ui, box_rect(r), text, view.enabled(r));
+    }
     ui.push(Ui::Label((ROW[0], 280.0), line(view, sel, scheme).into(), 12.5, rgba(WHITE, 0.9)));
     ui.extend(sel.map(|s| Ui::Select(box_rect(s), 1.0)));
     ui
@@ -367,24 +400,27 @@ mod tests {
     fn the_box_goes_over_what_can_be_changed() {
         let v = DEFAULTS;
         // All at their defaults: no Reset. No wrapping round.
-        assert_eq!((v.first(), v.next(0, -1), v.next(4, 1), v.next(5, 1)), (Some(0), None, Some(5), None));
+        assert_eq!((v.first(), v.next(0, -1), v.next(4, 1), v.next(5, 1)), (Some(0), None, Some(5), Some(CUSTOMIZE)));
+        assert_eq!((v.next(CUSTOMIZE, -1), v.next(CUSTOMIZE, 1), v.beside(CUSTOMIZE, 1), acts(&v, Some(CUSTOMIZE))[0]), (Some(5), None, None, Act::Move));
         let mut v = View { values: [1, 0, 0, 60, 2, 100], ..DEFAULTS };
-        assert_eq!((v.next(5, 1), v.next(RESET, -1), v.next(RESET, 1)), (Some(RESET), Some(5), None));
+        assert_eq!((v.next(5, 1), v.next(RESET, -1), v.next(RESET, 1)), (Some(CUSTOMIZE), Some(5), None));
+        assert_eq!((v.beside(CUSTOMIZE, 1), v.beside(CUSTOMIZE, -1), v.beside(RESET, -1), v.beside(RESET, 1)), (Some(RESET), None, Some(CUSTOMIZE), None));
+        assert_eq!(acts(&v, Some(RESET))[0], Act::MoveAll);
         // Set from outside: passed over; only those off their default: no Reset.
         v.given[4] = Some((2, From::Launcher));
         v.given[5] = Some((100, From::Start));
-        assert_eq!((v.next(3, 1), v.next(5, -1)), (None, Some(3)));
+        assert_eq!((v.next(3, 1), v.next(5, -1)), (Some(CUSTOMIZE), Some(3)));
         assert!(!v.enabled(RESET));
         // Gaming Mode.
         v.gaming = true;
         assert_eq!((v.first(), v.next(1, -1)), (Some(1), None));
         v.given = [Some((0, From::Start)); 6];
-        assert_eq!(v.first(), None);
+        assert_eq!(v.first(), Some(CUSTOMIZE));
         // Full screen is never dimmed by a start option, and Reset leaves it.
         v.gaming = false;
         v.values[0] = 0;
-        assert!(v.first() == Some(0) && v.next(0, 1).is_none() && !v.resets(0));
-        assert_eq!(acts(None), [Act::Back]);
+        assert!(v.first() == Some(0) && v.next(0, 1) == Some(CUSTOMIZE) && !v.resets(0));
+        assert_eq!(acts(&v, None), [Act::Back]);
     }
 
     #[test]
@@ -410,8 +446,8 @@ mod tests {
         assert_eq!(part_at((340.0, cy(3))), None);
         assert_eq!(part_at((320.0, cy(5))), Some((VOLUME, Part::Track)));
         assert_eq!(part_at((100.0, cy(5))), None);
-        assert_eq!(part_at((240.0, 235.0)), Some((RESET, Part::Reset)));
-        assert_eq!((row_at((100.0, cy(5))), row_at((100.0, 250.0)), row_at((20.0, cy(1)))), (Some(5), None, None));
+        assert_eq!((part_at((200.0, 235.0)), part_at((250.0, 235.0)), part_at((240.0, 245.0))), (Some((CUSTOMIZE, Part::Customize)), Some((RESET, Part::Reset)), None));
+        assert_eq!((row_at((100.0, cy(5))), row_at((100.0, 250.0)), row_at((20.0, cy(1)))), (Some(5), Some(CUSTOMIZE), None));
         assert_eq!((volume_at(0.0), volume_at(270.0), volume_at(320.4), volume_at(370.0), volume_at(400.0)), (0, 0, 50, 100, 100));
     }
 

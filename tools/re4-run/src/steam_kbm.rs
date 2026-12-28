@@ -334,6 +334,8 @@ mod linux {
     const BTN_LEFT: u16 = 0x110;
     pub(super) const BTN_RIGHT: u16 = 0x111;
     const BTN_MIDDLE: u16 = 0x112;
+    pub(super) const BTN_SIDE: u16 = 0x113;
+    pub(super) const BTN_EXTRA: u16 = 0x114;
     /// Devices are looked for again this often (seconds): Steam may add its
     /// virtual ones later.
     const RESCAN: f64 = 2.0;
@@ -433,6 +435,8 @@ mod linux {
             (EV_KEY, BTN_LEFT) if v == 1 => Some(Sent::Button(0)),
             (EV_KEY, BTN_RIGHT) if v == 1 => Some(Sent::Button(1)),
             (EV_KEY, BTN_MIDDLE) if v == 1 => Some(Sent::Button(2)),
+            (EV_KEY, BTN_SIDE) if v == 1 => Some(Sent::Button(3)),
+            (EV_KEY, BTN_EXTRA) if v == 1 => Some(Sent::Button(4)),
             (EV_KEY, c) if v == 1 && (c as usize) < LINUX_TO_SDL.len() && LINUX_TO_SDL[c as usize] != 0 => Some(Sent::Key(LINUX_TO_SDL[c as usize] as i32)),
             (EV_REL, REL_WHEEL) if v != 0 => Some(Sent::Wheel),
             _ => None,
@@ -466,6 +470,7 @@ mod tests {
         assert_eq!(sent(EV_KEY, 1, 0), None);
         assert_eq!(sent(EV_KEY, 1, 2), None);
         assert_eq!(sent(EV_KEY, BTN_RIGHT, 1), Some(Sent::Button(1)));
+        assert_eq!([BTN_SIDE, BTN_EXTRA].map(|b| sent(EV_KEY, b, 1)), [Some(Sent::Button(3)), Some(Sent::Button(4))]);
     }
 
     #[test]

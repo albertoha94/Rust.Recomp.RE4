@@ -83,6 +83,59 @@ def switch(s, cx, cy):
 DRAW = {'xbox': (xbox, 180.0), 'deck': (deck, 178.0), 'ps5': (ps5, 182.0), 'switch': (switch, 186.0)}
 
 # ---------------------------------------------------------------- glyphs
+def turned(d, c, pts):
+    """points of a shape that points up, turned to d ('up' 'down' 'left' 'right'), around c."""
+    f = {'up': lambda u, v: (u, v), 'down': lambda u, v: (-u, -v), 'right': lambda u, v: (-v, u), 'left': lambda u, v: (v, -u)}[d]
+    return [(c[0] + f(u, v)[0], c[1] + f(u, v)[1]) for u, v in pts]
+
+def arm(s, c, d):
+    """the D-pad with one arm pressed: a dark edge, a dimmer cross, the arm bigger and pointed (mock r9, 2026-12-27)."""
+    x, y = c; q = 4.4; r = 6.5; dim = L.mul(DIM, 0.8)
+    s.rr([x - r - 1, y - q / 2 - 1, 2 * r + 2, q + 2], 2, INK); s.rr([x - q / 2 - 1, y - r - 1, q + 2, 2 * r + 2], 2, INK)
+    s.rr([x - r, y - q / 2, 2 * r, q], 1.2, dim); s.rr([x - q / 2, y - r, q, 2 * r], 1.2, dim)
+    s.poly(turned(d, c, [(-4, -.8), (-4, -5.2), (0, -8.3), (4, -5.2), (4, -.8)]), INK)
+    s.poly(turned(d, c, [(-3.1, -1.6), (-3.1, -4.9), (0, -7.1), (3.1, -4.9), (3.1, -1.6)]), ACCENT_HI)
+
+def tilt(s, c, side, d):
+    """a stick pushed one way: the arrow stands at its right (left: at its left)."""
+    k = 1 if d == 'left' else -1
+    L.stick_prompt(s, side, (c[0] + 3.4 * k, c[1])); s.poly(turned(d, (c[0] - 7.2 * k, c[1]), [(0, -3), (3, 2.2), (-3, 2.2)]), ACCENT_HI)
+
+def touchpad(s, c):
+    x, y = c; s.rr([x - 8.5, y - 5.5, 17, 11], 2.6, ACCENT_HI, ACCENT); s.rr([x - 7.5, y - 4.5, 15, 9], 1.9, L.FACE, INK)
+    for r, col in ((2.9, ACCENT), (2.0, INK), (1.3, ACCENT_HI)): s.circ(c, r, col)
+
+O = (0.0, 0.0)
+def glyphs():
+    """Every glyph a row of the pictures can have, centred: name (controls_rows.rs asks by it), how to draw it, half its width."""
+    out = []; add = lambda name, half, f: out.append((name, half, f))
+    for t in ('LB', 'RB', 'LT', 'RT', 'L1', 'R1', 'L2', 'R2', 'L', 'R', 'ZL', 'ZR', 'L3', 'R3', 'L4', 'L5', 'R4', 'R5', 'P1', 'P2', 'P3', 'P4'):
+        add('pill ' + t, 10.0, lambda s, t=t: L.pill(s, t, O))
+    for t in 'ABXY':
+        add('face ' + t, PROMPT / 2, lambda s, t=t: L.face_prompt(s, 'xbox', t, O)); add('ps5 ' + t, PROMPT / 2, lambda s, t=t: L.face_prompt(s, 'ps5', t, O))
+    for dev in ('xbox', 'ps5', 'switch'): add('view ' + dev, PROMPT / 2, lambda s, dev=dev: L.sys_prompt(s, dev, 'view', O))
+    for t in 'LR':
+        add('stick ' + t, PROMPT / 2 + 0.5, lambda s, t=t: L.stick_prompt(s, t, O)); add('pad ' + t, PROMPT / 2, lambda s, t=t: pad_prompt(s, O, t))
+        for d in ('up', 'down', 'left', 'right'): add(f'tilt {t} {d}', 10.4, lambda s, t=t, d=d: tilt(s, O, t, d))
+    for n, on in (('down', [False, True, False, False]), ('sides', [False, False, True, True]), ('ends', [True, True, False, False])):
+        add('dpad ' + n, PROMPT / 2 + 0.5, lambda s, on=on: L.dpad(s, O, PROMPT / 2 + 0.5, on))
+    for d in ('up', 'down', 'left', 'right'): add('arm ' + d, PROMPT / 2 + 1, lambda s, d=d: arm(s, O, d))
+    add('touch', 8.5, lambda s: touchpad(s, O))
+    return out
+
+def pad_prompt(s, c, side):
+    """a trackpad (Steam Deck), side 'L' or 'R': the stick glyph's rings as rounded squares, with the same letter."""
+    for d, rad, col in ((6.5, 3.0, L.ACCENT_HI), (5.4, 2.1, L.INK), (4.7, 1.5, L.ACCENT), (4.1, 1.1, L.INK)):
+        s.rr([c[0] - d, c[1] - d, 2 * d, 2 * d], rad, col)
+    fn, w, h, ns = L.CAPS[side]; q = 9 / ns; s.img('font/' + fn, c[0] - w / 4 * q, c[1] - h / 4 * q, w / 2 * q, h / 2 * q)
+
+def drawing(s, dev):
+    """The controller alone, and the spots on it that its rows' lines go to (panel points)."""
+    fn, cy = DRAW[dev]; t = fn(s, 240.0, cy)
+    return dict(lt=t['LT'], lb=t['LB'], rt=t['RT'], rb=t['RB'], view=t['VIEW'], ls=t['LS'][1], rs=t['RS'], dp=t['DP'][1], face=t['FACE'],
+                face_x=t.get('FACE_X', t['FACE'][0]), bottom=t['BOT'], tl=(0.0, 0.0), tr=(0.0, 0.0), rs_row=(0.0, 0.0))
+
+# ---- The rows as in the approved mock, for gen3.py only: in the game they are controls_rows.rs's.
 def glyph(s, dev, g, c):
     kind = g[0]
     if kind == 'pill': L.pill(s, L.PILLS[dev][g[1]], c); return 10.0
