@@ -9,7 +9,8 @@ Asked for by the user on 2026-12-27; mocks approved the same day. The whole desi
 
 ## 1. State, 2026-12-28
 
-- Branch `customize-controls`, on top of 601217a (v1.4.3). **Not committed, not released.** The user approves each commit message first.
+- **Committed** as d1138a4 (buttons, Aim mode, saving) and b3bd5c4 (the page, prompts, pictures), on `main` and on GitHub. **Release 1.5.3 is in preparation, not published.** The user approves each commit message first.
+- **Tried by hand by the user on the Windows PC** (2026-12-28): "All ok on this pc."
 - Built: controls, Aim mode, saving, the page, prompts, controls pictures, keyboard list. An independent review by reading found nine
   faults; all are fixed, one of them (a toggled aim coming back by itself) never seen in the game.
 - **Mac, Windows and Steam Deck tests are done** (`out/customize-controls/<machine>/RESULTS.md`). They found: a MacBook's "delete" key left the
@@ -22,11 +23,11 @@ Asked for by the user on 2026-12-27; mocks approved the same day. The whole desi
 - **The final source was rechecked on the Mac and the Deck** (2026-12-28, `RESULTS-final.md` in their folders): no faults. The Mac with its own
   Latin American layout, the Deck's build also with real French, Latin American and German layouts on a virtual screen.
 - Known limits: the marks of the accent key and the apostrophe are alike; the Japanese keyboard's extra keys can't be chosen.
-- Every test used scripted input. No real controller, back button, Mac keyboard or trackpad has been used by a person yet.
+- Every test on the Mac and the Deck used scripted input: no back button, Mac keyboard or trackpad has been used by a person yet.
 
 **Still open:**
-- What only a person can check (end of section 7), and the user's own try.
-- The commits.
+- What only a person can check (end of section 7): on the Mac and the Deck.
+- Release 1.5.3.
 
 ## 2. What the player gets
 

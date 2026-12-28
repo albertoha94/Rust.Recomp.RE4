@@ -72,6 +72,7 @@ it yet, please report what you find.
 | Dodges and turn around on Shift + W A S D (or the D-pad), not on quick key taps | ✅ Tested |
 | Controller (Xbox layout): sticks, triggers, buttons; prompts switch to the device you use | ✅ Tested |
 | Controls picture on **F1** / View (the help icon top left shows it); Esc / B also close it | ✅ Tested |
+| **Customize controls** (Options > Recomp settings): choose your own buttons and keys, one set for controllers and one for keyboard and mouse, with a second button for each action. A button already in use swaps places. Aim by holding or by toggling. The prompts and the controls picture show your buttons. Mouse side buttons and the Steam Deck's back buttons (L4, L5, R4, R5) can be used too | ✅ Tested by script on Windows, macOS and a Steam Deck (Desktop Mode), and by hand on Windows. ⚠️ By hand on a Mac or a Deck, the Deck's own back buttons, and Gaming Mode: not tested yet |
 | Switch Pro Controller (USB): buttons by their printed letters (Y reloads, X opens the menu), its own labels, scheme icon and controls picture | ✅ Tested |
 | Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
 | PS5 controller: its own button labels, scheme icon and controls picture; L1 knife, R2 slash, R1 Ashley, Square reloads, Triangle opens the menu, scope zoom on the right stick | ✅ Tested |
@@ -217,7 +218,7 @@ don't have it. Delete it, or a line in it, to use the page instead. The command 
 
 ## Controls
 
-These are the defaults. **Options > Recomp settings > Customize controls** changes every button and key, and sets Aim to hold or toggle; the prompts and the controls picture follow. (On a Mac the delete key clears a button on that page; Esc goes back.)
+These are the defaults. **Options > Recomp settings > Customize controls** changes the buttons and keys of every action in play and of the menus' page, help, item and map keys, and sets Aim to hold or toggle; the prompts and the controls picture follow. Start and Esc always open the menu, and moving, selecting and going back in menus stay as they are. (On a Mac the delete key clears a button on that page; Esc goes back.)
 
 | Action | Keyboard / mouse | Controller |
 |---|---|---|
