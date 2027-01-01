@@ -66,6 +66,8 @@ export CMAKE_GENERATOR="Unix Makefiles"
 MAC=
 if [ "$(uname -s)" = Darwin ]; then
     MAC=1
+    # The oldest macOS the release is for; without it SDL is built for this one only.
+    export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-11.0}"
     sh tools/build-libusb-mac.sh
     export CMAKE_INCLUDE_PATH="$(pwd)/build/libusb-mac/include"
     export CMAKE_LIBRARY_PATH="$(pwd)/build/libusb-mac/lib"
