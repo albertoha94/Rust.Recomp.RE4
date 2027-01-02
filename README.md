@@ -28,7 +28,7 @@ With the AI-upscaled graphics (the default), chapter 1.
 | ![Aiming the handgun at a villager with the mouse, the laser dot on his chest](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-3-aiming.png) | ![Window of an item taken, with E under its button](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-4-item-taken.png) |
 | ![Inventory, Weapons page, with the shotgun selected](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-5-inventory.png) | ![Achievements list with the progress of each one](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-6-achievements.png) |
 | ![Recomp settings page: full screen, graphics, sharpness, frame rate, laser color, volume, Customize controls and Reset to defaults](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-7-recomp-settings.png) | ![Controls picture for keyboard and mouse](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/screenshot-readme-8-controls-picture.png) |
-| ![Customize controls page, Controller tab, after Reload and Knife swapped buttons](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/01_customize-controller.png) | ![Customize controls page, Keyboard and mouse tab, with mouse side buttons for the dodges](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/02_customize-keyboard.png) |
+| ![Customize controls page, Controller tab, after Reload and Knife swapped buttons](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.4/screenshot-readme-10-customize-controller.png) | ![Customize controls page, Keyboard and mouse tab, with mouse side buttons for the dodges](https://github.com/albertoha94/Rust.Recomp.RE4/releases/download/v1.5.3/02_customize-keyboard.png) |
 
 ## Features
 
@@ -69,7 +69,7 @@ it yet, please report what you find.
 | Dodges and turn around on Shift + W A S D (or the D-pad), not on quick key taps | ✅ Tested |
 | Controller (Xbox layout): sticks, triggers, buttons; prompts switch to the device you use | ✅ Tested |
 | Controls picture on **F1** / View (the help icon top left shows it); Esc / B also close it | ✅ Tested |
-| **Customize controls** (Options > Recomp settings): choose your own buttons and keys, one set for controllers and one for keyboard and mouse, with a second button for each action. A button already in use swaps places. Aim by holding or by toggling. The prompts and the controls picture show your buttons. Mouse side buttons and the Steam Deck's back buttons (L4, L5, R4, R5) can be used too | ✅ Tested by script on Windows, macOS and a Steam Deck (Desktop Mode), and by hand on Windows. ⚠️ By hand on a Mac or a Deck, the Deck's own back buttons, and Gaming Mode: not tested yet |
+| **Customize controls** (Options > Recomp settings): choose your own buttons and keys, one set for controllers and one for keyboard and mouse, with a second button for each action. A button already in use swaps places. Aim by holding or by toggling. The prompts and the controls picture show your buttons. Mouse side buttons and the Steam Deck's back buttons (L4, L5, R4, R5) can be used too | ✅ Tested by script and by hand on Windows, macOS and a Steam Deck (Desktop Mode and Gaming Mode), the Deck's own back buttons too. ⚠️ The paddles of an Xbox Elite controller: not tested yet |
 | Switch Pro Controller (USB): buttons by their printed letters (Y reloads, X opens the menu), its own labels, scheme icon and controls picture | ✅ Tested |
 | Switch 2 Pro Controller over USB (not Bluetooth): as the Switch Pro Controller. Needs `libusb-1.0.dll` next to `re4-run.exe` (in the release) and Steam closed: with Steam running, Steam holds the controller and the game can't open it (started from Steam, Steam Input hands it over as an Xbox controller instead) | ✅ Tested over USB |
 | PS5 controller: its own button labels, scheme icon and controls picture; L1 knife, R2 slash, R1 Ashley, Square reloads, Triangle opens the menu, scope zoom on the right stick | ✅ Tested |
@@ -94,7 +94,7 @@ it yet, please report what you find.
 | Map page: W A S D, arrows, the left stick or the D-pad move the map; the mouse wheel, + / - or RT / LT zoom, shown beside the painted + and - (which take clicks). Dragging works as before | ✅ Tested on Windows |
 | Options pages (Sound, Control settings, Other settings): left / right change the sliders, arrows and switches; the mouse wheel and a click on a slider's track too. Back saves, as OK does | ✅ Tested |
 | "Take ...?" and message windows: buttons side by side under the window, **E** takes / goes on, **Esc** cancels / skips | ✅ Tested |
-| A healing item you find while Leon is hurt has a third button: **1** (RT) uses it at once, without taking it. It follows "Item - Use" in Customize controls | ✅ Tested by hand and by script on Windows, macOS and a Steam Deck (Desktop Mode) |
+| A healing item you find while Leon is hurt has a third button: **1** (RT) uses it at once, without taking it. It follows "Item - Use" in Customize controls | ✅ Tested by hand and by script on Windows, macOS and a Steam Deck (by hand in Gaming Mode too) |
 | Cutscene messages: **E** Next, **Esc** Skip | ✅ Tested |
 | Title screen: "Press any key" takes any key or controller button | ✅ Tested |
 
@@ -224,6 +224,7 @@ These are the defaults. **Options > Recomp settings > Customize controls** chang
 | Aim (hold) | right mouse; the mouse aims | LT; left stick aims (Steam Deck: the right trackpad too) |
 | Fire | left mouse while aiming, Space | RT |
 | Action (doors, ladders, pick up, take, next) | E | A |
+| Use a healing item you find ("Take ...?", while Leon is hurt) | 1 | RT |
 | Knife (held: out until released; tapped: stays out) | F | LB |
 | Slash (knife out) | left mouse, Space | RT |
 | Put the knife away | F again | LB again |
