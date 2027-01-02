@@ -175,6 +175,7 @@ pub fn on_enter(h: &Host, c: &mut Cpu, frame: u64, addr: u32, r: [u32; 4]) {
                 }
             }
             crate::aim::step(h, c, frame, r[0], r[1], STATE.load(Ordering::Relaxed));
+            test_hp(h, c, frame, r[1]);
             test_item(h, c, frame, r[0], r[1]);
             let dir = ZOOM_STEP.swap(0, Ordering::Relaxed);
             if dir != 0 && STATE.load(Ordering::Relaxed) == SCOPE {
@@ -247,25 +248,67 @@ pub fn test_clear(h: &Host, c: &mut crate::Cpu, frame: u64) {
     println!("test: mission cleared at frame {frame} (flags {:#x})", h.rd32(mis + 8));
 }
 
-/// RE4_TEST_ITEM=F[,F...] (tests): at the player's first step from presented
-/// frame F on, an item lies at his feet, as an enemy leaves one
-/// (`GM_CtrlMain_Field::Set_DropItemEntry`, set 3): Action opens "Take ...?".
+/// A test switch's list, `F[:N][,F[:N]...]`: presented frames, each with a
+/// number (without one: `default`; no default: such an entry is left out, as
+/// is one that can't be read).
+fn test_list(v: &str, default: Option<i32>) -> Vec<(u64, i32)> {
+    let entry = |e: &str| {
+        let (f, n) = e.split_once(':').map_or((e, None), |(f, n)| (f, Some(n)));
+        Some((f.trim().parse().ok()?, n.map_or(default, |n| n.trim().parse().ok())?))
+    };
+    v.split(',').filter_map(entry).collect()
+}
+
+/// RE4_TEST_ITEM=F[:SET][,F[:SET]...] (tests): at the player's first step
+/// from presented frame F on, an item lies at his feet, as an enemy leaves one
+/// (`GM_CtrlMain_Field::Set_DropItemEntry`): Action opens "Take ...?". SET is
+/// the game's kind of leavings (`_Set_DropItemId` 0x8225c): 1 a Green Herb,
+/// 2 a First Aid Spray, 3 (without a SET) a hand grenade, 4 another grenade.
 /// No script reaches an item otherwise. Test homes only.
 fn test_item(h: &Host, c: &mut Cpu, frame: u64, p: u32, main: u32) {
     const DROP_ITEM: u32 = 0x83798;
     const FIELD: u32 = 0x2c;
     const PLACE: u32 = 0x94;
-    static AT: std::sync::OnceLock<Vec<u64>> = std::sync::OnceLock::new();
+    const GRENADE: i32 = 3;
+    static AT: std::sync::OnceLock<Vec<(u64, i32)>> = std::sync::OnceLock::new();
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    let at = AT.get_or_init(|| std::env::var("RE4_TEST_ITEM").map_or(Vec::new(), |v| v.split(',').filter_map(|f| f.parse().ok()).collect()));
+    let at = AT.get_or_init(|| std::env::var("RE4_TEST_ITEM").map_or(Vec::new(), |v| test_list(&v, Some(GRENADE))));
     let n = NEXT.load(Ordering::Relaxed);
-    if at.get(n as usize).is_none_or(|&f| frame < f) {
-        return;
-    }
+    let Some(&(_, set)) = at.get(n as usize).filter(|e| frame >= e.0) else { return };
     let Some(body) = crate::aim::body(h, p, main) else { return };
     NEXT.store(n + 1, Ordering::Relaxed);
-    let done = crate::guest_call(c, DROP_ITEM, &[h.rd32(main + FIELD), main, 3, body + PLACE]);
-    println!("test: an item at the player's feet, frame {frame} ({done:#x})");
+    let done = crate::guest_call(c, DROP_ITEM, &[h.rd32(main + FIELD), main, set as u32, body + PLACE]);
+    println!("test: an item (set {set}) at the player's feet, frame {frame} ({done:#x})");
+}
+
+/// RE4_TEST_HP=F:N[,F:N...] (tests): at the player's first step from
+/// presented frame F on, Leon's health is N, from 1 to his maximum: below it
+/// "Take ...?" has its third button for a healing item. Both places the game
+/// keeps it in, as `_Frame_ItemGet` (0x80184) after a herb. Test homes only.
+fn test_hp(h: &Host, c: &mut Cpu, frame: u64, main: u32) {
+    const PARAM: u32 = 0x110e0;
+    const SET_HP: u32 = 0x90598;
+    const MAX_HP: u32 = 0x90e48;
+    const HP: u32 = 0x84;
+    const PLAYER: u32 = 0x20;
+    const STATUS: u32 = 0x120;
+    const STATUS_HP: u32 = 0x220;
+    static AT: std::sync::OnceLock<Vec<(u64, i32)>> = std::sync::OnceLock::new();
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let at = AT.get_or_init(|| std::env::var("RE4_TEST_HP").map_or(Vec::new(), |v| test_list(&v, None)));
+    let n = NEXT.load(Ordering::Relaxed);
+    let Some(&(_, hp)) = at.get(n as usize).filter(|e| frame >= e.0) else { return };
+    let status = [0, STATUS].iter().fold(h.rd32(main + PLAYER), |o, off| if o == 0 { 0 } else { h.rd32(o + off) });
+    if status == 0 {
+        return;
+    }
+    NEXT.store(n + 1, Ordering::Relaxed);
+    let param = crate::guest_call(c, PARAM, &[]);
+    let max = crate::guest_call(c, MAX_HP, &[param]) as i16 as i32;
+    let (was, hp) = (h.rd16(param + HP) as i16, hp.clamp(1, max.max(1)));
+    crate::guest_call(c, SET_HP, &[param, hp as u32]);
+    h.wr16(status + STATUS_HP, hp as u16);
+    println!("test: Leon's health {was} -> {hp} of {max}, frame {frame}");
 }
 
 /// Whether `addr` is one of hooks().
@@ -356,6 +399,17 @@ pub fn set_state(s: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// RE4_TEST_ITEM's and RE4_TEST_HP's lists; a bare frame is a grenade, as
+    /// before the sets.
+    #[test]
+    fn test_switch_lists() {
+        assert_eq!(test_list("1230", Some(3)), [(1230, 3)]);
+        assert_eq!(test_list("1230:1,1400,1500:2", Some(3)), [(1230, 1), (1400, 3), (1500, 2)]);
+        assert_eq!(test_list("1200:300", None), [(1200, 300)]);
+        assert_eq!(test_list("1200,x:1,5:y,,7:8", None), [(7, 8)]);
+        assert_eq!(test_list("", Some(3)), []);
+    }
 
     #[test]
     fn menu_waits_for_the_picture() {

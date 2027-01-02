@@ -504,6 +504,12 @@ pub fn take(scheme: Scheme) -> Glyph {
     })
 }
 
+/// What uses the item in the "Take ...?" window (None: nothing of its own).
+pub fn use_item(scheme: Scheme) -> Option<Glyph> {
+    let b = bindings::now().of(set(scheme)).uses_now(device() == Device::Switch);
+    b.first().map(|&b| of(b, Group::Menus))
+}
+
 // ---- Keys.
 
 /// A key's picture: its name on the player's keyboard, or an arrow.

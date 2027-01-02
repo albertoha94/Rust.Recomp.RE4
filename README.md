@@ -94,6 +94,7 @@ it yet, please report what you find.
 | Map page: W A S D, arrows, the left stick or the D-pad move the map; the mouse wheel, + / - or RT / LT zoom, shown beside the painted + and - (which take clicks). Dragging works as before | ✅ Tested on Windows |
 | Options pages (Sound, Control settings, Other settings): left / right change the sliders, arrows and switches; the mouse wheel and a click on a slider's track too. Back saves, as OK does | ✅ Tested |
 | "Take ...?" and message windows: buttons side by side under the window, **E** takes / goes on, **Esc** cancels / skips | ✅ Tested |
+| A healing item you find while Leon is hurt has a third button: **1** (RT) uses it at once, without taking it. It follows "Item - Use" in Customize controls | ✅ Tested by hand and by script on Windows, macOS and a Steam Deck (Desktop Mode) |
 | Cutscene messages: **E** Next, **Esc** Skip | ✅ Tested |
 | Title screen: "Press any key" takes any key or controller button | ✅ Tested |
 

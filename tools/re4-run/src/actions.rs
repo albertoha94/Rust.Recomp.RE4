@@ -394,6 +394,15 @@ pub(crate) fn zoom_key(scheme: Scheme, up: bool, c: (f32, f32), k: f32) -> Vec<U
     ui.into_iter().map(|u| u.scaled(k, c)).collect()
 }
 
+/// A word on a plate of its own, as the bar: its middle at `c`.
+pub fn tag(text: &str, c: (f32, f32), size: f32) -> Vec<Ui> {
+    let w = label_width(text, size);
+    let x = c.0 - w / 2.0;
+    let plate = [x - 4.0, c.1 - 7.2, w + 8.0, 15.0];
+    let line = [plate[0], plate[1] + 14.2, plate[2], 0.8];
+    vec![Ui::Rect(plate, rgba(INK, 0.5)), Ui::Rect(line, rgba(ACCENT_HI, 1.0)), Ui::Label((x, c.1), text.into(), size, rgba(WHITE, 1.0))]
+}
+
 /// A line of text in the game's font, `size` points high, centred on `c`,
 /// in the palette's bright accent, `fade` its opacity (the title's line).
 pub fn centred_label(text: &str, c: (f32, f32), size: f32, fade: f32) -> Vec<Ui> {

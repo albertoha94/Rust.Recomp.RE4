@@ -196,6 +196,11 @@ struct State {
     /// The same for triggers, sticks pushed and mouse buttons. Only menus look
     /// at it: in play a held trigger goes on firing.
     stale_in: HashSet<Bind>,
+    /// A trigger, stick or mouse button that used an item in the "Take ...?"
+    /// window: nothing in play either, until it is let go.
+    used: Option<Bind>,
+    /// That window's wait before its Use key counts.
+    use_wait: UseWait,
     in_game: bool,
     /// Menus: centre of the focused button (landscape points). The box is
     /// always drawn on it (UI handoff: one target for A / Enter, always seen).
@@ -524,6 +529,9 @@ const HELP_KEY_GAP: f32 = 7.0;
 /// from the button's bottom to the key's centre.
 const TAKE_KEY: f32 = 13.0;
 const TAKE_KEY_GAP: f32 = 1.0;
+/// The words under those, the same way.
+const TAKE_WORD: f32 = 13.0;
+const TAKE_WORD_GAP: f32 = 16.7;
 /// The difficulty screen's keys beside its arrows: height, and the space
 /// from the arrow's edge to the key's centre.
 const ARROW_KEY: f32 = 19.5;
@@ -1015,7 +1023,7 @@ fn place_down(s: &State, b: Bind, group: Group) -> bool {
     match b {
         Bind::Button(_) | Bind::Key(_) => fresh(s, b, group),
         _ if group == Group::Menus => fresh(s, b, group),
-        _ => held(s, b, group),
+        _ => held(s, b, group) && s.used != Some(b),
     }
 }
 
@@ -1044,8 +1052,73 @@ fn note_let_go(s: &mut State, now: f64) {
     for (i, at) in [s.stick, s.rstick].into_iter().enumerate() {
         stick_let_go(&mut s.stick_spent[i], at, now);
     }
+    s.used = s.used.filter(|&b| held(s, b, Group::Play));
     let stale = std::mem::take(&mut s.stale_in);
     s.stale_in = stale.into_iter().filter(|&b| held(s, b, Group::Play)).collect();
+}
+
+/// The "Take ...?" window's Use key counts only after the window has stood
+/// still, with the key up, this long (s): the right trigger is Fire too, and
+/// somebody still shooting when the window opens uses nothing.
+const USE_WAIT: f64 = 0.3;
+/// One pass counts as at most this much of it (a picture that hung).
+const USE_WAIT_PASS: f64 = 0.1;
+
+#[derive(Default)]
+struct UseWait {
+    /// Where the window's button is.
+    at: Option<[f32; 4]>,
+    seen: f64,
+    still: f64,
+}
+
+impl UseWait {
+    /// A pass with the button at `at` (None: it isn't there). True: the key
+    /// went down and counts.
+    fn pass(&mut self, now: f64, at: Option<[f32; 4]>, down: bool) -> bool {
+        let passed = (now - std::mem::replace(&mut self.seen, now)).clamp(0.0, USE_WAIT_PASS);
+        if at.is_none() || at != std::mem::replace(&mut self.at, at) {
+            self.still = 0.0;
+            return false;
+        }
+        self.still += passed;
+        let quiet = self.still >= USE_WAIT;
+        if down {
+            self.still = 0.0;
+        }
+        down && quiet
+    }
+}
+
+/// The key or button held that uses the item in the "Take ...?" window, as the
+/// controller sends it.
+fn use_held(s: &State) -> Option<Bind> {
+    let pad = s.pad.iter().copied().find(|&p| {
+        let switch = s.pad_kind.get(&p) == Some(&actions::Device::Switch);
+        s.binds.controller.uses_now(switch).contains(&Bind::Button(pad_role(s, p, Group::Menus)))
+    });
+    let rest = || bindings::SETS.into_iter().flat_map(|set| s.binds.of(set).uses_now(false));
+    pad.map(Bind::Button).or_else(|| rest().find(|&b| !matches!(b, Bind::Button(_)) && held(s, b, Group::Menus)))
+}
+
+/// What used an item does nothing else until it is let go, in play too (there
+/// a held trigger goes on firing, or aims).
+fn spend_use(s: &mut State, b: Bind) {
+    match b {
+        Bind::Button(b) => drop(s.stale_pad.insert(b)),
+        Bind::Key(k) => drop(s.stale_keys.insert(k)),
+        b => s.used = Some(b),
+    }
+    for set in bindings::SETS {
+        let b = match b {
+            Bind::Button(b) => Bind::Button(pad_role(s, b, Group::Play)),
+            b => b,
+        };
+        if s.binds.of(set).has(Action::Aim, b) {
+            let own = &mut s.aims[set as usize];
+            (own.down, own.spent) = (true, true);
+        }
+    }
 }
 
 /// What a held button is in this group: in play X and Y go by their place, on
@@ -1414,7 +1487,7 @@ fn focus_list<'a>(btns: &'a [lyt::Btn], s: &State) -> Vec<&'a lyt::Btn> {
 /// it; its box starts hidden): Next, the take window's checkmark, or the
 /// only button of an item window ("Spinel" taken).
 fn is_primary(btns: &[lyt::Btn], b: &lyt::Btn) -> bool {
-    let only = || btns.iter().filter(|x| x.root == lyt::TAKE_WINDOW && x.enabled).count() == 1;
+    let only = || b.name != lyt::TAKE_USE && btns.iter().filter(|x| x.root == lyt::TAKE_WINDOW && x.enabled).count() == 1;
     b.enabled && (b.name == "BtnNext" || (b.root == lyt::TAKE_WINDOW && (b.name == lyt::TAKE_GET || only())))
 }
 
@@ -2701,9 +2774,9 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
         }
     }
     // Help: the screen's "?" button.
-    let turned = |s: &State, a: Action| turned.is_some_and(|b| places(s, a).any(|p| p == b));
+    let did = |s: &State, a: Action| turned.is_some_and(|b| places(s, a).any(|p| p == b));
     let help = act_down(s, Action::Help);
-    if pressed(s, "help", help) || turned(s, Action::Help) {
+    if pressed(s, "help", help) || did(s, Action::Help) {
         if let Some(b) = btns.iter().find(|b| b.name == "BtnHelp" && b.enabled) {
             log_input(|| format!("menu: help ({}), frame {frame}", b.root));
             let b = b.clone();
@@ -2713,7 +2786,7 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
     // The inventory's item menu: its commands' own keys / buttons.
     for (act, action, name) in ITEM_ACTS {
         let d = act_down(s, action);
-        if pressed(s, name, d) || turned(s, action) {
+        if pressed(s, name, d) || did(s, action) {
             if let Some(b) = btns.iter().find(|b| b.name == name && b.enabled) {
                 log_input(|| format!("menu: {act:?} ({}), frame {frame}", b.root));
                 let b = b.clone();
@@ -2721,10 +2794,24 @@ fn menu_input(h: &mut Host, c: &mut Cpu, s: &mut State, frame: u64, btns: &[lyt:
             }
         }
     }
+    // The "Take ...?" window: Use's own key. Last: pressed together with
+    // another one (or a click), that one counts.
+    let using = btns.iter().find(|b| b.root == lyt::TAKE_WINDOW && b.name == lyt::TAKE_USE && b.enabled && !s.away);
+    let key = using.and_then(|_| use_held(s));
+    let notch = turned.is_some_and(|b| s.binds.keyboard.uses_now(false).contains(&b));
+    if s.use_wait.pass(now, using.map(|b| b.rect), key.is_some() || notch) {
+        if let Some(b) = using.filter(|_| s.taps.is_empty() && !h.touch.fingers.iter().any(|f| f.down)) {
+            log_input(|| format!("menu: use {} ({}), frame {frame}", b.name, b.root));
+            queue_press(s, frame, b);
+            if let Some(key) = key {
+                spend_use(s, key);
+            }
+        }
+    }
     // Pages (the inventory's categories): a sideways swipe across the list.
     let (prev, next) = (act_down(s, Action::PrevPage), act_down(s, Action::NextPage));
-    let p_prev = pressed(s, "page_prev", prev) || turned(s, Action::PrevPage);
-    let p_next = pressed(s, "page_next", next) || turned(s, Action::NextPage);
+    let p_prev = pressed(s, "page_prev", prev) || did(s, Action::PrevPage);
+    let p_next = pressed(s, "page_next", next) || did(s, Action::NextPage);
     if p_prev || p_next {
         if let Some(b) = btns.iter().find(|b| b.kind == lyt::Kind::Page && b.enabled) {
             log_input(|| format!("menu: {} page ({}), frame {frame}", if p_next { "next" } else { "previous" }, b.root));
@@ -2945,14 +3032,36 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
     lyt::hide_strip(if s.over == Some(Over::Settings) { over } else { 0.0 });
     let under = 1.0 - over;
     let mut ui: Vec<crate::gfx::Ui> = actions::frame(s.scheme, &acts).into_iter().map(|u| u.faded(under)).collect();
+    let mut focus = cur.filter(|_| !s.box_hidden).map(|b| b.rect);
+    // "Take ...?": the keys are in front of the box's line.
+    if take.iter().any(|b| b.name == lyt::TAKE_CANCEL) {
+        ui.extend(focus.take().map(|r| crate::gfx::Ui::Select(r, 1.0)));
+    }
+    let with_use = take.iter().any(|b| b.name == lyt::TAKE_USE);
     for b in take {
-        let key = match s.scheme {
-            _ if is_primary(btns, b) => glyphs::take(s.scheme),
+        let back = || match s.scheme {
             Scheme::Controller => Glyph::Face("B"),
             Scheme::Keyboard => Glyph::key("Esc"),
         };
+        let key = match b.name.as_str() {
+            _ if is_primary(btns, b) => Some(glyphs::take(s.scheme)),
+            lyt::TAKE_USE => glyphs::use_item(s.scheme),
+            lyt::TAKE_CANCEL | lyt::MESSAGE_SKIP => Some(back()),
+            _ => None,
+        };
         let (cx, cy) = b.centre();
-        ui.extend(key.at((cx, cy + b.rect[3] / 2.0 + TAKE_KEY_GAP), TAKE_KEY));
+        ui.extend(key.into_iter().flat_map(|k| k.at((cx, cy + b.rect[3] / 2.0 + TAKE_KEY_GAP), TAKE_KEY)));
+        // With three of them a word says what each does.
+        let [using, taking, leaving] = lyt::take_words(lyt::language(h));
+        let word = match b.name.as_str() {
+            lyt::TAKE_USE => using,
+            lyt::TAKE_GET => taking,
+            lyt::TAKE_CANCEL => leaving,
+            _ => continue,
+        };
+        if with_use {
+            ui.extend(actions::tag(word, (cx, cy + b.rect[3] / 2.0 + TAKE_WORD_GAP), TAKE_WORD));
+        }
     }
     // The difficulty screen: each arrow's key beside it.
     if let Some([dec, inc]) = arrows {
@@ -2973,7 +3082,6 @@ fn menu_draw(h: &mut Host, s: &mut State, frame: u64, btns: &[lyt::Btn], quit: b
         }
         ui.push(crate::gfx::Ui::SysText(CREDIT_AT, CREDIT.into(), CREDIT_CAP, false, 0.5, [0.97, 0.97, 0.97, 1.0]));
     }
-    let mut focus = cur.filter(|_| !s.box_hidden).map(|b| b.rect);
     if let Some(which) = s.over.filter(|_| over > 0.0) {
         use crate::gfx::Ui;
         ui.extend(focus.take().map(|r| Ui::Select(r, under)));
@@ -3035,13 +3143,16 @@ fn settings_draw(h: &Host, s: &mut State, now: f64) -> Vec<crate::gfx::Ui> {
 }
 
 /// What B / Esc presses: the back button, else a dialog's No, else a
-/// cutscene's Skip, else the "Take ...?" window's cancel (its button that
-/// isn't the checkmark `ActBtn_Get`), else an options page's OK.
+/// cutscene's Skip, else the "Take ...?" window's return (by its name: never
+/// its Use) or the one button of "... taken", else an options page's OK.
 fn back_button(btns: &[lyt::Btn]) -> Option<&lyt::Btn> {
     ["BtnBack", "BtnNo", "BtnSkip"]
         .iter()
         .find_map(|n| btns.iter().find(|b| b.name == *n && b.enabled))
-        .or_else(|| btns.iter().find(|b| b.root == lyt::TAKE_WINDOW && b.enabled && b.name != lyt::TAKE_GET))
+        .or_else(|| {
+            let named = |n: &str| btns.iter().find(|b| b.root == lyt::TAKE_WINDOW && b.enabled && b.name == n);
+            named(lyt::TAKE_CANCEL).or_else(|| named(lyt::TAKE_NEXT))
+        })
         .or_else(|| options::ok(btns))
 }
 
@@ -3495,6 +3606,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
                 }
                 notice::disconnected(pads(h), now);
                 let_go_pad(s);
+                s.use_wait = UseWait::default();
                 pad_let_go(h, c, s, ClickBy::Trackpad, frame);
             }
             _ => {}
@@ -3527,6 +3639,7 @@ pub fn pump(h: &mut Host, c: &mut Cpu, events: Vec<Input>) {
         }
         controls::hide();
         spend_held(s);
+        s.use_wait = UseWait::default();
         s.signature.clear();
         s.row_before_popup = None;
         // Out of gameplay the captured mouse comes back at the window's
@@ -3646,6 +3759,71 @@ mod tests {
         s.signature = "Inc,SwtAimNavi,BtnOK".into();
         s.box_on = Some("SwtAimNavi".into());
         assert!(!settling(&mut s, &[&inc, &ok], 1.0));
+    }
+
+    #[test]
+    fn take_window_keys() {
+        let btn = |name: &str, x: f32, enabled| lyt::Btn { name: name.into(), root: lyt::TAKE_WINDOW.into(), kind: lyt::Kind::Action, enabled, rect: [x, 200.0, 64.0, 64.0] };
+        let name = |v: &[lyt::Btn]| back_button(v).map(|b| b.name.clone());
+        let (next, using) = (btn(lyt::TAKE_NEXT, 317.0, false), btn(lyt::TAKE_USE, 189.0, true));
+        let (get, cancel) = (btn(lyt::TAKE_GET, 253.0, true), btn(lyt::TAKE_CANCEL, 317.0, true));
+        // Back is return, in whatever order they come, and never Use.
+        let three = [next.clone(), using.clone(), get.clone(), cancel.clone()];
+        assert_eq!(name(&three).as_deref(), Some(lyt::TAKE_CANCEL));
+        assert_eq!(name(&[using.clone(), get.clone()]), None);
+        assert_eq!(name(&[btn(lyt::TAKE_NEXT, 317.0, true)]).as_deref(), Some(lyt::TAKE_NEXT));
+        assert!(!is_primary(&[using.clone()], &using) && is_primary(&three, &get) && !is_primary(&three, &using));
+        // The box: Use, the checkmark, return, and no further.
+        let list = focusable(&three);
+        let go = |from: &lyt::Btn, dx| step(&list, from.centre(), dx, 0).map(|b| b.name.as_str());
+        assert_eq!((go(&get, -1), go(&get, 1)), (Some(lyt::TAKE_USE), Some(lyt::TAKE_CANCEL)));
+        assert_eq!((go(&using, -1), go(&cancel, 1)), (None, None));
+    }
+
+    #[test]
+    fn use_waits_for_a_quiet_moment() {
+        let at = Some([189.0, 200.0, 64.0, 64.0]);
+        for step in [1.0 / 60.0, 1.0 / 40.0, 1.0 / 20.0] {
+            // The window slides in, then stands; down at `t` after that.
+            let run = |down: &dyn Fn(f64) -> bool| {
+                let (mut q, mut used) = (UseWait::default(), Vec::new());
+                for i in -20..40 {
+                    let t = i as f64 * step;
+                    let at = if t < 0.0 { Some([189.0, 200.0 + t as f32, 64.0, 64.0]) } else { at };
+                    if q.pass(10.0 + t, at, down(t)) {
+                        used.push(t);
+                    }
+                }
+                used
+            };
+            assert!(run(&|_| true).is_empty());
+            assert!(run(&|t| t > 0.1).is_empty());
+            // Once for a press that stays down.
+            assert_eq!(run(&|t| t > 0.4).len(), 1);
+            // Tapped five times a second from before: never.
+            assert!(run(&|t| (t + 10.0) % 0.2 < 0.1).is_empty());
+            // Too early, then again after a moment.
+            assert_eq!(run(&|t| (0.1..0.16).contains(&t) || t > 0.55).len(), 1);
+        }
+        // One long pass isn't a quiet moment.
+        let mut q = UseWait::default();
+        q.pass(1.0, at, false);
+        assert!(!q.pass(3.0, at, true));
+    }
+
+    #[test]
+    fn the_trigger_that_used_an_item_does_not_fire() {
+        let mut s = State { rt: 1.0, lt: 1.0, ..Default::default() };
+        assert_eq!(use_held(&s), Some(Bind::RightTrigger));
+        spend_use(&mut s, Bind::RightTrigger);
+        spend_held(&mut s);
+        assert!(!act_down(&s, Action::Fire) && aim_down(&s, Set::Controller));
+        note_let_go(&mut s, 1.0);
+        assert!(!act_down(&s, Action::Fire));
+        s.rt = 0.0;
+        note_let_go(&mut s, 2.0);
+        s.rt = 1.0;
+        assert!(act_down(&s, Action::Fire));
     }
 
     #[test]

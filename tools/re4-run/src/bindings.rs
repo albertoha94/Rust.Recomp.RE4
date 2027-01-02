@@ -468,6 +468,19 @@ impl Table {
         self.takes().filter(|&b| actions::reaches(b, Group::Menus))
     }
 
+    /// What uses the item in the "Take ...?" window: Use's buttons, but not one
+    /// that takes there. The same real button counts: on a Switch controller
+    /// (`switch`) X and Y are others in play than in menus.
+    pub fn uses_now(&self, switch: bool) -> Vec<Bind> {
+        let real = |b| match b {
+            Bind::Button(b) => Bind::Button(printed(b, Group::Play, switch)),
+            b => b,
+        };
+        let takes: Vec<Bind> = self.takes_now().map(real).collect();
+        let all = self.working(Action::Use).into_iter().flatten();
+        all.filter(|b| !takes.contains(b) && actions::reaches(*b, Group::Menus)).collect()
+    }
+
     /// Whether `b` can be set for `a`.
     pub fn check(&self, a: Action, b: Bind) -> Result<(), Refused> {
         let keyboard = matches!(b, Bind::Key(_) | Bind::Mouse(_) | WheelUp | WheelDown);
@@ -881,6 +894,24 @@ mod tests {
     const X: Bind = Bind::Button(Button::X);
     const B: Bind = Bind::Button(Button::B);
     const UP: Bind = Bind::Button(Button::DPadUp);
+
+    #[test]
+    fn use_in_the_take_window() {
+        let (mut k, mut c) = (Table::new(Keyboard), Table::new(Controller));
+        assert_eq!((k.uses_now(false), c.uses_now(false)), (vec![Bind::Key(K::_1)], vec![RightTrigger]));
+        // The same key for both: it takes; Use has its other one, or none.
+        let g = Bind::Key(K::G);
+        k.put(Action::Act, 0, g).unwrap();
+        k.put(Action::Use, 0, g).unwrap();
+        assert!(k.takes_now().any(|b| b == g) && k.uses_now(false).is_empty());
+        k.put(Action::Use, 1, WheelUp).unwrap();
+        assert_eq!(k.uses_now(false), [WheelUp]);
+        // Action on the left face button (X in play) is Y on a Switch's.
+        c.put(Action::Act, 0, X).unwrap();
+        c.put(Action::Use, 0, Bind::Button(Button::Y)).unwrap();
+        assert_eq!(c.uses_now(false), [Bind::Button(Button::Y)]);
+        assert!(c.uses_now(true).is_empty());
+    }
 
     /// No two actions have a button they can't share, no refused button is
     /// set, and the fixed ones are there.

@@ -32,6 +32,10 @@ with name, root name, kind, enabled and rect; `input.rs` `menu()` drives a focus
 - **Take ("Take "Yellow Herb"?")**: the game draws its two round buttons stacked on the right edge (return above,
   checkmark below). They now sit side by side under the window's right half, the checkmark (`ActBtn_Get`) at centre
   (285, 232) and the return button at (349, 232). The window itself spans about x 98-381, y 104-216.
+- **Take with Use (2027-01-01):** a healing item while Leon is hurt has a third button, `ActBtn_Use`, at (221, 232). The three have
+  words under their keys (`lyt.rs` `take_words`, in the game's language). Every button is placed and pressed **by its name**
+  (`ActBtn_Use`, `ActBtn_Get`, `ActBtn_Cansel`, and `ActBtn_Next` of "... taken"); one with another name stays where it is, without
+  a key. See `DESIGN-ITEM-WINDOW.md`.
 - **Message ("900PTAS taken", "A letter with scribbles...", the tutorial pages)**: same window, laid out like the take
   window (round 10): the arrow `BtnNext` (game place: rect 409, 249) goes where the checkmark is, (285, 232), with
   **E** under it; the double arrow `BtnSkip` (game place: rect 7, 249, bottom left) goes where the return button is,
@@ -44,7 +48,7 @@ with name, root name, kind, enabled and rect; `input.rs` `menu()` drives a focus
   press only shows it there (it doesn't move); after that the keys move it. A mouse move over a button shows it on
   that button.
 - **E**, **Enter / Space** and **A** take the item / go on (press the checkmark or arrow). **Esc / B** press the return
-  button (`back_button`: `BtnBack`, `BtnNo`, `BtnSkip`, then the take window's non-checkmark button).
+  button (`back_button`: `BtnBack`, `BtnNo`, `BtnSkip`, then the take window's `ActBtn_Cansel`, or `ActBtn_Next` of "... taken"; never Use).
 
 A first try misread the user's mockup: the white boxes on the right edge marked where the buttons *had been* (painted
 out), not where they should go. Moving the buttons "there" changed nothing.
@@ -55,12 +59,12 @@ out), not where they should go. Moving the buttons "there" changed nothing.
   starts hidden on Next, the bar shows **E** Next (A) and Esc Skip (B), E / Enter / A press Next, and `BtnSkip` is
   out of the focus while Next is there.
 - **Item taken** (`MesWinItm` with a single button: "Spinel" taken, "Playing Manual 1" taken): that button counts as
-  the window's primary (`input.rs` `is_primary`), so it gets E under it, E / Enter / A, and the hidden box. Being a
-  take-window button that isn't the checkmark, `place_buttons` already puts it at the return spot (349, 232).
+  the window's primary (`input.rs` `is_primary`), so it gets E under it, E / Enter / A, and the hidden box. `place_buttons`
+  puts it (`ActBtn_Next`) at the return spot (349, 232).
 
 ### How the move works (`lyt.rs`)
 
-- `window_spot(root, name)` gives each button's target centre (`TAKE_GET_AT`, `TAKE_CANCEL_AT`, `MESSAGE_NEXT_AT`).
+- `window_spot(root, name)` gives each button's target centre (`TAKE_USE_AT`, `TAKE_GET_AT`, `TAKE_CANCEL_AT`, `MESSAGE_NEXT_AT`).
 - `place_buttons` runs in `on_draw` before the walk, for the roots `MesWinItm` and `MesWinNor`. For each Button /
   ActionButton under the root that has a spot, it computes `dx, dy` from its current screen rect's centre to the
   target and adds them to: the button's touch areas (+0xb0/+0xb4, +0xc4/+0xc8) and, for the button and every part

@@ -141,6 +141,13 @@ whichever side it sits (Nintendo's A is the right-hand button).
   media keys, anything pressed with Alt or the Windows / Cmd key, and Guide / Share. Sticks don't count. The press is
   spent: held, it does nothing on the main menu.
 
+## Using an item you find (2027-01-01, user)
+
+- **"Take ...?" has Use, Take and Return side by side** when it is a healing item and Leon is hurt, each with its key and a word
+  under it. Use is the inventory's "Item - Use": 1, RT (R2, ZR), or what the player chose. At full health: two buttons, no words.
+- **A press uses it,** but only after the window has stood still for 0.3 s with that key up, so a trigger still held or tapped
+  from a fight does nothing. Esc, Backspace, B and a right click never use it. All rules: `DESIGN-ITEM-WINDOW.md`.
+
 ## Difficulty screen (2026-12-16, user)
 
 - **The left shoulder and Q go one difficulty easier, the right shoulder and E one harder** (Page Up / Down too), one step

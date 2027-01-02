@@ -911,6 +911,7 @@ impl Page {
                     Action::TurnAround | Action::StepForward | Action::DodgeLeft | Action::DodgeRight if !pad => return dodge_line(t, a),
                     Action::ZoomIn | Action::ZoomOut => "Only while you look through a scope.",
                     Action::MapIn | Action::MapOut => "+ and - always work too.",
+                    Action::Use => "In the inventory, and for an item you find.",
                     _ if pad => "Choose a place, then press the button you want.",
                     _ => "Choose a place, then press the key you want.",
                 }

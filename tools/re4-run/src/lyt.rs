@@ -471,12 +471,39 @@ fn shift_xy(h: &Host, o: u32, dx: i32, dy: i32, depth: u32) {
 pub const TAKE_WINDOW: &str = "MesWinItm";
 /// Its checkmark (takes the item).
 pub const TAKE_GET: &str = "ActBtn_Get";
-/// Where the window's two round buttons go (centres, landscape points): the
-/// user's design, side by side under the window's right half, the checkmark
-/// on the left, each with its key under it (input.rs); the focus box isn't
-/// shown until the player moves it.
+/// Its return button (the game spells it so).
+pub const TAKE_CANCEL: &str = "ActBtn_Cansel";
+/// Uses a healing item at once; only there while Leon is hurt.
+pub const TAKE_USE: &str = "ActBtn_Use";
+/// The one button of an item that is taken already ("Spinel" taken).
+pub const TAKE_NEXT: &str = "ActBtn_Next";
+/// Where the window's round buttons go (centres, landscape points): the
+/// user's design, side by side under the window, Use, the checkmark, return,
+/// each with its key under it (input.rs); the focus box isn't shown until the
+/// player moves it.
 const TAKE_CANCEL_AT: (f32, f32) = (349.0, 232.0);
 const TAKE_GET_AT: (f32, f32) = (285.0, 232.0);
+const TAKE_USE_AT: (f32, f32) = (221.0, 232.0);
+
+/// The language the game shows (its `Bio4_ResTextSys`): 1 English, 2 French,
+/// 3 Spanish, 4 Italian, 5 German. (0, Japanese, is in its texts but never
+/// shown: this edition takes a saved 0 as "the device's", which is 1 to 5.)
+pub fn language(h: &Host) -> usize {
+    h.rd32(0x1db104 + 0x80) as usize
+}
+
+/// The words under "Take ...?"'s three buttons: use, take, return. The game's
+/// own (its texts 91, 115 and 9), but "Leave" for its "Cancel" (as in
+/// the mock, 2027-01-01).
+pub fn take_words(language: usize) -> [&'static str; 3] {
+    match language {
+        2 => ["Utiliser", "Prendre", "Annuler"],
+        3 => ["Usar", "Coger", "Cancelar"],
+        4 => ["Usa", "Prendere", "Annulla"],
+        5 => ["Benutzen", "Nehmen", "Abbrechen"],
+        _ => ["Use", "Take", "Leave"],
+    }
+}
 
 /// The plain message window ("900PTAS taken", "It's locked"...): the same
 /// size and place as the take window.
@@ -499,11 +526,13 @@ const TOUCH_INNER: (i32, i32) = (5, 5);
 const TOUCH_OUTER: (i32, i32) = (-8, -8);
 const TOUCH_SLACK: i32 = 16;
 
-/// Where a button of these windows goes (None: it stays).
+/// Where a button of these windows goes (None: it stays). Each by its name:
+/// "every other one" once put Use and return on the same spot.
 fn window_spot(root: &str, name: &str) -> Option<(f32, f32)> {
     match root {
         TAKE_WINDOW if name == TAKE_GET => Some(TAKE_GET_AT),
-        TAKE_WINDOW => Some(TAKE_CANCEL_AT),
+        TAKE_WINDOW if name == TAKE_USE => Some(TAKE_USE_AT),
+        TAKE_WINDOW if name == TAKE_CANCEL || name == TAKE_NEXT => Some(TAKE_CANCEL_AT),
         MESSAGE_WINDOW if name == MESSAGE_NEXT => Some(MESSAGE_NEXT_AT),
         MESSAGE_WINDOW if name == MESSAGE_SKIP => Some(MESSAGE_SKIP_AT),
         _ => None,
@@ -518,7 +547,13 @@ fn place_buttons(h: &Host, l: &mut Lists, root: &str, o: u32, depth: u32) {
         return;
     }
     if matches!(kind_of(h, l, o), Some(Kind::Button | Kind::Action)) {
-        let Some(to) = window_spot(root, &name_of(h, o)) else { return };
+        let Some(to) = window_spot(root, &name_of(h, o)) else {
+            static SAID: AtomicBool = AtomicBool::new(false);
+            if root == TAKE_WINDOW && !SAID.swap(true, Ordering::Relaxed) {
+                println!("lyt: {root} has a button the port doesn't know, {:?}: left where it is", name_of(h, o));
+            }
+            return;
+        };
         let r = rect_of(h, o);
         if r[2] > 0.0 && r[3] > 0.0 {
             let dx = (to.0 - (r[0] + r[2] / 2.0)).round() as i32;
@@ -1019,7 +1054,16 @@ pub fn title_tap(frame: u64) -> Option<([f32; 4], f32)> {
 
 #[cfg(test)]
 mod tests {
-    use super::board_shift;
+    use super::*;
+
+    #[test]
+    fn take_window_places_by_name() {
+        let at = |n| window_spot(TAKE_WINDOW, n);
+        let all = [at(TAKE_USE), at(TAKE_GET), at(TAKE_CANCEL)];
+        assert_eq!(all, [Some((221.0, 232.0)), Some((285.0, 232.0)), Some((349.0, 232.0))]);
+        assert_eq!(at(TAKE_NEXT), at(TAKE_CANCEL));
+        assert_eq!(at("ActBtn_Other"), None);
+    }
 
     #[test]
     fn strip_clears_the_bar() {

@@ -1353,7 +1353,7 @@ right stick and the mouse wheel as symbols.
 
 **New test switches:** `RE4_ACH_TEST=F:id,id` (notices as if unlocked at frame F; nothing is written) and
 `RE4_ACH_TEST=start:id,id` (as if found at start); `RE4_TEST_CLEAR=F` clears the running mission from frame F on (results
-pages without playing it); `RE4_TEST_ITEM=F[,F...]` lays an item at Leon's feet at frame F (2026-12-28: "Take ...?"); `RE4_LYT_EVERY=N` prints `RE4_LYT` every N frames.
+pages without playing it); `RE4_TEST_ITEM=F[:SET][,...]` lays an item at Leon's feet at frame F (2026-12-28: "Take ...?"; sets and `RE4_TEST_HP`: 2027-01-01); `RE4_LYT_EVERY=N` prints `RE4_LYT` every N frames.
 
 **Checked on Windows** (hidden, muted, copied or made-up saves):
 
@@ -2159,3 +2159,19 @@ Steps 4 to 7 and 9 of [DESIGN-REMAPPING.md](DESIGN-REMAPPING.md); what differs f
 - **Aim let go in the same instant as Knife or Reload** (runs `low-*`, 2026-12-28): Hold and Toggle do the same, the gun goes down and there is no knife and no reload, so it stays. Reload one step
   earlier reloads in both. Knife one step earlier comes out in both; with Toggle the aim press after it then raises the gun, since the knife had ended the aim.
 - **Not tested:** a person's hands on a real controller, the Deck's back buttons through Steam, a MacBook's keyboard; a cutscene or a grab that starts during a toggled aim; "Take ...?" with an item from the level itself.
+
+## 2027-01-01: a healing item can be used from "Take ...?"
+
+Spec: `DESIGN-ITEM-WINDOW.md` (built, all five steps). The window of a healing item has three buttons while Leon is hurt; up to 1.5.3 the port put Use and Return on one spot, so Use couldn't be pressed.
+
+- **By name:** `lyt.rs` `window_spot` places `ActBtn_Use` (221, 232), `ActBtn_Get` (285, 232) and `ActBtn_Cansel` (349, 232), and `ActBtn_Next` of "... taken" where it was. `input.rs` `back_button` finds Return by its name: Esc, B and a
+  right click never press Use. A button with another name stays, is logged once and has no key.
+- **Its key:** "Item - Use" (1 / RT), `bindings.rs` `uses_now`: without a button that is also the action button, which takes. It counts after the window stood still for 0.3 s with the key up (`UseWait`), gives way to any other press of the
+  same pass or a finger that is down, and does nothing else until it is let go (`spend_use`; a held trigger went on firing in play).
+- **Drawing:** words on plates under the keys with three buttons (`actions::tag`, `lyt.rs` `take_words`), the keys in front of the box's line (`menu_draw`).
+- **Language:** `lyt.rs` `language`; in save6.dat the byte at 0x71 (1 English, 2 French, 3 Spanish, 4 Italian, 5 German). Japanese is in the texts, but this edition never shows it (a saved 0 means the device's language).
+- **New test switches:** `RE4_TEST_ITEM=F[:SET][,...]` (1 Green Herb, 2 First Aid Spray, 3 hand grenade and the default, 4 another grenade) and `RE4_TEST_HP=F:N[,...]` (Leon's health, 1 to his maximum; prints the health before).
+  A full case (77 / 77): in a copied save6.dat the treasures with ids 200 to 212 (4 bytes each, from 0x64a on) turned into sprays (id 49, value -1).
+- **Tested** (hidden runs, Windows, chapter 7, Beginner): see `DESIGN-ITEM-WINDOW.md`, "What was tested". A Mac and a Steam Deck passed the same checks.
+- **By hand (the user, 2027-01-01):** Windows "It works on this pc."; the Mac and the Deck in Desktop Mode "Works on both".
+- **Next:** a release when the user wants one.

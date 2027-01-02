@@ -121,7 +121,8 @@ Aim on the other device takes the aim over. `toggle_check` tells the game's own 
 - `RE4_BIND="controller.reload=b;keyboard.reload=G,MouseMiddle;controller.aim_mode=toggle;controller.move=right_stick"` sets buttons for a run.
   `RE4_BIND_AT=F:...` does it at frame F. `RE4_SETTINGS=1` lets a test run read and write the settings file.
 - `RE4_DEVICE=xbox|ps5|switch|deck`, `RE4_PLUG_DECK`, `RE4_PLUG_STEAM`, `RE4_GAMING_MODE=1`; `RE4_KEYS="W=Z,A=Q"` another keyboard layout;
-  `RE4_MAC_KEYS=1` the Mac's delete key on a PC. `RE4_TEST_ITEM=F` lays an item at Leon's feet at frame F, for the "Take ...?" window.
+  `RE4_MAC_KEYS=1` the Mac's delete key on a PC. `RE4_TEST_ITEM=F[:SET]` lays an item at Leon's feet at frame F, for the "Take ...?" window
+  (set 1 a Green Herb, 2 a First Aid Spray; none: a grenade); `RE4_TEST_HP=F:N` sets his health.
 - Every run hidden and muted (`RE4_HIDDEN=1`, `--mute`), Beginner, copied saves, one at a time.
 - **Compare with the old build before building on top.** The same script on both: presses, player states and aim angles must be equal. The camera,
   the laser and far enemies vary between two runs of the *same* build too, so measure that first.
