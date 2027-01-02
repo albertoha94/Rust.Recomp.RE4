@@ -18,15 +18,14 @@ Asked for by the user on 2026-12-27; mocks approved the same day. The whole desi
   unit tests and were seen working in the running game on Windows on 2026-12-28 (`out/customize-controls/final/`).
 - **With nothing changed** the final source plays as v1.4.3 on Windows (2026-12-28): same inputs and player states in the long script on
   keyboard and Xbox controller; 75 pictures of the five devices differ only in the game's own pulsing text and arrow.
-- **Final build:** `target/release/re4-run.exe`, sha256 63a18562... (2026-12-28 11:29; 189 unit tests). Its source archive is
-  `temp/remap/re4-customize.tar.gz`, checksum in the `.sha256` file beside it. Linux (WSL): the same source builds, 193 unit tests.
+- **Final build:** `target/release/re4-run.exe`, sha256 63a18562... (2026-12-28 11:29; 189 unit tests). Linux (WSL): the same source builds, 193 unit tests.
 - **The final source was rechecked on the Mac and the Deck** (2026-12-28, `RESULTS-final.md` in their folders): no faults. The Mac with its own
   Latin American layout, the Deck's build also with real French, Latin American and German layouts on a virtual screen.
 - Known limits: the marks of the accent key and the apostrophe are alike; the Japanese keyboard's extra keys can't be chosen.
-- Every test on the Mac and the Deck used scripted input: no back button, Mac keyboard or trackpad has been used by a person yet.
+- Every test on the Mac and the Deck up to then used scripted input. By hand since (the user, 2027-01-01): L4, L5, R4 and R5, Hold and Toggle on a Deck in Gaming Mode; a MacBook's keyboard, delete key and trackpad.
 
 **Still open:**
-- What only a person can check (end of section 7): on the Mac and the Deck.
+- What only a person can check (end of section 7): an Elite pad's paddles, real mouse side buttons.
 
 ## 2. What the player gets
 
@@ -104,8 +103,8 @@ Aim on the other device takes the aim over. `toggle_check` tells the game's own 
 - **Page keys emptied:** no way back to the page with only a keyboard. Found only by the test inside a mission, not from the main menu.
 - **Page keys on back buttons only:** they do nothing on a controller without them. Ask what the controller in hand has.
 - **A thumb resting on a Deck's stick** arrives as a held button (`Misc1`): "everything let go" never came. Don't count it, nor Guide.
-- **Deck, Gaming Mode, back buttons:** Steam's own pad has none, so L4 / L5 / R4 / R5 probably reach the game only after the player gives them a
-  button in Steam's controller settings (from the source and Steam's templates, not tried).
+- **Deck, Gaming Mode, back buttons:** Steam's own pad has none, so up to 1.5.3 L4 / L5 / R4 / R5 did nothing there. They are now read from the
+  controller's own reports, as the right trackpad is. One that has a job in Steam's layout too does both.
 - **Deck, Gaming Mode:** Steam sends the right trackpad's press as R3. R3 is refused for menu rows and doesn't take in "Take ...?" windows.
 - **The wheel:** an action that isn't on the screen must not use up the notch another one needs.
 - **Two buttons for one held action:** keep both; letting one go must not stop the other.

@@ -2731,7 +2731,7 @@ pub const ROW_GLYPHS: &[(&str, f64, &[Art])] = &[
 pub const WIDTHS: &[(&str, f64)] = &[
     ("Aim (hold)", 39.0),
     ("Aim (toggle)", 46.5),
-    ("Fire (aiming) / Slash", 80.5),
+    ("Fire / Slash", 45.0),
     ("Action / Pick up", 59.5),
     ("Knife / Put away", 62.5),
     ("Reload", 24.0),

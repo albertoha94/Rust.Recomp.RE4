@@ -2121,7 +2121,7 @@ Steps 4 to 7 and 9 of [DESIGN-REMAPPING.md](DESIGN-REMAPPING.md); what differs f
 
 ### Next
 
-- Customize controls: the last three fixes passed their recheck on the Mac and the Deck (2026-12-28). Left, by hand: real controllers with back buttons, the Deck in both modes, a MacBook's keyboard.
+- Customize controls: the last three fixes passed their recheck on the Mac and the Deck (2026-12-28). Left, by hand: an Elite controller's paddles.
 - The "?" and the other round icons have the same soft edges the wrench had.
 - The selection box and the button hints stay about 2 steps over the next screen when a menu is left.
 - A turn of more than about 25 degrees in one step isn't blended at 40 and 60 fps (`interp.rs` takes it for a camera cut).
@@ -2175,3 +2175,18 @@ Spec: `DESIGN-ITEM-WINDOW.md` (built, all five steps). The window of a healing i
 - **Tested** (hidden runs, Windows, chapter 7, Beginner): see `DESIGN-ITEM-WINDOW.md`, "What was tested". A Mac and a Steam Deck passed the same checks.
 - **By hand (the user, 2027-01-01):** Windows "It works on this pc."; the Mac and the Deck in Desktop Mode "Works on both".
 - **Next:** a release when the user wants one.
+
+## 2027-01-01: the Deck's back buttons in Gaming Mode, two changes to the help screens
+
+- **Fault:** L4, L5, R4 and R5 did nothing in Gaming Mode: the pad Steam puts in the controller's place has none (found by the user; 1.5.3 has it).
+- **Now:** read from the controller's own reports, as the right trackpad's finger is (`steam_finger.rs` `Report::back`, `Backs`; bits from SDL's `SDL_hidapi_steamdeck.c`), and passed on as
+  paddle 1 to 4 (`window.rs`). Not while Steam has the controller (its menu, until Steam's pad does something again) or another window the focus: what is held is then let go. One held before the
+  first report is no press. Without readable reports the controller counts as one without paddles. A back button with a job in Steam's layout does both.
+- **Help screen, Deck:** the rows without a line (L3, R3, L4 to R5) stand in the middle between the lists beside them, not on the panel's lower edge (`controls_rows.rs` `deck`).
+- **"Fire / Slash"**, not "Fire (aiming) / Slash": with Fire on L4 and Aim on L2 the user read both as aim. All controllers, and the keyboard's list once keys were changed; the keyboard's standard picture has
+  its own words. The fingerprints of the approved pictures changed with it.
+- **New test switch:** `--key=F1-F2:Back:L4` (L5, R4, R5), behind `RE4_PLUG_STEAM`'s pad.
+- **Tested:** 196 unit tests; scripted on Windows behind Steam's pretend pad: L4 aims, R4 draws the knife, Steam's menu keeps them, L4 given to Aim or Fire during a mission; pictures of the five help screens.
+- **By hand, on a Deck in Gaming Mode (the user):** L4, L5, R4 and R5, L4 put on Aim during a mission, Hold and Toggle, the help screen, after Steam's menu, after the Deck slept; "Take ...?" too.
+- **By hand, on a MacBook (the user; the build of df906f5):** a key changed on its keyboard and used, "delete" clears a place, two-finger click aims (Hold and Toggle), the trackpad moves the aim, settings kept after a restart.
+- **Not tested:** a back button that has a job in Steam's layout.

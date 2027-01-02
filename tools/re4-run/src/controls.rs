@@ -59,7 +59,7 @@ pub fn words(a: Action, aim: AimMode) -> &'static str {
     match a {
         Aim if aim == AimMode::Toggle => "Aim (toggle)",
         Aim => "Aim (hold)",
-        Fire => "Fire (aiming) / Slash",
+        Fire => "Fire / Slash",
         Act => "Action / Pick up",
         Knife => "Knife / Put away",
         Reload => "Reload",
@@ -336,7 +336,7 @@ mod tests {
         t.put(Action::Reload, 0, Bind::Key(K::G)).unwrap();
         let rows = list_rows(&t);
         assert_eq!(rows.len(), 13);
-        assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>()[..4], ["Move / aim", "While aiming - Aim", "Aim (toggle)", "Fire (aiming) / Slash"]);
+        assert_eq!(rows.iter().map(|r| r.0).collect::<Vec<_>>()[..4], ["Move / aim", "While aiming - Aim", "Aim (toggle)", "Fire / Slash"]);
         // The longest keys everywhere: all of it still in its line and in the panel.
         let long = [K::KpEnter, K::Insert, K::PageUp, K::PageDown, K::NumLockClear, K::ScrollLock, K::KpMultiply, K::KpDivide, K::KpPlus, K::KpMinus, K::Kp0, K::Kp1, K::Kp2, K::Kp3, K::Kp4, K::Kp5, K::Kp6, K::Kp7, K::Kp8, K::Kp9, K::RCtrl, K::LCtrl, K::Home, K::End, K::F5, K::F6, K::F7, K::F8, K::F9, K::F10, K::F12];
         let mut keys = long.into_iter();

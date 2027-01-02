@@ -176,7 +176,7 @@ def picture(s, dev, title='Controller'):
     for p in (LT, LB): line('SH', [(bx, p[1]), p], p)
     # top right (mirror of the left pair): [RT] Fire / Slash over [RB] Ashley; one line from under the pair, a stub to each
     RT, RB = t['RT'], t['RB']; gx = min(max(RT[0], RB[0]) + 9, 340.0)
-    todo += [(('pill', 'RT'), 'Fire (aiming) / Slash', gx, TOP_Y, 'R'), (('pill', 'RB'), 'Ashley: follow / wait', gx, TOP_Y + STEP, 'R')]
+    todo += [(('pill', 'RT'), 'Fire / Slash', gx, TOP_Y, 'R'), (('pill', 'RB'), 'Ashley: follow / wait', gx, TOP_Y + STEP, 'R')]
     line('SHR', [(gx, TOP_Y + STEP + 6), (gx, max(RT[1], RB[1]))])
     for p in (RT, RB): line('SHR', [(gx, p[1]), p], p)
     # top centre: [View] Controls, straight down

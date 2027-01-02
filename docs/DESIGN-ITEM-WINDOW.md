@@ -225,7 +225,8 @@ Hidden, muted, one at a time, on a copy of the save folder.
 - **A Steam Deck** passed them too, R2 through a virtual controller (`out/item-window/deck/RESULTS.md`, not in git).
 - **Pictures** on Windows with Xbox, PS5, Switch and Steam Deck buttons, in English, French and German: as in the mock, nothing overlaps. Customize controls shows the new line.
 - **As in 1.5.3, left alone:** an aim button held while the window is up doesn't aim afterwards until it is pressed again, after Take and Return too.
-- **Not tested:** Ashley hurt (by the code only Leon is healed), a healing item from a box or a chest, "... taken" windows on screen (unit test only), a controller unplugged with the window open (by the code the 0.3 s start again), the inventory's own Use after its key was changed, a visible full screen, other chapters, real hands. Case 4's 20 times each weren't reached: four or five on Windows, and on the Mac and the Deck five, or ten where the box stood on Use too.
+- **By hand** (the user, 2027-01-01): Windows, the Mac, and the Deck in both modes.
+- **Not tested:** Ashley hurt (by the code only Leon is healed), a healing item from a box or a chest, "... taken" windows on screen (unit test only), a controller unplugged with the window open (by the code the 0.3 s start again), the inventory's own Use after its key was changed, other chapters. Case 4's 20 times each weren't reached: four or five on Windows, and on the Mac and the Deck five, or ten where the box stood on Use too.
 
 ## 13. Rules it follows
 

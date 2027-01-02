@@ -24,8 +24,15 @@
 //! pad does something again, and when the finger is far off the centre but
 //! Steam's right stick stays centred.
 //!
+//! The back buttons (L4, L5, R4, R5) come from the same reports (`Backs`):
+//! Steam's pad has none, so in Gaming Mode they never reached the game (the
+//! user, 2027-01-01). One that the player gave a job in Steam's layout does
+//! both, that and what it has in the game.
+//!
 //! `RE4_DECK_HID=0`: don't read it (then the right stick of Steam's pad turns
 //! the aim, input.rs). `=1`: also in hidden runs, which else don't.
+
+use crate::window::Button;
 
 /// One report of the controller, the parts needed here.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -38,7 +45,14 @@ pub struct Report {
     stick: (i16, i16),
     /// The Steam or the "..." button is held.
     steam: bool,
+    /// The back buttons held, a bit each (`BACKS`).
+    back: u8,
 }
+
+/// The back buttons, in the order of their bits.
+pub const BACKS: [Button; 4] = [Button::Paddle1, Button::Paddle2, Button::Paddle3, Button::Paddle4];
+/// Theirs in the report, in its first and its second word: R4, L4, R5, L5.
+const BACK_BITS: [(u32, u32); 4] = [(0, 0x0400), (0, 0x0200), (0x0001_0000, 0), (0x8000, 0)];
 
 const SIZE: usize = 64;
 const PAD_TOUCHED: u32 = 0x0010_0000;
@@ -60,6 +74,7 @@ impl Report {
             finger: (low & PAD_TOUCHED != 0).then(|| (short(20) as f32 / 65536.0 + 0.5, 0.5 - short(22) as f32 / 65536.0)),
             stick: (short(52), short(54)),
             steam: low & STEAM != 0 || high & QUICK_ACCESS != 0,
+            back: (0..4).filter(|&i| low & BACK_BITS[i].0 | high & BACK_BITS[i].1 != 0).map(|i| 1 << i).sum(),
         })
     }
 
@@ -77,6 +92,45 @@ impl Report {
         b[52..54].copy_from_slice(&stick.0.to_le_bytes());
         b[54..56].copy_from_slice(&stick.1.to_le_bytes());
         b
+    }
+}
+
+/// The back buttons from the reports, as presses for the game.
+#[derive(Default)]
+pub struct Backs {
+    /// Held in the last report. None: there was none yet.
+    was: Option<u8>,
+    /// Pressed for the game and not let go.
+    given: u8,
+}
+
+impl Backs {
+    /// What changed: the button, pressed or let go. `ours`: the game has the
+    /// controller (not Steam's menu, not another window); else what it holds
+    /// is let go. None: the reports can't be read.
+    pub fn changed(&mut self, reports: Option<&[Report]>, ours: bool) -> Vec<(Button, bool)> {
+        let mut out = Vec::new();
+        for r in reports.unwrap_or_default() {
+            let was = self.was.replace(r.back).unwrap_or(r.back);
+            for (i, b) in BACKS.into_iter().enumerate() {
+                let bit = 1 << i;
+                if ours && r.back & !was & bit != 0 {
+                    self.given |= bit;
+                    out.push((b, true));
+                } else if r.back & bit == 0 && self.given & bit != 0 {
+                    self.given &= !bit;
+                    out.push((b, false));
+                }
+            }
+        }
+        if reports.is_none() {
+            self.was = None;
+        }
+        if reports.is_none() || !ours {
+            let given = std::mem::take(&mut self.given);
+            out.extend((0..4).filter(|i| given & 1 << i != 0).map(|i| (BACKS[i], false)));
+        }
+        out
     }
 }
 
@@ -140,6 +194,11 @@ impl Finger {
             self.steam_has = None;
             crate::steam_kbm::trace(|| format!("{now:.3} right trackpad: the game has it again"));
         }
+    }
+
+    /// Steam passes the controller on to the game now, as far as is known.
+    pub fn games(&self) -> bool {
+        self.steam_has.is_none()
     }
 
     /// An axis of Steam's pad moved (0..6 in window::Axis order).
@@ -249,11 +308,22 @@ pub struct Reports {
 /// Scripted runs: the reports of RE4_PLUG_STEAM's controller.
 static SCRIPTED: std::sync::Mutex<Vec<Report>> = std::sync::Mutex::new(Vec::new());
 
+/// Holds back buttons in a report's bytes.
+fn hold(b: &mut [u8; SIZE], back: u8) {
+    for (_, (low, high)) in BACK_BITS.into_iter().enumerate().filter(|(i, _)| back & 1 << i != 0) {
+        for (o, bits) in [(8, low), (12, high)] {
+            (0..4).for_each(|n| b[o + n] |= bits.to_le_bytes()[n]);
+        }
+    }
+}
+
 /// A scripted report, through the bytes a real one has.
-pub fn script(finger: Option<(f32, f32)>, stick: (i16, i16), steam: bool) {
+pub fn script(finger: Option<(f32, f32)>, stick: (i16, i16), steam: bool, back: u8) {
     static PACKET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let n = PACKET.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    SCRIPTED.lock().unwrap().extend(Report::parse(&Report::bytes(n, finger, stick, steam)));
+    let mut b = Report::bytes(n, finger, stick, steam);
+    hold(&mut b, back);
+    SCRIPTED.lock().unwrap().extend(Report::parse(&b));
 }
 
 impl Reports {
@@ -374,6 +444,37 @@ mod tests {
         Report::parse(&Report::bytes(n, finger, (100, -400), false)).unwrap()
     }
 
+    #[test]
+    fn back_buttons() {
+        let held = |n: u32, back: u8| {
+            let mut b = Report::bytes(n, None, (0, 0), false);
+            hold(&mut b, back);
+            Report::parse(&b).unwrap()
+        };
+        // Each bit is its own button, and no other part of the report.
+        for i in 0..4 {
+            assert_eq!(held(1, 1 << i), Report { back: 1 << i, ..held(1, 0) });
+        }
+        let (l4, r4) = (Button::Paddle2, Button::Paddle1);
+        let mut b = Backs::default();
+        // Held since before the game: no press.
+        assert!(b.changed(Some(&[held(1, 1)]), true).is_empty());
+        assert!(b.changed(Some(&[held(2, 0)]), true).is_empty());
+        assert_eq!(b.changed(Some(&[held(3, 2), held(4, 2), held(5, 3)]), true), [(l4, true), (r4, true)]);
+        assert!(b.changed(Some(&[held(6, 3)]), true).is_empty());
+        // A tap within one pass.
+        assert_eq!(b.changed(Some(&[held(7, 2), held(8, 3), held(9, 2)]), true), [(r4, false), (r4, true), (r4, false)]);
+        // Steam's menu opens: let go, and nothing until the next press after it.
+        assert_eq!(b.changed(Some(&[held(10, 2)]), false), [(l4, false)]);
+        assert!(b.changed(Some(&[held(11, 3)]), false).is_empty());
+        assert!(b.changed(Some(&[held(12, 3)]), true).is_empty());
+        assert!(b.changed(Some(&[held(13, 0)]), true).is_empty());
+        assert_eq!(b.changed(Some(&[held(14, 2)]), true), [(l4, true)]);
+        // The Deck slept.
+        assert_eq!(b.changed(None, true), [(l4, false)]);
+        assert!(b.changed(Some(&[held(15, 2)]), true).is_empty());
+    }
+
     /// A finger going from `a` to `b` in 20 passes of 4 reports (0.32 s), with
     /// Steam's `stick` following it, or the `mouse`.
     fn swipe(f: &mut Finger, n: &mut u32, t: &mut f64, a: (f32, f32), b: (f32, f32), stick: bool, mouse: bool) -> (f32, f32) {
@@ -410,7 +511,7 @@ mod tests {
     #[test]
     fn a_real_report() {
         let mut b: Vec<u8> = AT_REST.iter().flat_map(|l| l.to_be_bytes()).collect();
-        assert_eq!(Report::parse(&b), Some(Report { packet: 0xed8225, finger: None, stick: (124, 416), steam: false }));
+        assert_eq!(Report::parse(&b), Some(Report { packet: 0xed8225, finger: None, stick: (124, 416), steam: false, back: 0 }));
         // The place of a finger, from the top left; the buttons.
         b[10] = 0x10;
         b[20..24].copy_from_slice(&[0x00, 0x40, 0x00, 0xc0]);

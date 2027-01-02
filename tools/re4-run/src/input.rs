@@ -85,7 +85,7 @@
 //! `Trackpad:x,y>x2,y2` a finger on the right trackpad of RE4_PLUG_DECK's controller,
 //! 0 to 1 from the top left (`LeftTrackpad:` on the left one), or on the right one behind RE4_PLUG_STEAM's pad,
 //! whose stick follows it; `RightStick:x,y` that controller's real stick (-1 to 1, down), `SteamMenu` Steam's
-//! menu open over the game / `TrackpadPress` it is pressed / `SteamMouse:dx,dy` as `MouseMove`, but through
+//! menu open over the game, `Back:L4` (L5, R4, R5) its back button / `TrackpadPress` it is pressed / `SteamMouse:dx,dy` as `MouseMove`, but through
 //! SDL / `SteamPoint:x,y>x2,y2` Steam's mouse at a landscape point, `SteamClick` its left button) are
 //! replayed by presented frame.
 
@@ -609,6 +609,8 @@ enum Scripted {
     /// Behind Steam's pad: the real right stick; Steam's menu opens, closes.
     RightStick(f32, f32),
     SteamMenu(bool),
+    /// A back button (`steam_finger::BACKS`) of that controller.
+    BackButton(usize, bool),
     TrackpadPress(bool),
     /// The mouse Steam makes of it: by so much, to a landscape point, its button.
     SteamMouse(f32, f32),
@@ -690,6 +692,11 @@ pub fn parse_keys(args: &[String]) {
         } else if name == "SteamMenu" {
             v.push((f1, Scripted::SteamMenu(true)));
             v.push((f2, Scripted::SteamMenu(false)));
+        } else if let Some(d) = name.strip_prefix("Back:") {
+            match ["R4", "L4", "R5", "L5"].iter().position(|b| *b == d) {
+                Some(n) => v.extend([(f1, Scripted::BackButton(n, true)), (f2, Scripted::BackButton(n, false))]),
+                None => println!("--key: unknown back button {d:?}"),
+            }
         } else if let Some(d) = name.strip_prefix("RightStick:") {
             match d.split_once(',').map(|(x, y)| (x.parse::<f32>(), y.parse::<f32>())) {
                 Some((Ok(x), Ok(y))) => v.extend([(f1, Scripted::RightStick(x, y)), (f2, Scripted::RightStick(0.0, 0.0))]),
@@ -3248,6 +3255,10 @@ pub fn due_script(frame: u64, window: &crate::window::Window) -> Vec<Input> {
             }
             Scripted::RightStick(x, y) => {
                 crate::window::fake::right_stick(x, y);
+                continue;
+            }
+            Scripted::BackButton(n, down) => {
+                crate::window::fake::back_button(n, down);
                 continue;
             }
             Scripted::SteamMenu(open) => {

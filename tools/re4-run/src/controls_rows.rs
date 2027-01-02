@@ -528,11 +528,14 @@ fn deck(d: &Does, s: &Spots) -> Plan {
         p.line("face", &[(edge, y0), (edge, y0 + (rows.len() - 1) as f64 * step)]);
         p.lead("face", &[(s.face.0, y0 - half - 0.5), s.face]);
     }
-    // In the middle, from the bottom up.
+    // In the middle between the lists beside them (the user's choice,
+    // 2027-01-01: they stood on the panel's lower edge); many of them fill it.
     more.extend(extras(d));
     let more = fit(more, 6);
+    let high = more.len().saturating_sub(1) as f64 * TIGHT;
+    let y0 = (266.5 - high / 2.0).max((302.5 - high).min(250.0));
     for (i, (g, w)) in more.iter().enumerate() {
-        p.row(g, w, (208.0, 302.5 - (more.len() - 1 - i) as f64 * TIGHT), Right);
+        p.row(g, w, (208.0, y0 + i as f64 * TIGHT), Right);
     }
     p
 }
@@ -627,7 +630,7 @@ mod tests {
             all.concat().bytes().fold(0xcbf29ce484222325u64, |h, b| (h ^ b as u64).wrapping_mul(0x100000001b3))
         };
         let now = [(Device::Xbox, art::XBOX), (Device::Ps5, art::PS5), (Device::Switch, art::SWITCH), (Device::Deck, art::DECK)].map(|(d, p)| print(d, p));
-        assert_eq!(now, [3807631288774720405, 17911653074535603592, 6801975001738035534, 10286628709495398852]);
+        assert_eq!(now, [14611724909896644033, 7493239744610486670, 2106661484210160008, 8778287347307010971]);
     }
 
     /// A row's box: glyph and words, as wide as the game's font draws them.

@@ -122,6 +122,9 @@ pub struct Window {
     /// The right one while Steam has the controller (steam_finger.rs).
     finger: crate::steam_finger::Finger,
     reports: crate::steam_finger::Reports,
+    /// The back buttons there, and whether the reports can be read.
+    backs: crate::steam_finger::Backs,
+    has_backs: bool,
     /// The window lost the focus.
     away: bool,
     wheel: Wheel,
@@ -176,7 +179,7 @@ impl Window {
         let window = builder.build().map_err(Failed::window)?;
         let events = sdl.event_pump().map_err(Failed::window)?;
         let controllers = if child { None } else { sdl.gamepad().ok() };
-        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, full: false, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), left_pad: Default::default(), finger: Default::default(), reports: Default::default(), away: false, wheel: Wheel::default(), opened: std::time::Instant::now() };
+        let mut w = Window { _sdl: sdl, video_ctx, window, events, controllers, pads: Vec::new(), quit: false, alt_enter: None, #[cfg(windows)] windowed_rect: None, full: false, relative: false, cursor: true, polls: 0, steam_kbm: crate::steam_kbm::SteamKbm::new(), trackpad: Default::default(), left_pad: Default::default(), finger: Default::default(), reports: Default::default(), backs: Default::default(), has_backs: false, away: false, wheel: Wheel::default(), opened: std::time::Instant::now() };
         if !child && !WINDOWED.get().copied().unwrap_or(false) {
             w.toggle_fullscreen();
         }
@@ -243,7 +246,10 @@ impl Window {
         let attached: Vec<u32> = self.pads.iter().filter(|p| p.1.connected()).map(|p| p.0).collect();
         // The prompts follow the kind of controller that sent the input.
         let kinds: Vec<(u32, crate::actions::Device)> = self.pads.iter().map(|p| (p.0, pad_device(&p.1))).collect();
-        let extras: Vec<u8> = self.pads.iter().map(|p| pad_extras(&p.1)).collect();
+        // (Steam's pad has the Deck's back buttons while the controller's own
+        // reports can be read.)
+        let backs = |p: &(u32, sdl3::gamepad::Gamepad), has: bool| if has && is_steams(p.0, &p.1) { 15 } else { 0 };
+        let extras: Vec<u8> = self.pads.iter().map(|p| pad_extras(&p.1) | backs(p, self.has_backs)).collect();
         // SDL3 names face buttons by place; the game's are by printed label.
 
         let kind = |which: u32| kinds.iter().find(|k| k.0 == which).map_or_else(crate::actions::device, |k| k.1);
@@ -286,6 +292,8 @@ impl Window {
         if !steams_pad {
             self.finger = Default::default();
             self.reports = Default::default();
+            self.backs = Default::default();
+            self.has_backs = false;
         }
         let finger = &mut self.finger;
         // Moves of this pass: the finger's, the mouse's.
@@ -360,6 +368,17 @@ impl Window {
             let d = finger.moved(r, mouse, now);
             if !self.away && crate::trackpad::steams_pad() {
                 swipe = d;
+            }
+        }
+        if let Some(&which) = steams.first().filter(|&&w| steams_pad && wanted(w)) {
+            if reports.is_some() && !std::mem::replace(&mut self.has_backs, reports.is_some()) {
+                crate::actions::set_extras(extras[kinds.iter().position(|k| k.0 == which).unwrap_or(0)] | 15);
+                crate::actions::has_paddles();
+            }
+            self.has_backs = reports.is_some();
+            for (b, down) in self.backs.changed(reports.as_deref(), !self.away && finger.games()) {
+                crate::steam_kbm::trace(|| format!("{now:.3} back button {b:?} {}", if down { "down" } else { "up" }));
+                pad(which, Input::Pad(b, down, kind(which)), &mut out);
             }
         }
         crate::trackpad::set_stick(reports.is_some() && finger.moves_stick(now), steams_pad && reports.is_none());
@@ -788,20 +807,21 @@ pub mod fake {
     }
 
     /// RE4_PLUG_STEAM's controller: the finger, the real right stick, Steam's
-    /// button, Steam's menu open.
-    static DECK: std::sync::Mutex<(Option<(f32, f32)>, (f32, f32), bool, bool)> = std::sync::Mutex::new((None, (0.0, 0.0), false, false));
+    /// button, Steam's menu open, the back buttons (a bit each).
+    type Deck = (Option<(f32, f32)>, (f32, f32), bool, bool, u8);
+    static DECK: std::sync::Mutex<Deck> = std::sync::Mutex::new((None, (0.0, 0.0), false, false, 0));
 
     /// What changed on it: the controller's report and the pad Steam makes of
     /// it (its "Gamepad" layout: the finger's place is the right stick's;
     /// RE4_PLUG_LAYOUT=mouse: not, `SteamMouse` moves the mouse).
-    fn steams(change: impl FnOnce(&mut (Option<(f32, f32)>, (f32, f32), bool, bool))) {
+    fn steams(change: impl FnOnce(&mut Deck)) {
         use sdl3::sys::joystick as j;
         let mut deck = DECK.lock().unwrap();
         change(&mut deck);
-        let (finger, stick, button, menu) = *deck;
+        let (finger, stick, button, menu, back) = *deck;
         let part = |v: f32| (v.clamp(-1.0, 1.0) * 32767.0) as i16;
         // (The controller's y is up.)
-        crate::steam_finger::script(finger, (part(stick.0), part(-stick.1)), button);
+        crate::steam_finger::script(finger, (part(stick.0), part(-stick.1)), button, back);
         let mouse = std::env::var_os("RE4_PLUG_LAYOUT").is_some_and(|v| v == "mouse");
         let (x, y) = match finger {
             _ if menu => (0.0, 0.0),
@@ -824,6 +844,13 @@ pub mod fake {
     /// The real right stick of RE4_PLUG_STEAM's controller.
     pub fn right_stick(x: f32, y: f32) {
         steams(|d| d.1 = (x, y));
+    }
+
+    /// A back button of RE4_PLUG_STEAM's controller, in its report only.
+    pub fn back_button(n: usize, down: bool) {
+        // (A report as it was: the real one sends them all the time.)
+        steams(|_| {});
+        steams(|d| d.4 = if down { d.4 | 1 << n } else { d.4 & !(1 << n) });
     }
 
     /// Steam's menu opens (its button is pressed) or closes over the game.

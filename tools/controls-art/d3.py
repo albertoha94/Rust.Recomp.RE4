@@ -246,7 +246,7 @@ def deck_picture(s, title='Controller'):
     # above, right (mirror of the left pair): Fire / Slash [R2] over Ashley [R1]: label then glyph, one line down
     # the right, a stub to each shoulder
     gr = 480.0 - gx; RT = U(2007 - 172, 325); RB = U(2007 - 135, 412)
-    todo += [(('pill', 'RT'), 'Fire (aiming) / Slash', gr, 70.0, 'L'), (('pill', 'RB'), 'Ashley: follow / wait', gr, 89.0, 'L')]
+    todo += [(('pill', 'RT'), 'Fire / Slash', gr, 70.0, 'L'), (('pill', 'RB'), 'Ashley: follow / wait', gr, 89.0, 'L')]
     line('SHR', [(gr, 95.0), (gr, RB[1])]); line('SHR', [(gr, RT[1]), RT], RT); line('SHR', [(gr, RB[1]), RB], RB)
     # top centre: Move / aim, down and along to the left stick from above (from below its line would run over the
     # left trackpad); below, left: the D-pad rows as a column under the D-pad

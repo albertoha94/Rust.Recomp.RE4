@@ -199,7 +199,7 @@ L.panel = panel
 
 # What a row can say (controls.rs `words`, controls_rows.rs `short`): measured here, so that the places don't depend on the
 # game's font being loaded, and stay those of the mock.
-WORDS = ['Aim (hold)', 'Aim (toggle)', 'Fire (aiming) / Slash', 'Action / Pick up', 'Knife / Put away', 'Reload', 'Ashley: follow / wait',
+WORDS = ['Aim (hold)', 'Aim (toggle)', 'Fire / Slash', 'Action / Pick up', 'Knife / Put away', 'Reload', 'Ashley: follow / wait',
          'Inventory / Map', 'Turn around / Step back', 'Aiming - Step forward', 'Aiming - Dodge left', 'Aiming - Dodge right', 'Scope - Zoom in',
          'Scope - Zoom out', 'Scope - Zoom in / out', 'Controls', 'Move / aim', 'Turn around', 'Aiming - Dodge', 'Aiming - Step fwd / back',
          'Step forward / Zoom in', 'Step forward / Zoom out', 'Turn around / Zoom in', 'Turn around / Zoom out', 'Dodge left / Zoom in',

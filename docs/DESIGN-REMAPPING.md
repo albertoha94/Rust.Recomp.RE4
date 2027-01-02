@@ -88,7 +88,7 @@ Today's buttons, from `input.rs:772-1090` and `DESIGN-CONTROLS.md`. PS5 and Deck
 | Move / aim | Left stick (a choice: Left stick, Right stick) | four rows: Move forward W / Up, Move back S / Down, Move left A / Left, Move right D / Right |
 | Aim | LT / - | right mouse / - |
 | Aim mode | a choice: **Hold**, Toggle | a choice of its own: **Hold**, Toggle |
-| Fire (aiming) / Slash | RT / - | left mouse / Space |
+| Fire / Slash | RT / - | left mouse / Space |
 | Action / Pick up | A / - | E / - |
 | Knife / Put away | LB / - | F / - |
 | Reload | X (Switch: Y) / - | R / - |
@@ -329,7 +329,7 @@ labels from `:802`). But the generator already draws them in that order and know
 | Zoom in and out on the other stick, up and down | "Scope - Zoom in / out" at that stick, as today. Anything else there: one row per direction. |
 | Sticks swapped | the words at the two sticks swap |
 | Two actions on a button (only a zoom can share) | both on **one line, in short words**: "Step forward / Zoom in", "Turn around / Zoom out", "Dodge left / Zoom in", "Dodge right / Zoom out". The same on every picture. |
-| L3, R3, paddles, touchpad | rows without a leader line at the bottom centre, only when used: the drawings have no such part to point at |
+| L3, R3, paddles, touchpad | rows without a leader line at the bottom centre, only when used (on the Deck in the middle between the lists beside them, 2027-01-01): the drawings have no such part to point at |
 | More than fit there | the last row says "More: Recomp settings" |
 | Second buttons | get their own row like any button. Start is not shown, as today. |
 | Steam Deck's trackpads | right: "Aim (hold L2)", or "Aim (after L2)" with Toggle, with the player's Aim button; gone if Aim has none. Left: "Aiming - Dodge" as today, else "As D-pad left / right"; gone if they do nothing. |
@@ -488,7 +488,7 @@ English only, as the settings page.
 - **Movies** are skipped by any controller button, and by a fixed list of keys that has E (`uikit.rs:606-616`). Add the player's Action key.
 - **Steam Deck, Desktop Mode:** Steam's copies of buttons as keys are dropped by time, whatever they are bound to (`steam_kbm.rs:202-270`). The middle mouse button must go through the same filter.
 - **Steam Deck, Gaming Mode:** a finger on the right trackpad moves the right stick of Steam's pad. Then no "other stick" direction may fire, as Zoom is held back today (`trackpad::on_stick`, `input.rs:1073`), nor
-  when the finger can't be read (`stick_aims`). L4 to R5 reach the game only if Steam's layout gives them a button. With the sticks swapped the trackpad would walk: **to check**, and if it can't be told apart, the row's line says so on a Deck.
+  when the finger can't be read (`stick_aims`). L4 to R5 aren't on Steam's pad: they are read from the controller's own reports, as the finger is (`steam_finger.rs` `Backs`, 2027-01-01). With the sticks swapped the trackpad would walk: **to check**, and if it can't be told apart, the row's line says so on a Deck.
 - **Mouse side and middle buttons** aren't passed on at all today (`window.rs:396-408`).
 - **Notices:** "Control scheme changed." draws over the page's top corners as on the settings page. During "Press a button" the other device doesn't change the scheme. Achievement notices wait, as they do for every window of the port's.
 - **A mission under it** stays paused. 20, 40 and 60 fps: capture and countdown go by time, not frames.
